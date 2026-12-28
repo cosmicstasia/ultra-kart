@@ -1,5 +1,5 @@
 //! Computer drivers. They press the same buttons the player does.
-use crate::{items::Item, kart::*, track::Track, util::*};
+use crate::{items::Item, kart::*, track::*, util::*};
 use bevy::prelude::*;
 
 #[derive(Component)]
@@ -19,8 +19,23 @@ impl Brain {
     }
 }
 
-/// `hazards` are (s, lateral) of things to dodge; `goodies` are things worth aiming at.
-pub fn drive(b: &mut Brain, k: &Kart, t: &Track, hazards: &[(f32, f32)], goodies: &[(f32, f32)], dt: f32) -> Input {
+/// Everything worth steering around ahead of `k`: s, lateral and radius. `loose` is goo and the like.
+pub fn hazards(t: &Track, k: &Kart, clock: f32, loose: &[(f32, f32)]) -> Vec<(f32, f32, f32)> {
+    let mut out: Vec<_> = t.blocks.iter().map(|b| (b.0, b.1, BLOCK_R)).collect();
+    for (i, m) in t.movers.iter().enumerate() {
+        let ahead = t.delta(k.s, m.0);
+        if (0. ..40.).contains(&ahead) {
+            // Aim for where it will be on arrival
+            let p = t.mover(i, clock + ahead / k.speed.max(10.));
+            out.push((p.0, p.1, MOVER_R));
+        }
+    }
+    out.extend(loose.iter().map(|g| (g.0, g.1, 0.8)));
+    out
+}
+
+/// `hazards` are (s, lateral, radius) of things to dodge; `goodies` are things worth aiming at.
+pub fn drive(b: &mut Brain, k: &Kart, t: &Track, hazards: &[(f32, f32, f32)], goodies: &[(f32, f32)], dt: f32) -> Input {
     let mut i = Input { gas: 1., ..default() };
     b.lane_t -= dt;
     if b.lane_t < 0. {
@@ -41,10 +56,11 @@ pub fn drive(b: &mut Brain, k: &Kart, t: &Track, hazards: &[(f32, f32)], goodies
     }
     for h in hazards {
         let ahead = t.delta(k.s, h.0);
-        if (0. ..24.).contains(&ahead) && (h.1 - k.lat).abs() < 2.4 {
+        let clear = h.2 + 2.2;
+        if (0. ..if h.2 > 2. { 42. } else { 26. }).contains(&ahead) && ((h.1 - k.lat).abs() < clear || (h.1 - want).abs() < clear) {
             let side = if k.lat >= h.1 { 1. } else { -1. };
-            let dodge = h.1 + side * 3.2;
-            want = if dodge.abs() > room { h.1 - side * 3.2 } else { dodge };
+            let dodge = h.1 + side * clear;
+            want = if dodge.abs() > room { h.1 - side * clear } else { dodge };
         }
     }
     let aim = t.point(k.s + look, want.clamp(-room, room));
@@ -104,11 +120,13 @@ pub fn use_item(b: &mut Brain, k: &Kart, t: &Track, ahead: f32, behind: f32, dt:
     let go = match item {
         Item::Turbo | Item::TripleTurbo => straight && k.boost_t <= 0.,
         Item::Disc => straight && ahead < 35.,
-        Item::Seeker => ahead < 90.,
-        Item::Goo => behind < 25.,
-        Item::Shield => behind < 30. || b.item_t < -6.,
+        Item::Seeker | Item::Swarm => ahead < 90.,
+        Item::Goo | Item::Decoy => behind < 25.,
+        Item::Shield | Item::Blades => behind < 30. || ahead < 12. || b.item_t < -6.,
         Item::Pulse => k.rank > 2,
-        Item::Overdrive => true,
+        Item::Hook => straight && (8. ..60.).contains(&ahead),
+        Item::Twister => ahead < 60.,
+        Item::Phantom | Item::Overdrive => true,
     };
     if go || b.item_t < -14. {
         b.item_t = b.rng.range(1., 2.5);

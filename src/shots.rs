@@ -1,7 +1,9 @@
 //! Development harness: plays the game with no window and saves screenshots.
 //!
-//! `ultra-kart --shots OUT_DIR --at 0.5,6,12 [--menu] [--track N] [--racer N] [--quality N] [--laps N]`
-use crate::race::*;
+//! `ultra-kart --shots OUT_DIR --at 0.5,6,12 [--menu] [--track N] [--racer N] [--build 0,0,0,0,0,0,0]
+//! [--quality N] [--res N] [--laps N] [--labels N] [--give ITEM] [--keys TIME:KEY,...] [--moments NAME,...]
+//! [--live] [--clean] [--zoom N]`
+use crate::{race::*, racers::*, track::TRACKS};
 use bevy::{
     app::ScheduleRunnerPlugin,
     prelude::*,
@@ -32,6 +34,14 @@ pub struct Plan {
     tally: [u32; 5],
     /// Scripted key presses, as `time:Key`.
     keys: Vec<(f32, KeyCode)>,
+    /// Real time and real controls, for trying out a controller.
+    live: bool,
+    /// Leave the interface out of the picture.
+    clean: bool,
+    /// Whole-run GPU milliseconds: total and samples.
+    gpu: (f64, u32),
+    /// Draw this many times larger, to find what each pixel costs.
+    zoom: u32,
 }
 
 impl Plan {
@@ -40,13 +50,18 @@ impl Plan {
         let get = |k: &str| a.iter().position(|x| x == k).and_then(|i| a.get(i + 1)).cloned();
         let num = |k: &str, d: usize| get(k).and_then(|v| v.parse().ok()).unwrap_or(d);
         let dir = get("--shots")?;
-        let s = Settings {
-            track: num("--track", 0).min(2),
-            racer: num("--racer", 0).min(7),
+        let mut s = Settings {
+            track: num("--track", 0).min(TRACKS.len() - 1),
+            racer: num("--racer", 0).min(CAST - 1),
             quality: num("--quality", 1).min(2),
+            res: num("--res", 1).min(crate::view::STEPS.len()),
             laps: num("--laps", 3),
+            labels: num("--labels", 0).min(4),
             ..default()
         };
+        if let Some(b) = get("--build").and_then(|b| Build::parse(&b)) {
+            s.builds[s.racer] = b;
+        }
         let mut at: Vec<f32> = get("--at").unwrap_or("1".into()).split(',').filter_map(|v| v.parse().ok()).collect();
         at.sort_by(f32::total_cmp);
         Some(Self {
@@ -62,6 +77,10 @@ impl Plan {
             tail: 0,
             t0: None,
             tally: [0; 5],
+            live: a.iter().any(|x| x == "--live"),
+            clean: a.iter().any(|x| x == "--clean"),
+            gpu: (0., 0),
+            zoom: num("--zoom", 1).clamp(1, 6) as u32,
             keys: get("--keys")
                 .map(|k| {
                     k.split(',')
@@ -73,6 +92,9 @@ impl Plan {
                                 "Left" => KeyCode::ArrowLeft,
                                 "Right" => KeyCode::ArrowRight,
                                 "Esc" => KeyCode::Escape,
+                                "F" => KeyCode::KeyF,
+                                "R" => KeyCode::KeyR,
+                                "C" => KeyCode::KeyC,
                                 _ => KeyCode::Enter,
                             };
                             Some((t.parse().ok()?, key))
@@ -93,7 +115,7 @@ pub fn headless(app: &mut App, plan: &Plan) {
     .add_plugins(ScheduleRunnerPlugin::run_loop(Duration::ZERO))
     .add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin)
     .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1. / 60.)));
-    let mut img = Image::new_target_texture(1280, 800, TextureFormat::Rgba8UnormSrgb, None);
+    let mut img = Image::new_target_texture(1280 * plan.zoom, 800 * plan.zoom, TextureFormat::Rgba8UnormSrgb, None);
     img.texture_descriptor.usage |= TextureUsages::COPY_SRC;
     let h = app.world_mut().resource_mut::<Assets<Image>>().add(img);
     app.insert_resource(Plan { target: Some(h), ..plan.clone() });
@@ -111,8 +133,17 @@ pub fn drive(
     mut meter: Local<Option<Screen>>,
     diag: Res<bevy::diagnostic::DiagnosticsStore>,
     mut karts: Query<(&mut crate::kart::Kart, Has<Player>)>,
+    mut roots: Query<&mut Visibility, With<crate::ui::ScreenRoot>>,
 ) {
-    race.autopilot = true;
+    race.autopilot = !p.live;
+    if p.live {
+        std::thread::sleep(Duration::from_micros(16_000));
+    }
+    if p.clean {
+        for mut v in &mut roots {
+            *v = Visibility::Hidden;
+        }
+    }
     p.frame += 1;
     if p.frame < 4 {
         return;
@@ -146,8 +177,8 @@ pub fn drive(
     if let Some(g) = p.give {
         for (mut k, me) in &mut karts {
             if me && k.item.is_none() && p.frame % 180 == 0 {
-                k.item = Some(crate::items::Item::ALL[g % 8]);
-                k.item_n = 1;
+                k.item = Some(crate::items::Item::ALL[g % 14]);
+                k.item_n = if g == 1 { 3 } else { 1 };
             }
         }
     }
@@ -181,9 +212,13 @@ pub fn drive(
         c.spawn(Screenshot::image(p.target.clone().unwrap())).observe(save_to_disk(path));
         for (k, me) in &karts {
             if me {
-                info!("shot {a}: s={:.0} lat={:.1} v={:.1} rank={} prog={:.0} clock={:.1} item={:?} screen={:?}", k.s, k.lat, k.speed, k.rank, k.progress, race.clock, k.item, screen.get());
+                info!("shot {a}: paused={} s={:.0} lat={:.1} v={:.1} rank={} prog={:.0} clock={:.1} item={:?} screen={:?}", race.paused, k.s, k.lat, k.speed, k.rank, k.progress, race.clock, k.item, screen.get());
             }
         }
+    }
+    if p.frame % 60 == 0 && *screen.get() == Screen::Race {
+        let ms: f64 = diag.iter().filter(|d| d.path().as_str().ends_with("elapsed_gpu")).filter_map(|d| d.average()).sum();
+        p.gpu = (p.gpu.0 + ms, p.gpu.1 + 1);
     }
     if p.at.is_empty() {
         p.tail += 1;
@@ -195,7 +230,7 @@ pub fn drive(
         if p.tail > 60 {
             let sum: f64 = diag.iter().filter(|d| d.path().as_str().ends_with("elapsed_gpu")).filter_map(|d| d.average()).sum();
             info!("shot tally: hits, shield pops, boosts, tricks, falls = {:?}", p.tally);
-            info!("gpu total {sum:.3} ms");
+            info!("gpu total {sum:.3} ms, whole run {:.3} ms", p.gpu.0 / p.gpu.1.max(1) as f64);
             for d in diag.iter().filter(|d| d.path().as_str().ends_with("elapsed_gpu")) {
                 if let Some(v) = d.average().filter(|v| *v > 0.04) {
                     info!("gpu {:>7.3} ms  {}", v, d.path());

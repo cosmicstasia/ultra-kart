@@ -7,6 +7,8 @@ import bevy_pbr::render::{
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var normals: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var normals_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(102) var<uniform> deep: vec4<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(103) var<uniform> reef: vec4<f32>;
 
 fn wave(uv: vec2<f32>) -> vec2<f32> {
     return textureSample(normals, normals_sampler, uv).xy * 2.0 - 1.0;
@@ -25,9 +27,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // Vertex alpha carries shallowness: 1 at the shore, 0 in deep water.
 @if(VERTEX_COLORS) {
     let shallow = in.color.a;
-    let deep = vec3(0.004, 0.085, 0.19);
-    let reef = vec3(0.02, 0.50, 0.50);
-    var col = mix(deep, reef, smoothstep(0.0, 0.85, shallow));
+    var col = mix(deep.rgb, reef.rgb, smoothstep(0.0, 0.85, shallow));
     let surge = sin(t * 0.9 - shallow * 14.0 + n.x * 3.0) * 0.5 + 0.5;
     let foam = smoothstep(0.80, 0.97, shallow + n.y * 0.09) * 0.75
              + smoothstep(0.62, 0.8, shallow) * smoothstep(0.86, 1.0, surge + n.x * 0.15) * 0.5;

@@ -1,8 +1,9 @@
-//! Turns a track into a place: road, terrain, scenery, sky and lights.
-use crate::{geom::*, materials::*, track::*, util::*};
+//! Turns a track into a place: road, terrain, set-pieces, sky and lights.
+use crate::{geom::*, items, materials::*, models::*, race::*, track::*, util::*};
 use bevy::{
     camera::visibility::NoFrustumCulling,
     light::{CascadeShadowConfigBuilder, NotShadowCaster},
+    platform::collections::HashMap,
     prelude::*,
 };
 use std::f32::consts::{PI, TAU};
@@ -13,11 +14,31 @@ pub struct WorldPart;
 #[derive(Component)]
 pub struct Sun;
 #[derive(Component)]
-pub struct Bob {
-    pub base: Vec3,
-    pub amp: f32,
-    pub rate: f32,
-    pub spin: f32,
+pub struct SkyDome;
+
+/// Scenery that moves.
+#[derive(Component)]
+pub enum Motion {
+    Bob { base: Vec3, amp: f32, rate: f32, spin: f32 },
+    Spin { axis: Vec3, rate: f32 },
+    /// Round a circle, facing forwards.
+    Circle { c: Vec3, r: f32, phase: f32, rate: f32 },
+    /// Along the road overhead, at `lat` and `y` from the centreline.
+    Fly { s: f32, rate: f32, lat: f32, y: f32 },
+    /// To and fro on a cable.
+    Cable { a: Vec3, b: Vec3, phase: f32, rate: f32 },
+    /// The track's rolling hazard number `i`.
+    Hazard { i: usize, spins: bool },
+}
+
+/// Swaps scenery to a simpler mesh with distance, and hides it further out.
+#[derive(Component)]
+pub struct Lod {
+    near: Handle<Mesh>,
+    far: Handle<Mesh>,
+    swap: f32,
+    hide: f32,
+    state: u8,
 }
 
 /// Camera-side look of a theme.
@@ -67,18 +88,44 @@ fn sky_of(theme: Theme) -> Sky {
             cloud: v4(0x35265E, 0.6).with_w(0.36),
             extra: Vec4::new(2.2, 0.55, 0., 0.),
         },
+        Theme::Frost => Sky {
+            top: v4(0x2A66C0, 0.9),
+            horizon: v4(0xD6E9FA, 1.0),
+            ground: v4(0xAFC4DA, 0.7),
+            sun: Vec3::new(0.55, 0.36, -0.55).normalize().extend(0.9991),
+            sun_color: v4(0xFFE9C4, 1.),
+            cloud: v4(0xFFFFFF, 1.5).with_w(0.42),
+            extra: Vec4::ZERO,
+        },
+        Theme::Jungle => Sky {
+            top: v4(0x2E8CC4, 0.85),
+            horizon: v4(0xE3EFC4, 1.0),
+            ground: v4(0x4C6B3A, 0.55),
+            sun: Vec3::new(-0.42, 0.66, -0.36).normalize().extend(0.9991),
+            sun_color: v4(0xFFEFB8, 1.1),
+            cloud: v4(0xFFFDF0, 1.5).with_w(0.5),
+            extra: Vec4::ZERO,
+        },
     }
 }
 
+struct Shape {
+    near: Handle<Mesh>,
+    far: Handle<Mesh>,
+    radius: f32,
+}
 struct Ctx<'a, 'w, 's> {
     c: &'a mut Commands<'w, 's>,
     meshes: &'a mut Assets<Mesh>,
     mats: &'a mut Assets<StandardMaterial>,
     images: &'a mut Assets<Image>,
-    sway: &'a mut Assets<SwayMaterial>,
+    kit: &'a Kit,
+    shapes: HashMap<String, Shape>,
     t: &'a Track,
     rng: Rng,
 }
+
+const LEAFY: [&str; 9] = ["palm", "tree", "bush", "fern", "banana", "jungletree", "lotus", "pine", "deadtree"];
 
 impl Ctx<'_, '_, '_> {
     fn std(&mut self, m: StandardMaterial) -> Handle<StandardMaterial> {
@@ -88,14 +135,74 @@ impl Ctx<'_, '_, '_> {
         let h = self.meshes.add(m);
         self.c.spawn((WorldPart, Mesh3d(h), MeshMaterial3d(mat.clone()), Transform::IDENTITY))
     }
-    fn scatter(&mut self, m: Mesh, mat: &Handle<StandardMaterial>, at: &[Transform], shadow: bool) {
-        let h = self.meshes.add(m);
-        for t in at {
-            let mut e = self.c.spawn((WorldPart, Mesh3d(h.clone()), MeshMaterial3d(mat.clone()), *t));
-            if !shadow {
-                e.insert(NotShadowCaster);
+    /// Code-built geometry, sharing the material that every model uses.
+    fn solid(&mut self, mut m: Mb, rough: f32, metal: f32) -> EntityCommands<'_> {
+        m.finish(rough, metal);
+        let h = self.meshes.add(m.packed());
+        self.c.spawn((WorldPart, Mesh3d(h), MeshMaterial3d(self.kit.solid.clone()), Transform::IDENTITY))
+    }
+    fn glow(&mut self, mut m: Mb) {
+        m.uv.fill([1. / 12., GLOW]);
+        let h = self.meshes.add(m.packed());
+        self.c.spawn((WorldPart, Mesh3d(h), MeshMaterial3d(self.kit.solid.clone()), Transform::IDENTITY, NotShadowCaster));
+    }
+    /// Place a Blender model.
+    fn place(&mut self, name: &str, tr: Transform) -> Entity {
+        let s = self.shapes.get(name).unwrap_or_else(|| panic!("no scenery called {name}"));
+        let r = s.radius * tr.scale.max_element();
+        let mat = if LEAFY.iter().any(|l| name.starts_with(l)) { &self.kit.leafy } else { &self.kit.solid };
+        let mut e = self.c.spawn((
+            WorldPart,
+            Mesh3d(s.near.clone()),
+            MeshMaterial3d(mat.clone()),
+            tr,
+            Lod { near: s.near.clone(), far: s.far.clone(), swap: (r * 7.).clamp(24., 170.), hide: (r * 75.).max(110.), state: 0 },
+        ));
+        if r < 0.9 {
+            e.insert(NotShadowCaster);
+        }
+        e.id()
+    }
+    /// `n` copies picked from `names`, scattered beside the road.
+    fn scatter(&mut self, names: &[&str], n: usize, (near, far): (f32, f32), (s0, s1): (f32, f32), ok: impl Fn(Vec3) -> bool) {
+        for p in self.spots(n, near, far, ok) {
+            let k = self.rng.index(names.len());
+            let (yaw, s) = (self.rng.range(0., TAU), self.rng.range(s0, s1));
+            self.place(names[k], Transform::from_translation(p).with_rotation(Quat::from_rotation_y(yaw)).with_scale(Vec3::splat(s)));
+        }
+    }
+    /// Turn a model's front (-Z) towards the nearest bit of road.
+    fn facing(&self, p: Vec3) -> Quat {
+        let i = self.t.nearest(p.x, p.z).1;
+        Quat::from_rotation_y(yaw_of(self.t.pos[i] - p))
+    }
+    /// A spot `off` metres past the barrier at fraction `at` of the lap, facing the road.
+    fn beside(&self, at: f32, side: f32, off: f32) -> Transform {
+        let f = self.t.frame(at * self.t.len);
+        let p = f.pos + f.right * side * (f.hw + self.t.shoulder + off);
+        let q = Vec3::new(p.x, self.t.terrain(p.x, p.z), p.z);
+        Transform::from_translation(q).with_rotation(Quat::from_rotation_y(yaw_of(f.right * -side)))
+    }
+    /// Open ground away from the road, roomiest first: centre and free radius.
+    fn clearings(&self, n: usize, inside: bool) -> Vec<(Vec3, f32)> {
+        let (lo, hi) = self.t.bounds();
+        let pad = if inside { 0. } else { 90. };
+        let (nx, nz) = (((hi.x - lo.x + 2. * pad) / 9.) as usize, ((hi.y - lo.y + 2. * pad) / 9.) as usize);
+        let mut all: Vec<(Vec3, f32)> = par(nx * nz, |i| {
+            let (x, z) = (lo.x - pad + (i % nx) as f32 * 9., lo.y - pad + (i / nx) as f32 * 9.);
+            let (d, k) = self.t.nearest(x, z);
+            let free = d - self.t.hw[k] - self.t.shoulder - 3.;
+            (Vec3::new(x, 0., z), if self.t.inside(x, z) == inside && free < 75. { free } else { -1. })
+        });
+        all.retain(|c| c.1 > 9.);
+        all.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let mut out: Vec<(Vec3, f32)> = vec![];
+        for (c, r) in all {
+            if out.len() < n && out.iter().all(|o| o.0.distance(c) > o.1 + r * 0.5) {
+                out.push((c.with_y(self.t.terrain(c.x, c.z)), r));
             }
         }
+        out
     }
     /// Random spots beside the road, `near..far` metres past the barrier.
     fn spots(&mut self, n: usize, near: f32, far: f32, ok: impl Fn(Vec3) -> bool) -> Vec<Vec3> {
@@ -119,11 +226,6 @@ impl Ctx<'_, '_, '_> {
             }
         }
         out
-    }
-    fn trs(&mut self, p: Vec3, s0: f32, s1: f32) -> Transform {
-        let yaw = self.rng.range(0., TAU);
-        let s = self.rng.range(s0, s1);
-        Transform::from_translation(p).with_rotation(Quat::from_rotation_y(yaw)).with_scale(Vec3::splat(s))
     }
 }
 
@@ -153,6 +255,10 @@ fn sweep(
         }
     }
     for i in 0..(b - a) as u32 {
+        // Leave out missing road
+        if t.gap[a + i as usize] {
+            continue;
+        }
         for j in 0..cols as u32 - 1 {
             let k = i * cols as u32 + j;
             let n = k + cols as u32;
@@ -168,6 +274,10 @@ fn chunks(n: usize) -> impl Iterator<Item = (usize, usize)> {
     (0..n.div_ceil(CHUNK)).map(move |k| (k * CHUNK, ((k + 1) * CHUNK).min(n)))
 }
 
+const THEMES: [(Theme, &str); 5] =
+    [(Theme::Coast, "coast"), (Theme::Canyon, "canyon"), (Theme::Neon, "neon"), (Theme::Frost, "frost"), (Theme::Jungle, "jungle")];
+
+#[allow(clippy::too_many_arguments)]
 pub fn build(
     c: &mut Commands,
     meshes: &mut Assets<Mesh>,
@@ -175,7 +285,8 @@ pub fn build(
     images: &mut Assets<Image>,
     skies: &mut Assets<SkyMaterial>,
     waters: &mut Assets<WaterMaterial>,
-    sway: &mut Assets<SwayMaterial>,
+    kit: &Kit,
+    art: &items::ItemArt,
     track: &Track,
 ) -> Mood {
     let sky = sky_of(track.theme);
@@ -194,70 +305,59 @@ pub fn build(
         Theme::Coast => (11500., 0xFFF3DC),
         Theme::Canyon => (11500., 0xFFC892),
         Theme::Neon => (4200., 0xB4C4FF),
+        Theme::Frost => (8200., 0xFFEBD2),
+        Theme::Jungle => (11000., 0xFFF0C8),
     };
     c.spawn((
         WorldPart,
         Sun,
-        DirectionalLight {
-            color: Color::srgb_u8((col >> 16) as u8, (col >> 8) as u8, col as u8),
-            illuminance: lux,
-            shadow_maps_enabled: true,
-            ..default()
-        },
-        CascadeShadowConfigBuilder {
-            num_cascades: 3,
-            maximum_distance: 150.,
-            first_cascade_far_bound: 16.,
-            ..default()
-        }
-        .build(),
+        DirectionalLight { color: crate::racers::rgb(col), illuminance: lux, shadow_maps_enabled: true, ..default() },
+        CascadeShadowConfigBuilder::default().build(),
         Transform::default().looking_to(-sky.sun.xyz(), Vec3::Y),
     ));
 
-    let mut x = Ctx { c, meshes, mats, images, sway, t: track, rng: Rng::new(track.index as u32 + 11) };
+    let pack = Pack::load(&["common", THEMES.iter().find(|t| t.0 == track.theme).unwrap().1]);
+    let shapes = pack
+        .iter()
+        .filter(|(n, _)| !n.ends_with(".far"))
+        .map(|(n, (m, _))| {
+            let radius = m.pos.iter().map(|p| Vec3::from(*p).length()).fold(0., f32::max);
+            let near = meshes.add(m.clone().packed());
+            let far = format!("{n}.far");
+            let far = if pack.has(&far) { meshes.add(pack.get(&far).0.clone().packed()) } else { near.clone() };
+            (n.clone(), Shape { near, far, radius })
+        })
+        .collect();
+    items::spawn_boxes(c, art, kit, track);
+    let mut x = Ctx { c, meshes, mats, images, kit, shapes, t: track, rng: Rng::new(track.index as u32 + 11) };
     road(&mut x);
     furniture(&mut x);
     match track.theme {
         Theme::Coast => coast(&mut x, waters),
         Theme::Canyon => canyon(&mut x),
         Theme::Neon => neon(&mut x),
+        Theme::Frost => frost(&mut x, waters),
+        Theme::Jungle => jungle(&mut x, waters),
     }
+    let c = |h: u32| crate::racers::rgb(h);
+    let mood = |fog: Color, fog_sun: Color, fog_far: f32, env_intensity: f32, saturation: f32, exposure: f32, bloom: f32| Mood {
+        fog,
+        fog_sun,
+        fog_far,
+        env,
+        env_intensity,
+        saturation,
+        exposure,
+        bloom,
+    };
     match track.theme {
-        Theme::Coast => Mood {
-            fog: Color::srgb(0.66, 0.86, 0.96),
-            fog_sun: Color::srgba(1., 0.95, 0.8, 0.35),
-            fog_far: 1100.,
-            env,
-            env_intensity: 1100.,
-            saturation: 1.12,
-            exposure: 0.15,
-            bloom: 0.1,
-        },
-        Theme::Canyon => Mood {
-            fog: Color::srgb(0.92, 0.70, 0.56),
-            fog_sun: Color::srgba(1., 0.72, 0.38, 0.6),
-            fog_far: 850.,
-            env,
-            env_intensity: 1300.,
-            saturation: 1.06,
-            exposure: 0.1,
-            bloom: 0.13,
-        },
-        Theme::Neon => Mood {
-            fog: Color::srgb(0.17, 0.09, 0.33),
-            fog_sun: Color::NONE,
-            fog_far: 700.,
-            env,
-            env_intensity: 5200.,
-            saturation: 1.1,
-            exposure: 0.2,
-            bloom: 0.24,
-        },
+        Theme::Coast => mood(c(0xA8DBF5), Color::srgba(1., 0.95, 0.8, 0.35), 1100., 1100., 1.12, 0.15, 0.1),
+        Theme::Canyon => mood(c(0xEBB38F), Color::srgba(1., 0.72, 0.38, 0.6), 850., 1300., 1.06, 0.1, 0.13),
+        Theme::Neon => mood(c(0x2B1754), Color::NONE, 700., 5200., 1.1, 0.2, 0.24),
+        Theme::Frost => mood(c(0xC9DFF3), Color::srgba(1., 0.9, 0.72, 0.5), 760., 1000., 1.12, 0., 0.12),
+        Theme::Jungle => mood(c(0xBFD6A4), Color::srgba(1., 0.95, 0.65, 0.55), 520., 1150., 1.12, 0.12, 0.13),
     }
 }
-
-#[derive(Component)]
-pub struct SkyDome;
 
 fn road_texture(theme: Theme) -> Image {
     // Spans the full road width across and 16 m along.
@@ -272,6 +372,8 @@ fn road_texture(theme: Theme) -> Image {
             Theme::Coast => Vec3::splat(0.27 + 0.09 * g + 0.07 * speck + 0.07 * (big - 0.5)) * Vec3::new(1., 1.01, 1.06),
             Theme::Canyon => Vec3::splat(0.31 + 0.09 * g + 0.07 * speck + 0.08 * (big - 0.5)) * Vec3::new(1.06, 0.96, 0.92),
             Theme::Neon => Vec3::splat(0.20 + 0.03 * g + 0.02 * speck) * Vec3::new(0.95, 0.95, 1.35),
+            Theme::Frost => Vec3::splat(0.30 + 0.08 * g + 0.06 * speck) * Vec3::new(0.94, 1., 1.12),
+            Theme::Jungle => Vec3::splat(0.36 + 0.10 * g + 0.05 * speck) * Vec3::new(1.03, 1., 0.86),
         };
         c *= 1. - 0.13 * wear * (0.5 + big);
         let line = |x: f32, w: f32| smooth(w, w - 0.004, (u - x).abs());
@@ -284,6 +386,22 @@ fn road_texture(theme: Theme) -> Image {
                 c *= 1. - 0.45 * smooth(0.02, 0.008, seam);
                 let dash = if (v * 4. + 0.25).fract() < 0.5 { 1. } else { 0. };
                 c = c.lerp(Vec3::new(0.75, 0.85, 1.), (line(1. / 3., 0.007) + line(2. / 3., 0.007)) * dash);
+            }
+            Theme::Jungle => {
+                // Worn flagstones with moss between them
+                let row = (v * 16.).floor();
+                let (sx, sy) = ((u * 7. + hash2(row as i32, 5) * 0.8).fract(), (v * 16.).fract());
+                let edge = sx.min(1. - sx).min(sy.min(1. - sy) * 1.1) + 0.05 * (g - 0.5);
+                c *= 0.86 + 0.26 * hash2((u * 7. + hash2(row as i32, 5) * 0.8).floor() as i32, row as i32);
+                c = c.lerp(Vec3::new(0.20, 0.30, 0.12), smooth(0.085, 0.03, edge) * 0.8);
+                c = c.lerp(Vec3::new(0.30, 0.42, 0.16), smooth(0.55, 0.75, big + 0.25 * m) * 0.7);
+            }
+            Theme::Frost => {
+                let white = Vec3::new(0.93, 0.95, 1.);
+                c = c.lerp(Vec3::new(0.95, 0.72, 0.2), line(0.5, 0.009) * if (v * 2.).fract() < 0.5 { chip } else { 0. });
+                // Snow drifts in from the sides, with two swept wheel tracks
+                let drift = smooth(0.42, 0.62, big * 0.62 + 0.45 * m * m + 0.14 * g) * (1. - 0.55 * wear);
+                c = c.lerp(white, drift * 0.92);
             }
             _ => {
                 let white = Vec3::new(0.93, 0.92, 0.88);
@@ -314,7 +432,7 @@ fn road(x: &mut Ctx) {
     let (col, seams) = ([1.; 4], (t.len / 16.).round() / t.len);
     for (a, b) in chunks(t.n) {
         let m = sweep(t, a, b, across, W, |s, j, _, _| [j as f32 / (W - 1) as f32, s * seams], |_, _| col);
-        x.put(m.mesh_nm(), &mat);
+        x.put(m.packed_nm(), &mat);
     }
 
     // Kerbs, or glowing edge strips at night. Doubled rings keep the stripes crisp.
@@ -323,17 +441,17 @@ fn road(x: &mut Ctx) {
         Theme::Coast => (hex(0xE23B2E), hex(0xF7F4EC)),
         Theme::Canyon => (hex(0xF0A020), hex(0x2B2522)),
         Theme::Neon => ([0.1, 3.2, 5., 1.], [0.1, 3.2, 5., 1.]),
-    };
-    let kerb = if neon {
-        x.std(StandardMaterial { unlit: true, base_color: Color::WHITE, ..default() })
-    } else {
-        x.std(StandardMaterial { perceptual_roughness: 0.6, ..default() })
+        Theme::Frost => (hex(0x2B78D0), hex(0xF2F6FC)),
+        Theme::Jungle => (hex(0x8E8B74), hex(0x6F7259)),
     };
     for side in [-1f32, 1.] {
         let glow = if side < 0. { ca } else if neon { [5., 0.35, 3.4, 1.] } else { ca };
         for (a, b) in chunks(t.n) {
             let mut m = Mb::new();
             for i in a..b {
+                if t.gap[i] {
+                    continue;
+                }
                 let s = i as f32 * t.ds;
                 let c = if stripe(s) { glow } else if neon { glow } else { cb };
                 let pt = |s: f32, d: f32, y: f32| {
@@ -352,7 +470,11 @@ fn road(x: &mut Ctx) {
                     m.quad(q, [[0.; 2]; 4], c);
                 }
             }
-            x.put(m.mesh(), &kerb).insert(NotShadowCaster);
+            if neon {
+                x.glow(m);
+            } else {
+                x.solid(m, 0.6, 0.).insert(NotShadowCaster);
+            }
         }
     }
 
@@ -371,7 +493,7 @@ fn road(x: &mut Ctx) {
     let line = x.std(StandardMaterial { perceptual_roughness: 0.6, depth_bias: 40., ..default() });
     x.put(m.mesh(), &line).insert(NotShadowCaster);
 
-    // Boost pads: animated-looking chevrons that bloom
+    // Boost pads: chevrons that bloom
     let glow = x.std(StandardMaterial { unlit: true, depth_bias: 60., ..default() });
     let base = x.std(StandardMaterial { base_color: Color::srgb(0.05, 0.06, 0.1), perceptual_roughness: 0.3, depth_bias: 30., ..default() });
     for &(ps, pd) in &t.pads {
@@ -399,7 +521,6 @@ fn road(x: &mut Ctx) {
     }
 
     // Jump ramps
-    let wood = x.std(StandardMaterial { perceptual_roughness: 0.55, metallic: if neon { 0.4 } else { 0. }, ..default() });
     for r in &t.ramps {
         let mut m = Mb::new();
         const N: usize = 10;
@@ -417,20 +538,141 @@ fn road(x: &mut Ctx) {
         }
         let (a, b, dn) = (top(N, -r.half), top(N, r.half), Vec3::Y * 2.6);
         m.quad([b, b - dn, a - dn, a], [[0.; 2]; 4], hex(0x2A2C35));
-        x.put(m.mesh(), &wood);
+        x.solid(m, 0.55, if neon { 0.4 } else { 0. });
+    }
+
+    // Sheet ice: a glassy skin over the road
+    if t.ice.iter().any(|i| *i) {
+        let nm = x.images.add(normal_map(256, 1.6, grain(9., 4)));
+        let tex = x.images.add(texture(256, 256, true, |px, py| {
+            let (u, v) = (px as f32 / 256., py as f32 / 256.);
+            let crack = (fbm(u * 6., v * 6., 4, 6) * 2. - 1.).abs();
+            let k = smooth(0.05, 0.0, crack) * 0.35 + 0.18 * fbm(u * 12., v * 12., 3, 12);
+            [0.42 + k, 0.72 + k * 0.7, 0.92 + k * 0.4, 1.]
+        }));
+        let ice = x.std(StandardMaterial {
+            base_color_texture: Some(tex),
+            normal_map_texture: Some(nm),
+            perceptual_roughness: 0.07,
+            reflectance: 0.75,
+            depth_bias: 20.,
+            ..default()
+        });
+        for (a, b) in chunks(t.n) {
+            let mut m = Mb::new();
+            for i in (a..b).filter(|i| t.ice[*i]) {
+                let (s, e) = (i as f32 * t.ds, (i + 1) as f32 * t.ds);
+                // Ragged edges
+                let w = |i: usize, side: f32| side * t.hw[i % t.n] * (0.80 + 0.16 * noise(i as f32 * 0.35, side * 9., 0));
+                for (k0, k1) in [(-1f32, -0.5f32), (-0.5, 0.), (0., 0.5), (0.5, 1.)] {
+                    let p = |s: f32, i: usize, k: f32| {
+                        let d = if k < 0. { -k * w(i, -1.) } else { k * w(i, 1.) };
+                        (t.point(s, d) + Vec3::Y * 0.022, [d / 6., s / 6.])
+                    };
+                    let q = [p(s, i, k0), p(s, i, k1), p(e, i + 1, k1), p(e, i + 1, k0)];
+                    m.quad(q.map(|v| v.0), q.map(|v| v.1), [1.; 4]);
+                }
+            }
+            if m.len() > 0 {
+                x.put(m.packed_nm(), &ice).insert(NotShadowCaster);
+            }
+        }
+    }
+    decks(x);
+}
+
+/// Undersides, end caps and piers for roads held up in the air.
+fn decks(x: &mut Ctx) {
+    let t = x.t;
+    let neon = t.theme == Theme::Neon;
+    let (c, thick) = match t.theme {
+        Theme::Neon => (hex(0x2B3054), 1.),
+        Theme::Frost => (hex(0x8793A8), 1.5),
+        _ => (hex(0x7E7B66), 1.5),
+    };
+    let up = |i: usize| neon || t.bridge[i % t.n] > 0.;
+    let edge = |f: &Frame| f.hw + t.shoulder + if neon { 0.05 } else { 0.35 };
+    let ring = |f: &Frame, j: usize| {
+        let (e, top) = (edge(f), if neon { -0.5 } else { -0.05 });
+        [(e, top), (e, -thick), (e * 0.7, -thick - 0.6), (-e * 0.7, -thick - 0.6), (-e, -thick), (-e, top)][j]
+    };
+    for (a, b) in chunks(t.n) {
+        if !(a..b).any(up) {
+            continue;
+        }
+        let mut m = sweep(t, a, b, ring, 6, |_, _, _, _| [0.; 2], |_, j| if j == 0 || j == 5 { c } else { scale_col(c, 0.7) });
+        // Keep only the raised part
+        let rows: Vec<bool> = (a..b).map(up).collect();
+        let idx = std::mem::take(&mut m.idx);
+        m.idx = idx.chunks(3).filter(|t| rows.get(t[0] as usize / 6).copied().unwrap_or(false)).flatten().copied().collect();
+        if m.idx.is_empty() {
+            continue;
+        }
+        x.solid(m, if neon { 0.4 } else { 0.9 }, if neon { 0.5 } else { 0. });
+    }
+    // Broken ends either side of a gap
+    let mut m = Mb::new();
+    for i in 0..t.n {
+        let next = (i + 1) % t.n;
+        if t.gap[i] == t.gap[next] {
+            continue;
+        }
+        let f = t.frame(next as f32 * t.ds);
+        let e = edge(&f);
+        let p = |d: f32, y: f32| t.point(next as f32 * t.ds, d) + Vec3::Y * y;
+        let mut q = [p(-e, -thick - 0.6), p(e, -thick - 0.6), p(e, 0.), p(-e, 0.)];
+        if t.gap[next] {
+            q.swap(0, 1);
+            q.swap(2, 3);
+        }
+        m.quad(q, [[0.; 2]; 4], c);
+        if !neon {
+            // Snapped beams
+            for k in 0..7 {
+                let d = (k as f32 / 6. - 0.5) * 2. * (e - 0.6);
+                let out = f.tan * if t.gap[next] { 1. } else { -1. } * x.rng.range(0.3, 1.6);
+                m.tube(&[p(d, -0.7), p(d, -0.8 - 0.2 * out.length()) + out], &[0.24, 0.14], scale_col(c, 0.8), 6);
+            }
+        }
+    }
+    if m.len() > 0 {
+        x.solid(m, 0.9, 0.);
+    }
+    if neon {
+        return;
+    }
+    // Piers down to the ground, staying clear of any road below
+    let mut m = Mb::new();
+    for i in (0..t.n).step_by(9) {
+        if t.bridge[i] == 0. || t.gap[i] {
+            continue;
+        }
+        let f = t.frame(i as f32 * t.ds);
+        for side in [-1f32, 1.] {
+            let top = t.point(i as f32 * t.ds, side * (edge(&f) - 1.2)) - Vec3::Y * thick;
+            let below = (0..t.n).any(|k| t.bridge[k] == 0. && (t.pos[k] - top).with_y(0.).length() < t.hw[k] + t.shoulder + 1.5);
+            if below {
+                continue;
+            }
+            let g = t.terrain(top.x, top.z) - 2.;
+            m.tube(&[top.with_y(g), top.with_y(mix(g, top.y, 0.5)), top], &[1.25, 0.95, 1.05], c, 10);
+        }
+    }
+    if m.len() > 0 {
+        x.solid(m, 0.9, 0.);
     }
 }
 
+
+
 fn furniture(x: &mut Ctx) {
     let t = x.t;
-    let paint = x.std(StandardMaterial { perceptual_roughness: 0.45, ..default() });
-    let glow = x.std(StandardMaterial { unlit: true, ..default() });
     // Barriers
     for side in [-1f32, 1.] {
         for (a, b) in chunks(t.n) {
             let (mut m, mut g) = (Mb::new(), Mb::new());
             for i in a..b {
-                if !t.rail[i] {
+                if !t.rail[i] || t.gap[i] {
                     continue;
                 }
                 let s = i as f32 * t.ds;
@@ -448,16 +690,18 @@ fn furniture(x: &mut Ctx) {
                         }
                     }
                     _ => {
-                        let coast = t.theme == Theme::Coast;
-                        let c = match (coast, (i / 3) % 2 == 0) {
-                            (true, true) => hex(0xF5F2E8),
-                            (true, false) => hex(0x1E9BC4),
-                            (false, true) => hex(0x9A5B33),
-                            (false, false) => hex(0x7E4727),
+                        let (c0, c1, post) = match t.theme {
+                            Theme::Coast => (0xF5F2E8, 0x1E9BC4, 0xE9E4D6),
+                            Theme::Canyon => (0x9A5B33, 0x7E4727, 0x5E3620),
+                            Theme::Frost => (0x8A5A38, 0x74492C, 0x4E3220),
+                            _ => (0x8F8C76, 0x7C7B64, 0x9C9880),
                         };
-                        for (lo, hi) in [(0.30, 0.58), (0.72, 1.0)] {
+                        let c = hex(if (i / 3) % 2 == 0 { c0 } else { c1 });
+                        let planks: &[(f32, f32)] = if t.theme == Theme::Jungle { &[(-0.1, 0.85)] } else { &[(0.30, 0.58), (0.72, 1.0)] };
+                        let w = if t.theme == Theme::Jungle { 0.4 } else { 0.12 };
+                        for &(lo, hi) in planks {
                             // Plank: two faces and a top
-                            for (o, f) in [(0., side), (0.12, -side)] {
+                            for (o, f) in [(0., side), (w, -side)] {
                                 let mut q = [p(s, o, lo), p(e, o, lo), p(e, o, hi), p(s, o, hi)];
                                 if f < 0. {
                                     q.swap(0, 1);
@@ -465,24 +709,30 @@ fn furniture(x: &mut Ctx) {
                                 }
                                 m.quad(q, [[0.; 2]; 4], c);
                             }
-                            let mut q = [p(s, 0., hi), p(s, 0.12, hi), p(e, 0.12, hi), p(e, 0., hi)];
+                            let mut q = [p(s, 0., hi), p(s, w, hi), p(e, w, hi), p(e, 0., hi)];
                             if side < 0. {
                                 q.swap(0, 1);
                                 q.swap(2, 3);
                             }
-                            m.quad(q, [[0.; 2]; 4], c);
+                            // Snow settles on top, moss on stone
+                            let top = match t.theme {
+                                Theme::Frost => hex(0xF4F8FF),
+                                Theme::Jungle => hex(0x6F8F42),
+                                _ => c,
+                            };
+                            m.quad(q, [[0.; 2]; 4], top);
                         }
                         if i % 3 == 0 {
-                            m.tube(&[p(s, 0.2, -0.8), p(s, 0.2, 1.14)], &[0.11, 0.09], if coast { hex(0xE9E4D6) } else { hex(0x5E3620) }, 8);
+                            m.tube(&[p(s, 0.2, -0.8), p(s, 0.2, 1.14)], &[0.11, 0.09], hex(post), 8);
                         }
                     }
                 }
             }
             if m.len() > 0 {
-                x.put(m.mesh(), &paint);
+                x.solid(m, 0.55, 0.);
             }
             if g.len() > 0 {
-                x.put(g.mesh(), &glow).insert(NotShadowCaster);
+                x.glow(g);
             }
         }
     }
@@ -490,41 +740,19 @@ fn furniture(x: &mut Ctx) {
     // Start gantry
     let f = t.frame(1.);
     let w = f.hw + t.shoulder + 1.;
-    let (mut m, mut g) = (Mb::new(), Mb::new());
-    let at = |d: f32, y: f32| f.pos + f.right * d + Vec3::Y * y;
     let rot = Quat::from_rotation_y(yaw_of(f.tan));
-    let main = match t.theme {
-        Theme::Coast => hex(0xF2542D),
-        Theme::Canyon => hex(0xE0A030),
-        Theme::Neon => hex(0x2A2F55),
-    };
-    for d in [-1f32, 1.] {
-        m.tube(&[at(d * w, -3.), at(d * w, 7.)], &[0.42, 0.34], hex(0xE8EAF0), 16);
-        m.sq(at(d * w, 7.2), Vec3::splat(0.6), (1., 1.), rot, main, 18);
+    x.place("gantry", Transform::from_translation(f.pos).with_rotation(rot).with_scale(Vec3::new(w / 10., 1., 1.)));
+
+    // Ornaments standing in the road, and hazards rolling across it
+    for &(s, d) in &t.blocks {
+        let q = Quat::from_rotation_y(yaw_of(t.frame(s).tan));
+        x.place("block", Transform::from_translation(t.point(s, d)).with_rotation(q));
     }
-    m.sq(at(0., 6.7), Vec3::new(w, 1.05, 0.35), (0.16, 0.16), rot, main, 28);
-    for r in 0..2 {
-        for k in 0..28 {
-            let c = if (r + k) % 2 == 0 { hex(0xF8F8F8) } else { hex(0x111114) };
-            let q = w * 0.9 / 14.;
-            for z in [-1f32, 1.] {
-                m.cube(
-                    at(-w * 0.9 + (k as f32 + 0.5) * q, 5.95 + r as f32 * 0.42) + f.tan * 0.36 * z,
-                    Vec3::new(q / 2., 0.21, 0.02),
-                    rot,
-                    c,
-                );
-            }
-        }
+    for i in 0..t.movers.len() {
+        let neon = t.theme == Theme::Neon;
+        let e = x.place("mover", Transform::from_scale(Vec3::splat(if neon { 1. } else { MOVER_R })));
+        x.c.entity(e).insert(Motion::Hazard { i, spins: neon });
     }
-    for k in 0..9 {
-        let c = [[6., 1.2, 0.3, 1.], [6., 4.5, 0.8, 1.], [0.4, 4., 6., 1.]][k % 3];
-        for z in [-1f32, 1.] {
-            g.ball(at((k as f32 - 4.) * w * 0.2, 7.25) + f.tan * 0.3 * z, 0.15, c);
-        }
-    }
-    x.put(m.mesh(), &paint);
-    x.put(g.mesh(), &glow);
 
     // Chevron boards on the outside of the sharpest bends
     let mut m = Mb::new();
@@ -532,7 +760,7 @@ fn furniture(x: &mut Ctx) {
     let mut last = -100f32;
     for i in 0..t.n {
         let s = i as f32 * t.ds;
-        if t.curv[i].abs() < 0.021 || s - last < 8. || !t.rail[i] {
+        if t.curv[i].abs() < 0.021 || s - last < 8. || !t.rail[i] || t.bridge[i] > 0. {
             continue;
         }
         last = s;
@@ -556,42 +784,24 @@ fn furniture(x: &mut Ctx) {
         }
     }
     if m.len() > 0 {
-        x.put(m.mesh(), &paint);
-        x.put(g.mesh(), &glow).insert(NotShadowCaster);
+        x.solid(m, 0.45, 0.);
+        x.glow(g);
     }
 
-    // Grandstands by the start, full of blobby spectators
+    // Grandstands by the start
     if t.theme != Theme::Neon {
-        let mut m = Mb::new();
-        for (ss, side) in [(-22f32, 1f32), (22., -1.), (48., 1.)] {
+        for (ss, side) in [(-24f32, 1f32), (24., -1.), (50., 1.)] {
             let f = t.frame(ss);
-            let y = Quat::from_rotation_y(yaw_of(f.tan));
-            let o = f.pos + f.right * side * (f.hw + t.shoulder + 3.);
-            for r in 0..5 {
-                let rf = r as f32;
-                let c = o + f.right * side * rf * 1.3 + Vec3::Y * (rf * 0.8 - 1.4);
-                m.cube(c, Vec3::new(0.65, 1.8, 11.), y, if r % 2 == 0 { hex(0xD8DCE4) } else { hex(0xB9C0CC) });
-                for k in 0..17 {
-                    if x.rng.f() < 0.13 {
-                        continue;
-                    }
-                    let p = c + Vec3::Y * 2.05 + f.tan * ((k as f32 - 8.) * 1.25 + x.rng.range(-0.2, 0.2));
-                    let col = hex([0xE94F37, 0x3FA7D6, 0xFAC05E, 0x59CD90, 0xEE6FB2, 0xF7F7F7, 0x8E63D2][x.rng.index(7)]);
-                    m.sq(p, Vec3::new(0.27, 0.38, 0.27), (1., 1.), Quat::IDENTITY, col, 8);
-                    m.sq(p + Vec3::Y * 0.52, Vec3::splat(0.21), (1., 1.), Quat::IDENTITY, hex([0xF2C9A1, 0x9C6B45, 0x6B4630, 0x7CC96B][x.rng.index(4)]), 8);
-                }
-            }
-            for k in [-10.5f32, 0., 10.5] {
-                m.cyl(o + f.tan * k + f.right * side * 5.9 - Vec3::Y * 2., o + f.tan * k + f.right * side * 5.9 + Vec3::Y * 7., 0.13, hex(0xE8EAF0), 8);
-            }
-            m.cube(o + f.right * side * 3.4 + Vec3::Y * 7., Vec3::new(3.8, 0.1, 11.6), y * Quat::from_rotation_z(side * 0.12), main);
+            let o = f.pos + f.right * side * (f.hw + t.shoulder + 2.2);
+            // Seats climb towards the model's +X
+            let yaw = yaw_of(f.tan) + if side > 0. { 0. } else { PI };
+            x.place("stand", Transform::from_translation(o).with_rotation(Quat::from_rotation_y(yaw)));
         }
-        x.put(m.mesh(), &paint);
     }
 }
 
 /// Verge strips plus the heightfield beyond them.
-fn land(x: &mut Ctx, tex_scale: f32, verge: impl Fn(f32, f32) -> Col, ground: impl Fn(Vec3, Vec3) -> Col, margin: f32) {
+fn land(x: &mut Ctx, tex_scale: f32, verge: impl Fn(f32, f32) -> Col, ground: impl Fn(Vec3, Vec3) -> Col + Sync, margin: f32) {
     let t = x.t;
     let det = x.images.add(texture(512, 512, true, |px, py| {
         let (u, v) = (px as f32 / 512., py as f32 / 512.);
@@ -617,59 +827,64 @@ fn land(x: &mut Ctx, tex_scale: f32, verge: impl Fn(f32, f32) -> Col, ground: im
                 b,
                 |f, j| {
                     let k = if side > 0. { j } else { 5 - j };
+                    if f.bridge > 0. && k > 3 {
+                        // No embankment on a bridge
+                        return (side * (f.hw + sh + 0.3), -0.05);
+                    }
                     (side * (f.hw + off[k]), y[k])
                 },
                 6,
                 |s, _, q, _| [q.0 / tex_scale, s * (t.len / tex_scale).round() / t.len],
                 |s, j| verge(s, off[if side > 0. { j } else { 5 - j }]),
             );
-            x.put(m.mesh_nm(), &mat);
+            x.put(m.packed_nm(), &mat);
         }
     }
     let (lo, hi) = t.bounds();
     let (lo, hi) = (lo - margin, hi + margin);
     const CELL: f32 = 4.;
     let (nx, nz) = (((hi.x - lo.x) / CELL) as usize + 1, ((hi.y - lo.y) / CELL) as usize + 1);
-    let hs: Vec<f32> =
-        (0..nx * nz).map(|i| t.terrain(lo.x + (i % nx) as f32 * CELL, lo.y + (i / nx) as f32 * CELL)).collect();
+    let hs = par(nx * nz, |i| t.terrain(lo.x + (i % nx) as f32 * CELL, lo.y + (i / nx) as f32 * CELL));
     let h = |i: usize, j: usize| hs[j.min(nz - 1) * nx + i.min(nx - 1)];
     const T: usize = 32;
-    for bj in (0..nz - 1).step_by(T) {
-        for bi in (0..nx - 1).step_by(T) {
-            let (ei, ej) = ((bi + T).min(nx - 1), (bj + T).min(nz - 1));
-            let mut m = Mb::new();
-            for j in bj..=ej {
-                for i in bi..=ei {
-                    let p = Vec3::new(lo.x + i as f32 * CELL, h(i, j), lo.y + j as f32 * CELL);
-                    let n = Vec3::new(h(i.saturating_sub(1), j) - h(i + 1, j), 2. * CELL, h(i, j.saturating_sub(1)) - h(i, j + 1));
-                    m.vert(p, n, [p.x / tex_scale, p.z / tex_scale], ground(p, n.normalize()));
-                }
+    let tiles: Vec<(usize, usize)> = (0..nz - 1).step_by(T).flat_map(|j| (0..nx - 1).step_by(T).map(move |i| (i, j))).collect();
+    let built = par(tiles.len(), |k| {
+        let (bi, bj) = tiles[k];
+        let (ei, ej) = ((bi + T).min(nx - 1), (bj + T).min(nz - 1));
+        let mut m = Mb::new();
+        for j in bj..=ej {
+            for i in bi..=ei {
+                let p = Vec3::new(lo.x + i as f32 * CELL, h(i, j), lo.y + j as f32 * CELL);
+                let n = Vec3::new(h(i.saturating_sub(1), j) - h(i + 1, j), 2. * CELL, h(i, j.saturating_sub(1)) - h(i, j + 1));
+                m.vert(p, n, [p.x / tex_scale, p.z / tex_scale], ground(p, n.normalize()));
             }
-            let w = (ei - bi + 1) as u32;
-            for j in 0..(ej - bj) as u32 {
-                for i in 0..w - 1 {
-                    let k = j * w + i;
-                    m.idx.extend([k, k + w, k + 1, k + 1, k + w, k + w + 1]);
-                }
-            }
-            x.put(m.mesh_nm(), &mat);
         }
+        let w = (ei - bi + 1) as u32;
+        for j in 0..(ej - bj) as u32 {
+            for i in 0..w - 1 {
+                let k = j * w + i;
+                m.idx.extend([k, k + w, k + 1, k + 1, k + w, k + w + 1]);
+            }
+        }
+        m.packed_nm()
+    });
+    for m in built {
+        x.put(m, &mat);
     }
 }
 
 /// Merge small plants into swaying chunks. Placed on the verge and just past the barrier.
 fn tufts(x: &mut Ctx, per_chunk: usize, reach: f32, min_y: f32, make: impl Fn(&mut Mb, Vec3, &mut Rng)) {
     let t = x.t;
-    let mat = x.sway.add(SwayMaterial {
-        base: StandardMaterial { perceptual_roughness: 0.9, reflectance: 0.15, double_sided: true, cull_mode: None, ..default() },
-        extension: Sway::default(),
-    });
     for (a, b) in (0..t.n.div_ceil(30)).map(|k| (k * 30, ((k + 1) * 30).min(t.n))) {
         let mut m = Mb::new();
         for _ in 0..per_chunk {
             let s = x.rng.range(a as f32, b as f32) * t.ds;
             let f = t.frame(s);
             let side = if x.rng.f() < 0.5 { -1. } else { 1. };
+            if f.bridge > 0. {
+                continue;
+            }
             let past = x.rng.f() < 0.6;
             let off = if past { t.shoulder + 0.5 + reach * x.rng.f().powi(2) } else { t.shoulder * x.rng.range(0.35, 0.98) };
             let d = side * (f.hw + off);
@@ -688,8 +903,15 @@ fn tufts(x: &mut Ctx, per_chunk: usize, reach: f32, min_y: f32, make: impl Fn(&m
             }
         }
         if m.len() > 0 {
-            let h = x.meshes.add(m.mesh());
-            x.c.spawn((WorldPart, Mesh3d(h), MeshMaterial3d(mat.clone()), Transform::IDENTITY, NotShadowCaster));
+            // Fold the strip around its middle, so it can be hidden by distance
+            let mid = t.pos[(a + b) / 2];
+            for p in &mut m.pos {
+                *p = (Vec3::from(*p) - mid).to_array();
+            }
+            m.finish(0.9, 0.);
+            let h = x.meshes.add(m.packed());
+            let lod = Lod { near: h.clone(), far: h.clone(), swap: 1e9, hide: 95., state: 0 };
+            x.c.spawn((WorldPart, Mesh3d(h), MeshMaterial3d(x.kit.leafy.clone()), Transform::from_translation(mid), NotShadowCaster, lod));
         }
     }
 }
@@ -724,61 +946,69 @@ fn balloon(a: u32, b: u32) -> Mb {
     m
 }
 
-fn balloons(x: &mut Ctx, mat: &Handle<StandardMaterial>, n: usize) {
+fn balloons(x: &mut Ctx, n: usize) {
     let (lo, hi) = x.t.bounds();
     for k in 0..n {
         let (a, b) = [(0xE94F37, 0xFFF3D6), (0x2B9EB3, 0xFCAB10), (0x8E3FD0, 0xF7C948), (0x44AF69, 0xF8F8F2)][k % 4];
-        let h = x.meshes.add(balloon(a, b).mesh());
         let p = Vec3::new(x.rng.range(lo.x, hi.x), x.rng.range(55., 100.), x.rng.range(lo.y, hi.y));
-        x.c.spawn((
-            WorldPart,
-            Mesh3d(h),
-            MeshMaterial3d(mat.clone()),
+        x.solid(balloon(a, b), 0.7, 0.).insert((
             Transform::from_translation(p).with_scale(Vec3::splat(1.5)),
-            Bob { base: p, amp: 3., rate: 0.25 + 0.1 * k as f32, spin: 0.08 },
+            Motion::Bob { base: p, amp: 3., rate: 0.25 + 0.1 * k as f32, spin: 0.08 },
             NotShadowCaster,
         ));
     }
 }
 
-fn palm(r: &mut Rng) -> (Mb, Mb) {
-    let (mut m, mut l) = (Mb::new(), Mb::new());
-    let (lean, h) = (r.range(0.8, 2.4), r.range(6.5, 9.));
-    let pts: Vec<Vec3> = (0..=9).map(|i| i as f32 / 9.).map(|k| Vec3::new(lean * k * k, h * k, 0.)).collect();
-    let rad: Vec<f32> = (0..=9).map(|i| 0.30 - 0.15 * i as f32 / 9. + if i == 0 { 0.12 } else { 0. }).collect();
-    m.tube(&pts, &rad, hex(0x9A7650), 10);
-    m.tint(0, |p, _, c| scale_col(c, if (p.y * 2.6).fract() < 0.3 { 0.62 } else { 1. }));
-    let top = pts[9];
-    for k in 0..4 {
-        let a = k as f32 * 1.7;
-        m.ball(top + Vec3::new(a.cos() * 0.26, -0.28, a.sin() * 0.26), 0.2, hex(0x6B4423));
+/// A sheet of water at `level`. Shallow parts lighten towards `reef`.
+fn water(x: &mut Ctx, waters: &mut Assets<WaterMaterial>, level: f32, deep: Vec3, reef: Vec3, sea: bool) -> (Vec2, f32) {
+    let t = x.t;
+    let nm = x.images.add(normal_map(512, 7., |u, v| {
+        0.6 * fbm(u * 8., v * 8., 4, 8) + 0.4 * (1. - (fbm(u * 6. + 0.3, v * 6., 3, 6) * 2. - 1.).abs())
+    }));
+    let mat = waters.add(WaterMaterial {
+        base: StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.1, reflectance: 0.5, alpha_mode: AlphaMode::Blend, ..default() },
+        extension: Water { normals: nm, deep: deep.extend(1.), reef: reef.extend(1.) },
+    });
+    let (lo, hi) = t.bounds();
+    let (cx, half) = ((lo + hi) / 2., ((hi - lo) / 2. + 188.).max_element());
+    const N: usize = 180;
+    // Fine near the road, stretching out to the horizon at the rim
+    let axis = |k: usize| {
+        let u = k as f32 / N as f32 * 2. - 1.;
+        if !sea {
+            u * half
+        } else if u.abs() < 0.9 {
+            u / 0.9 * half
+        } else {
+            u.signum() * (half + ((u.abs() - 0.9) / 0.1).powi(2) * 1500.)
+        }
+    };
+    let w = N + 1;
+    let depth = par(w * w, |k| {
+        let (a, b) = (axis(k % w), axis(k / w));
+        if a.abs() < half && b.abs() < half { level - t.terrain(cx.x + a, cx.y + b) } else { 7. }
+    });
+    let mut m = Mb::new();
+    for (k, d) in depth.iter().enumerate() {
+        m.vert(Vec3::new(cx.x + axis(k % w), level, cx.y + axis(k / w)), Vec3::Y, [0.; 2], [1., 1., 1., smooth(if sea { 6.5 } else { 3. }, 0., *d)]);
     }
-    for k in 0..11 {
-        let a = k as f32 / 11. * TAU + r.range(-0.15, 0.15);
-        let (len, up) = (r.range(3.1, 4.), r.range(0.5, 1.5));
-        let out = Vec3::new(a.cos(), 0., a.sin());
-        let side = Vec3::new(-a.sin(), 0., a.cos());
-        let spine = |t: f32| top + out * len * t + Vec3::Y * (up * t * 1.6 - 3.2 * t * t);
-        const S: usize = 8;
-        let g = mix_col(hex(0x2F8F3A), hex(0x7DBB3C), r.f());
-        for i in 0..S {
-            let (t0, t1) = (i as f32 / S as f32, (i + 1) as f32 / S as f32);
-            let w = |t: f32| 0.62 * (t * PI * 0.94 + 0.12).sin().max(0.03);
-            for d in [-1f32, 1.] {
-                let v = |t: f32, k: f32| spine(t) + side * d * w(t) * k - Vec3::Y * w(t) * k * 0.5;
-                let c0 = scale_col(g, 0.7 + 0.45 * t0);
-                let b = l.len() as u32;
-                let n = Vec3::Y * 0.8 + side * d * 0.5;
-                for (p, t) in [(v(t0, 0.), t0), (v(t0, 1.) + out * 0.12, t0), (v(t1, 0.86) - out * 0.1, t1), (v(t1, 0.), t1)] {
-                    let mut c = c0;
-                    c[3] = 1. - 0.28 * t;
-                    l.vert(p, n, [0.; 2], c);
-                }
-                l.idx.extend([b, b + 1, b + 2, b, b + 2, b + 3]);
+    for j in 0..N {
+        for i in 0..N {
+            let k = j * w + i;
+            // Skip squares buried under the land
+            if [k, k + 1, k + w, k + w + 1].iter().all(|v| depth[*v] < -0.6) {
+                continue;
             }
+            m.idx.extend([k, k + w, k + 1, k + 1, k + w, k + w + 1].map(|v| v as u32));
         }
     }
-    (m, l)
+    let h = x.meshes.add(m.packed());
+    x.c.spawn((WorldPart, Mesh3d(h), MeshMaterial3d(mat), Transform::IDENTITY, NotShadowCaster));
+    (cx, half)
+}
+
+fn at(p: Vec3) -> Transform {
+    Transform::from_translation(p)
 }
 
 fn coast(x: &mut Ctx, waters: &mut Assets<WaterMaterial>) {
@@ -800,105 +1030,52 @@ fn coast(x: &mut Ctx, waters: &mut Assets<WaterMaterial>) {
     };
     land(x, 7., verge, ground, 190.);
 
-    // Sea: vertex alpha is shallowness
-    let nm = x.images.add(normal_map(512, 7., |u, v| {
-        0.6 * fbm(u * 8., v * 8., 4, 8) + 0.4 * (1. - (fbm(u * 6. + 0.3, v * 6., 3, 6) * 2. - 1.).abs())
-    }));
-    let water = waters.add(WaterMaterial {
-        base: StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.1, reflectance: 0.5, alpha_mode: AlphaMode::Blend, ..default() },
-        extension: Water { normals: nm },
-    });
-    let (lo, hi) = t.bounds();
-    let (cx, half) = ((lo + hi) / 2., ((hi - lo) / 2. + 188.).max_element());
-    let mut m = Mb::new();
-    const N: usize = 180;
-    // Fine near the island, stretching out to the horizon at the rim
-    let axis = |k: usize| {
-        let u = k as f32 / N as f32 * 2. - 1.;
-        if u.abs() < 0.9 { u / 0.9 * half } else { u.signum() * (half + ((u.abs() - 0.9) / 0.1).powi(2) * 1500.) }
-    };
-    for j in 0..=N {
-        for i in 0..=N {
-            let p = Vec3::new(cx.x + axis(i), 0., cx.y + axis(j));
-            let inside = axis(i).abs() < half && axis(j).abs() < half;
-            let depth = if inside { -t.terrain(p.x, p.z) } else { 7. };
-            m.vert(p, Vec3::Y, [0.; 2], [1., 1., 1., smooth(6.5, 0., depth)]);
-        }
-    }
-    let w = N as u32 + 1;
-    for j in 0..N as u32 {
-        for i in 0..N as u32 {
-            let k = j * w + i;
-            m.idx.extend([k, k + w, k + 1, k + 1, k + w, k + w + 1]);
-        }
-    }
-    let h = x.meshes.add(m.mesh());
-    x.c.spawn((WorldPart, Mesh3d(h), MeshMaterial3d(water), Transform::IDENTITY, NotShadowCaster));
+    let (cx, half) = water(x, waters, 0., Vec3::new(0.004, 0.085, 0.19), Vec3::new(0.02, 0.50, 0.50), true);
 
-    let mat = x.std(StandardMaterial { perceptual_roughness: 0.85, reflectance: 0.25, ..default() });
-    let leaf = x.sway.add(SwayMaterial {
-        base: StandardMaterial { perceptual_roughness: 0.7, double_sided: true, cull_mode: None, diffuse_transmission: 0.25, ..default() },
-        extension: Sway::default(),
-    });
-    for _ in 0..4 {
-        let (tr, lf) = palm(&mut x.rng);
-        let (tr, lf) = (x.meshes.add(tr.mesh()), x.meshes.add(lf.mesh()));
-        for p in x.spots(48, 2.2, 45., |p| p.y > 0.7 && p.y < 26.) {
-            let at = x.trs(p - Vec3::Y * 0.3, 0.8, 1.25);
-            x.c.spawn((WorldPart, Mesh3d(tr.clone()), MeshMaterial3d(mat.clone()), at));
-            x.c.spawn((WorldPart, Mesh3d(lf.clone()), MeshMaterial3d(leaf.clone()), at));
+    // Landmarks first, so the trees can keep clear of them
+    let mut keep: Vec<(Vec3, f32)> = vec![];
+    if let Some(&(p, r)) = x.clearings(1, true).first() {
+        let k = (r / 9.).clamp(1., 2.2);
+        let q = x.facing(p);
+        x.place("ferris", at(p).with_rotation(q).with_scale(Vec3::splat(k)));
+        let e = x.place("ferris.rotor", at(p + Vec3::Y * 12.5 * k).with_rotation(q).with_scale(Vec3::splat(k)));
+        x.c.entity(e).insert(Motion::Spin { axis: Vec3::Z, rate: 0.16 });
+        keep.push((p, 14. * k));
+    }
+    let shore = x.spots(3, 22., 60., |p| (0.2..4.).contains(&p.y));
+    if let Some(&p) = shore.first() {
+        let q = x.facing(p);
+        x.place("lighthouse", at(p).with_rotation(q).with_scale(Vec3::splat(1.5)));
+        keep.push((p, 6.));
+    }
+    // A seaside village by the start, and a few cottages elsewhere
+    for k in 0..13 {
+        let (a, side) = if k < 8 { (0.03 + 0.021 * (k / 2) as f32 + if k > 3 { 0.03 } else { 0. }, if k % 2 == 0 { 1. } else { -1. }) } else { (0.2 + 0.13 * (k - 8) as f32, 1.) };
+        let mut tr = x.beside(a, side, 13. + 3. * (k % 3) as f32);
+        if tr.translation.y < 1. || x.t.nearest(tr.translation.x, tr.translation.z).0 < 20. {
+            continue;
         }
+        tr.scale = Vec3::splat(1.25);
+        keep.push((tr.translation, 8.));
+        x.place(["house0", "house1", "house2"][k % 3], tr);
     }
-    // Rounded broadleaf trees on the hills
-    let mut tree = Mb::new();
-    tree.tube(&[Vec3::ZERO, Vec3::Y * 2.5], &[0.35, 0.22], hex(0x7A5636), 8);
-    for (p, r) in [(Vec3::new(0., 4., 0.), 2.), (Vec3::new(1.2, 3.3, 0.5), 1.4), (Vec3::new(-1.1, 3.5, -0.6), 1.5), (Vec3::new(0.2, 3.4, -1.3), 1.3)] {
-        tree.rock(p, Vec3::splat(r * 1.15), hex(0x3F9A3C), p.x * 3. + 2.);
-    }
-    tree.tint(0, |p, n, c| if p.y > 2.2 { mix_col(scale_col(c, 0.6), hex(0x9BD24F), (n.y * 0.5 + 0.5) * smooth(2., 5.5, p.y)) } else { c });
-    let at: Vec<_> = x.spots(150, 14., 100., |p| p.y > 6.).into_iter().map(|p| x_tr(&mut Rng::new(p.x.to_bits()), p, 0.8, 1.7)).collect();
-    x.scatter(tree.mesh(), &mat, &at, true);
-
-    for k in 0..3 {
-        let mut r = Mb::new();
-        r.rock(Vec3::Y * 0.4, Vec3::new(1.3, 1., 1.1), hex(0xA79B88), k as f32 * 2.3);
-        r.tint(0, |p, n, c| mix_col(scale_col(c, 0.65 + 0.3 * p.y), hex(0x7FAE55), smooth(0.75, 0.95, n.y) * 0.6));
-        let at: Vec<_> = x.spots(45, 1.5, 60., |p| p.y > -2.).into_iter().map(|p| x_tr(&mut Rng::new(p.z.to_bits()), p, 0.5, 2.6)).collect();
-        x.scatter(r.mesh(), &mat, &at, true);
-    }
-    // Beach umbrellas and towels
-    for col in [0xE94F37u32, 0x2B9EB3, 0xFCAB10] {
-        let mut u = Mb::new();
-        u.cyl(Vec3::Y * -0.5, Vec3::Y * 2.3, 0.04, hex(0xF2EEE2), 8);
-        let s = u.len();
-        u.cone(Vec3::Y * 1.9, Vec3::Y * 2.55, 1.5, [1.; 4]);
-        u.tint(s, |p, _, _| if ((p.z.atan2(p.x) / TAU * 8.).floor() as i32).rem_euclid(2) == 0 { hex(col) } else { hex(0xFFFAF0) });
-        u.cube(Vec3::new(1.5, 0.08, 0.3), Vec3::new(0.45, 0.04, 0.95), Quat::from_rotation_y(0.3), hex(col));
-        let at: Vec<_> = x.spots(16, 5., 32., |p| p.y > 0.4 && p.y < 1.8).into_iter().map(|p| Transform::from_translation(p)).collect();
-        x.scatter(u.mesh(), &mat, &at, true);
-    }
-    // Sailboats
-    let mut b = Mb::new();
-    b.sq(Vec3::Y * 0.4, Vec3::new(1.3, 0.8, 3.6), (0.8, 0.9), Quat::IDENTITY, hex(0xFAFAF5), 20);
-    b.tint(0, |p, _, c| if p.y < 0.35 { hex(0xD8432F) } else { c });
-    b.cyl(Vec3::Y, Vec3::Y * 9., 0.08, hex(0x8A6A48), 8);
-    for (a, c, d, col) in [(0.25f32, 3.2f32, 8.7f32, 0xFFFFFFu32), (-0.3, -2.8, 7.4, 0xFF9F45)] {
-        let q = [Vec3::new(0., 1.8, a), Vec3::new(0.5, 1.8, c), Vec3::new(0., d, a)];
-        for (o, i, k) in [(q[0], q[1], q[2]), (q[0], q[2], q[1])] {
-            b.quad([o, i, k, k], [[0.; 2]; 4], hex(col));
-        }
-    }
-    let boat = x.meshes.add(b.mesh());
+    let free = move |p: Vec3| keep.iter().all(|k| (k.0 - p).with_y(0.).length() > k.1);
+    x.scatter(&["palm0", "palm1", "palm2"], 190, (2.4, 45.), (0.85, 1.3), |p| p.y > 0.7 && p.y < 26. && free(p));
+    x.scatter(&["tree"], 130, (12., 100.), (0.9, 1.7), |p| p.y > 5. && free(p));
+    x.scatter(&["bush"], 110, (1.6, 26.), (0.7, 1.4), |p| p.y > 2. && free(p));
+    x.scatter(&["rock0", "rock1", "rock2"], 110, (1.8, 60.), (0.5, 2.6), |p| p.y > -2. && free(p));
+    x.scatter(&["umbrella0", "umbrella1", "umbrella2"], 42, (5., 32.), (0.9, 1.1), |p| p.y > 0.4 && p.y < 1.8 && free(p));
     for k in 0..9 {
         let a = k as f32 / 9. * TAU;
         let p = Vec3::new(cx.x + a.cos() * half * 0.98, 0., cx.y + a.sin() * half * 0.98);
         if t.terrain(p.x, p.z) > -4. {
             continue;
         }
-        let r = Quat::from_rotation_y(x.rng.range(0., TAU));
-        x.c.spawn((WorldPart, Mesh3d(boat.clone()), MeshMaterial3d(mat.clone()), Transform::from_translation(p).with_rotation(r).with_scale(Vec3::splat(1.6)), Bob { base: p, amp: 0.25, rate: 0.9, spin: 0. }));
+        let yaw = Quat::from_rotation_y(x.rng.range(0., TAU));
+        let e = x.place("boat", at(p).with_rotation(yaw).with_scale(Vec3::splat(1.6)));
+        x.c.entity(e).insert(Motion::Bob { base: p, amp: 0.25, rate: 0.9, spin: 0. });
     }
-    balloons(x, &mat, 5);
+    balloons(x, 5);
     let (lo, hi) = (scale_col(g1, 0.55), hex(0xA9D65A));
     tufts(x, 420, 14., 1.6, move |m, p, r| {
         if r.f() < 0.1 {
@@ -914,12 +1091,6 @@ fn coast(x: &mut Ctx, waters: &mut Assets<WaterMaterial>) {
     });
 }
 
-fn x_tr(r: &mut Rng, p: Vec3, a: f32, b: f32) -> Transform {
-    r.u32();
-    let s = r.range(a, b);
-    Transform::from_translation(p).with_rotation(Quat::from_rotation_y(r.range(0., TAU))).with_scale(Vec3::splat(s))
-}
-
 fn canyon(x: &mut Ctx) {
     let t = x.t;
     let (d1, d2) = (hex(0xC98D58), hex(0xE6BC87));
@@ -933,139 +1104,92 @@ fn canyon(x: &mut Ctx) {
         mix_col(band, flat, smooth(0.80, 0.95, n.y))
     };
     land(x, 9., verge, ground, 230.);
-    let mat = x.std(StandardMaterial { perceptual_roughness: 0.9, reflectance: 0.2, ..default() });
-
-    // Saguaros
-    for k in 0..3 {
-        let mut m = Mb::new();
-        let g = hex([0x4F8A4B, 0x5E9A50, 0x47803F][k]);
-        let h = 3.4 + k as f32;
-        m.tube(&[Vec3::Y * -0.5, Vec3::Y * h * 0.5, Vec3::Y * (h - 0.25), Vec3::Y * (h - 0.05), Vec3::Y * h], &[0.36, 0.42, 0.36, 0.22, 0.03], g, 16);
-        for (d, y, l) in [(1f32, 0.42, 1.5), (-1., 0.56, 1.)] {
-            let y = y * h;
-            m.tube(
-                &[Vec3::new(0.2 * d, y, 0.), Vec3::new(0.85 * d, y + 0.05, 0.), Vec3::new(1.05 * d, y + 0.35, 0.), Vec3::new(1.05 * d, y + l, 0.), Vec3::new(1.05 * d, y + l + 0.18, 0.)],
-                &[0.22, 0.24, 0.25, 0.22, 0.03],
-                g,
-                12,
-            );
+    for &a in t.def().arches {
+        let f = t.frame(a * t.len);
+        x.place("arch", at(f.pos).with_rotation(Quat::from_rotation_y(yaw_of(f.tan))).with_scale(Vec3::splat(1.05)));
+    }
+    let mut keep: Vec<(Vec3, f32)> = vec![];
+    // An ore train circling the middle of the canyon on its trestle
+    if let Some(&(p, r)) = x.clearings(1, true).first() {
+        let r = r - 5.;
+        let n = (TAU * r / 7.7).floor().max(8.);
+        let deck = p.y + 12.;
+        for k in 0..n as usize {
+            let a = k as f32 / n * TAU;
+            let q = Vec3::new(p.x + a.cos() * r, deck, p.z + a.sin() * r);
+            x.place("trestle", at(q).with_rotation(Quat::from_rotation_y(-a)));
         }
-        m.tint(0, |p, n, c| scale_col(c, if ((n.z.atan2(n.x) * 16. / TAU).fract().abs() - 0.5).abs() < 0.22 { 0.7 } else { 1.12 - 0.03 * p.y }));
-        m.ball(Vec3::Y * h, 0.14, hex(0xF25C8A));
-        let at: Vec<_> = x.spots(50, 1.6, 45., |_| true).into_iter().map(|p| x_tr(&mut Rng::new(p.x.to_bits()), p, 0.7, 1.35)).collect();
-        x.scatter(m.mesh(), &mat, &at, true);
+        for k in 0..5 {
+            let e = x.place(if k == 0 { "train" } else { "wagon" }, at(p));
+            x.c.entity(e).insert(Motion::Circle { c: p.with_y(deck), r, phase: -(k as f32 * 6.6 + if k > 0 { 0.8 } else { 0. }) / r, rate: 8. / r });
+        }
+        keep.push((p, r + 5.));
+        x.place("mine", at(p).with_rotation(Quat::from_rotation_y(0.7)).with_scale(Vec3::splat(1.3)));
     }
-    for k in 0..4 {
-        let mut r = Mb::new();
-        r.rock(Vec3::Y * 0.4, Vec3::new(1.4, 1.1, 1.2), hex(0xC4663A), k as f32 * 1.7);
-        r.tint(0, |p, n, c| mix_col(scale_col(c, 0.6 + 0.35 * p.y.max(0.)), hex(0xE9AE7C), smooth(0.6, 0.95, n.y) * 0.6));
-        let at: Vec<_> = x.spots(55, 1.4, 60., |_| true).into_iter().map(|p| x_tr(&mut Rng::new(p.z.to_bits()), p, 0.4, 3.)).collect();
-        x.scatter(r.mesh(), &mat, &at, true);
+    for (k, p) in x.spots(9, 9., 42., |_| true).into_iter().enumerate() {
+        if !keep.iter().all(|o| (o.0 - p).with_y(0.).length() > o.1 + 6.) {
+            continue;
+        }
+        let q = x.facing(p);
+        keep.push((p, 6.));
+        if k % 3 == 2 {
+            x.place("mine", at(p).with_rotation(q));
+        } else {
+            x.place("windmill", at(p).with_rotation(q).with_scale(Vec3::splat(1.2)));
+            let e = x.place("windmill.rotor", at(p + q * Vec3::new(0., 12.36, -0.72)).with_rotation(q).with_scale(Vec3::splat(1.2)));
+            x.c.entity(e).insert(Motion::Spin { axis: Vec3::Z, rate: 1.1 + 0.2 * k as f32 });
+        }
     }
-    // Natural arches over the road, and hoodoos
-    for f0 in [0.2f32, 0.5, 0.71] {
-        let s = f0 * t.len;
-        let f = t.frame(s);
-        let w = f.hw + t.shoulder + 4.;
-        let mut m = Mb::new();
-        let n = 22;
-        let pts: Vec<Vec3> = (0..=n)
-            .map(|i| {
-                let a = PI * i as f32 / n as f32;
-                f.pos + f.right * -a.cos() * w + Vec3::Y * (a.sin().powf(0.7) * 15. - 4.)
-            })
-            .collect();
-        let rad: Vec<f32> = (0..=n).map(|i| 2.4 + 2.2 * (1. - (PI * i as f32 / n as f32).sin()) + 0.8 * noise(i as f32 * 0.8, f0 * 90., 0)).collect();
-        m.tube(&pts, &rad, [1.; 4], 18);
-        m.deform(0, |p| p + (p - f.pos).normalize() * (fbm(p.x * 0.35 + p.y * 0.3, p.z * 0.35 - p.y * 0.2, 3, 0) - 0.5) * 2.2);
-        m.tint(0, |p, _, _| {
-            let w = p.y * 0.5 + 40.;
-            mix_col(bands[w as usize % 6], bands[(w as usize + 1) % 6], smooth(0.6, 1., w.fract()))
-        });
-        x.put(m.mesh(), &mat);
-    }
-    let mut m = Mb::new();
-    let pts: Vec<Vec3> = (0..=14).map(|i| Vec3::Y * (i as f32 * 0.9 - 1.)).collect();
-    let rad: Vec<f32> = (0..=14).map(|i| if i == 14 { 0.1 } else { 1.7 - i as f32 * 0.07 + 0.55 * noise(i as f32 * 1.3, 4., 0) + if i > 10 { 0.5 } else { 0. } }).collect();
-    m.tube(&pts, &rad, [1.; 4], 14);
-    m.deform(0, |p| p + Vec3::new(noise(p.y, p.x, 0) - 0.5, 0., noise(p.z, p.y, 0) - 0.5) * 0.7);
-    m.tint(0, |p, _, _| bands[((p.y + 3.) * 0.9) as usize % 6]);
-    let at: Vec<_> = x.spots(46, 6., 55., |_| true).into_iter().map(|p| x_tr(&mut Rng::new(p.x.to_bits()), p, 0.7, 1.6)).collect();
-    x.scatter(m.mesh(), &mat, &at, true);
-    balloons(x, &mat, 8);
+    let free = move |p: Vec3| keep.iter().all(|k| (k.0 - p).with_y(0.).length() > k.1);
+    x.scatter(&["cactus0", "cactus1", "cactus2"], 140, (1.8, 45.), (0.7, 1.35), &free);
+    x.scatter(&["rock0", "rock1", "rock2"], 200, (1.7, 60.), (0.4, 3.), &free);
+    x.scatter(&["hoodoo0", "hoodoo1"], 46, (7., 60.), (0.7, 1.5), &free);
+    x.scatter(&["deadtree"], 30, (2.4, 40.), (0.9, 1.5), &free);
+    balloons(x, 8);
     let (lo, hi) = (hex(0x8A6A35), hex(0xE2C36F));
-    tufts(x, 170, 16., -99., move |m, p, r| blades(m, p, r, 11, 0.5, lo, hi));
+    tufts(x, 150, 16., -99., move |m, p, r| blades(m, p, r, 11, 0.5, lo, hi));
 }
 
 fn neon(x: &mut Ctx) {
     let t = x.t;
-    // Underside and glowing keel
-    let hull = x.std(StandardMaterial { perceptual_roughness: 0.4, metallic: 0.5, ..default() });
-    let glow = x.std(StandardMaterial { unlit: true, ..default() });
-    for (a, b) in chunks(t.n) {
-        let m = sweep(
-            t,
-            a,
-            b,
-            |f, j| [(f.hw + 0.05, -0.5), (f.hw * 0.75, -1.5), (-f.hw * 0.75, -1.5), (-f.hw - 0.05, -0.5)][j],
-            4,
-            |_, _, _, _| [0.; 2],
-            |_, _| hex(0x2B3054),
-        );
-        x.put(m.mesh(), &hull);
-    }
-    // Skyscrapers with lit windows
-    let win = texture(256, 512, true, |px, py| {
-        let (cx, cy) = (px / 16, py / 16);
-        let (fx, fy) = (px % 16, py % 16);
-        let on = hash2(cx as i32 + 3, cy as i32 + 7);
-        if (3..13).contains(&fx) && (4..12).contains(&fy) && on > 0.52 {
-            let k = 0.35 + 0.65 * hash2(cy as i32, cx as i32 + 50);
-            if on > 0.86 { [0.35 * k, 0.8 * k, k, 1.] } else if on > 0.8 { [k, 0.35 * k, 0.75 * k, 1.] } else { [k, 0.78 * k, 0.45 * k, 1.] }
-        } else {
-            [0., 0., 0., 1.]
-        }
-    });
-    let win = x.images.add(win);
-    let tower = x.std(StandardMaterial {
-        base_color: Color::srgb(0.10, 0.11, 0.2),
-        emissive: LinearRgba::rgb(2600., 2600., 2600.) * 0.0011,
-        emissive_texture: Some(win),
-        perceptual_roughness: 0.3,
-        metallic: 0.4,
-        uv_transform: bevy::math::Affine2::from_scale(Vec2::splat(1. / 26.)),
-        ..default()
-    });
     let (lo, hi) = t.bounds();
     let mut placed: Vec<Vec2> = vec![];
-    let mut trim = Mb::new();
-    let mut towers = Mb::new();
     for _ in 0..1400 {
         let p = Vec2::new(x.rng.range(lo.x - 260., hi.x + 260.), x.rng.range(lo.y - 260., hi.y + 260.));
         let (d, i) = t.nearest(p.x, p.y);
-        let w = Vec2::new(x.rng.range(7., 13.), x.rng.range(7., 13.));
-        if d < 34. || placed.iter().any(|q| q.distance(p) < 34.) {
+        if d < 34. || placed.iter().any(|q| q.distance(p) < 32.) {
             continue;
         }
         placed.push(p);
         // Rooftops stay low near the road, tall in the distance
         let top = t.pos[i].y + x.rng.range(-26., 6.) + smooth(35., 150., d) * x.rng.range(0., 85.);
-        let base = -70f32;
-        let c = Vec3::new(p.x, (top + base) / 2., p.y);
-        towers.cube(c, Vec3::new(w.x, (top - base) / 2., w.y), Quat::IDENTITY, [1.; 4]);
-        let col = [[0.2, 3., 5., 1.], [5., 0.4, 3.2, 1.], [4., 2.2, 0.3, 1.], [1.6, 0.6, 5., 1.]][x.rng.index(4)];
-        for (a, b) in [((-1., -1.), (1., -1.)), ((1., -1.), (1., 1.)), ((1., 1.), (-1., 1.)), ((-1., 1.), (-1., -1.))] {
-            let q = |s: (f32, f32)| Vec3::new(p.x + s.0 * w.x, top + 0.1, p.y + s.1 * w.y);
-            trim.cyl(q(a), q(b), 0.22, col, 5);
-        }
-        if x.rng.f() < 0.35 {
-            let h = x.rng.range(6., 18.);
-            trim.cyl(Vec3::new(p.x, top, p.y), Vec3::new(p.x, top + h, p.y), 0.12, scale_col(col, 0.5), 5);
-            trim.ball(Vec3::new(p.x, top + h, p.y), 0.5, [8., 0.4, 0.3, 1.]);
-        }
+        let k = x.rng.index(3);
+        let h = [80.5, 67., 63.2][k];
+        let w = x.rng.range(0.85, 1.35);
+        let yaw = x.rng.index(4) as f32 * PI / 2.;
+        x.place(["tower0", "tower1", "tower2"][k], Transform { translation: Vec3::new(p.x, top - h * w, p.y), rotation: Quat::from_rotation_y(yaw), scale: Vec3::splat(w) });
     }
-    x.put(towers.mesh(), &tower).insert(NotShadowCaster);
-    x.put(trim.mesh(), &glow).insert(NotShadowCaster);
+    // Hologram billboards on the outside of the bends
+    for k in 0..11 {
+        let a = (k as f32 + 0.35) / 11.;
+        let f = t.frame(a * t.len);
+        let side = if f.curv > 0. { -1. } else { 1. };
+        let p = f.pos + f.right * side * (f.hw + 7.5) + Vec3::Y * 4.6;
+        if t.nearest(p.x, p.z).0 < 14. {
+            continue;
+        }
+        let look = -f.right * side * 0.75 - f.tan * 0.65;
+        x.place(["billboard0", "billboard1", "billboard2"][k % 3], at(p).with_rotation(Quat::from_rotation_y(yaw_of(look))));
+    }
+    // Flying traffic in two lanes, and an airship over it all
+    for k in 0..16 {
+        let up = k % 2 == 0;
+        let e = x.place(if up { "flyer0" } else { "flyer1" }, Transform::from_scale(Vec3::splat(1.25)));
+        x.c.entity(e).insert(Motion::Fly { s: k as f32 * t.len / 16., rate: if up { 19. } else { -15. }, lat: if up { 15. } else { -16. }, y: if up { 9. } else { 5. } });
+    }
+    let mid = (lo + hi) / 2.;
+    let e = x.place("airship", Transform::from_scale(Vec3::splat(2.2)));
+    x.c.entity(e).insert(Motion::Circle { c: Vec3::new(mid.x, 78., mid.y), r: 115., phase: 0., rate: 0.05 });
 
     // Hoops over the road
     for k in 0..12 {
@@ -1075,21 +1199,17 @@ fn neon(x: &mut Ctx) {
         let c = [[0.2, 2.6, 4.5, 1.], [4.5, 0.4, 3., 1.], [2., 0.7, 5., 1.]][k % 3];
         let q = Quat::from_rotation_y(yaw_of(f.tan)) * Quat::from_rotation_x(PI / 2.);
         m.torus(f.pos + Vec3::Y * 1.5, q, f.hw + 2.6, Vec2::splat(0.16), 1., c, (56, 8));
-        x.put(m.mesh(), &glow).insert(NotShadowCaster);
+        x.glow(m);
         // The ring lights the tarmac beneath it
         let lc = Color::linear_rgb(c[0] / 5., c[1] / 5., c[2] / 5.);
         x.c.spawn((
             WorldPart,
             PointLight { color: lc, intensity: 1_100_000., range: 34., radius: 0.5, shadow_maps_enabled: false, ..default() },
-            Transform::from_translation(f.pos + Vec3::Y * 7.),
+            at(f.pos + Vec3::Y * 7.),
         ));
     }
     // Drifting crystal shards for depth
-    let mut m = Mb::new();
-    m.tube(&[Vec3::Y * -2., Vec3::Y * 0.4, Vec3::Y * 1.6], &[0.002, 0.8, 0.002], [1.; 4], 6);
-    m.tint(0, |p, _, _| mix_col([0.2, 1.4, 2.4, 1.], [2.4, 0.4, 2., 1.], smooth(-2., 1.6, p.y)));
-    let h = x.meshes.add(m.mesh());
-    for _ in 0..70 {
+    for _ in 0..60 {
         let s = x.rng.range(0., t.len);
         let f = t.frame(s);
         let side = if x.rng.f() < 0.5 { -1. } else { 1. };
@@ -1098,23 +1218,272 @@ fn neon(x: &mut Ctx) {
             continue;
         }
         let sc = x.rng.range(0.4, 1.3);
-        x.c.spawn((
-            WorldPart,
-            Mesh3d(h.clone()),
-            MeshMaterial3d(glow.clone()),
-            Transform::from_translation(p).with_scale(Vec3::splat(sc)),
-            Bob { base: p, amp: 1.2, rate: 0.7 + sc * 0.3, spin: 0.5 },
-            NotShadowCaster,
-        ));
+        let e = x.place("shard", at(p).with_scale(Vec3::splat(sc)));
+        x.c.entity(e).insert((Motion::Bob { base: p, amp: 1.2, rate: 0.7 + sc * 0.3, spin: 0.5 }, NotShadowCaster));
     }
 }
 
-pub fn animate(time: Res<Time>, mut q: Query<(&Bob, &mut Transform)>) {
-    let t = time.elapsed_secs();
-    for (b, mut tr) in &mut q {
-        tr.translation = b.base + Vec3::Y * (t * b.rate + b.base.x).sin() * b.amp;
-        if b.spin != 0. {
-            tr.rotation = Quat::from_rotation_y(t * b.spin + b.base.z);
+fn frost(x: &mut Ctx, waters: &mut Assets<WaterMaterial>) {
+    let t = x.t;
+    let (s1, s2) = (hex(0xE9F1FC), hex(0xFFFFFF));
+    let verge = move |s: f32, off: f32| mix_col(hex(0xDCE8F7), s2, fbm(s * 0.09, off * 0.4, 3, 0));
+    let ground = move |p: Vec3, n: Vec3| {
+        let v = fbm(p.x * 0.04, p.z * 0.04, 4, 0);
+        let rock = mix_col(hex(0x5B6478), hex(0x8D97AB), fbm(p.x * 0.09, p.y * 0.25, 3, 0));
+        let c = mix_col(s1, s2, v);
+        mix_col(c, rock, smooth(0.80, 0.66, n.y + 0.12 * (v - 0.5)))
+    };
+    land(x, 8., verge, ground, 230.);
+    // A frozen tarn in the hollow
+    let low = x.clearings(1, true).first().map_or(0., |c| c.0.y + 1.2);
+    let mut keep: Vec<(Vec3, f32)> = vec![];
+    if let Some(&(p, r)) = x.clearings(1, true).first() {
+        let mut m = Mb::new();
+        let c0 = m.vert(p.with_y(low), Vec3::Y, [0.; 2], hex(0x8FC9EC));
+        let n = 40u32;
+        for k in 0..n {
+            let a = k as f32 / n as f32 * TAU;
+            let q = r * (0.62 + 0.18 * noise(a.cos() * 2. + 5., a.sin() * 2. + 5., 0));
+            m.vert(Vec3::new(p.x + a.cos() * q, low, p.z + a.sin() * q), Vec3::Y, [0.; 2], hex(0xCBE8FA));
+        }
+        for k in 0..n {
+            m.idx.extend([c0, c0 + 1 + (k + 1) % n, c0 + 1 + k]);
+        }
+        x.solid(m, 0.08, 0.);
+        keep.push((p, r * 0.7));
+    }
+    let _ = waters;
+
+    // Ski lift across the map
+    let (lo, hi) = t.bounds();
+    let (a, b) = (Vec2::new(lo.x + 20., hi.y + 25.), Vec2::new(hi.x - 10., lo.y - 25.));
+    let n = 9;
+    let tops: Vec<Vec3> = (0..=n)
+        .map(|k| {
+            let q = a.lerp(b, k as f32 / n as f32);
+            // Nudge pylons out of the road
+            let side = (b - a).perp().normalize();
+            let q = (0..20).map(|j| q + side * j as f32 * 3. * if j % 2 == 0 { 1. } else { -1. }).find(|q| {
+                let (d, i) = t.nearest(q.x, q.y);
+                d > t.hw[i] + t.shoulder + 3.
+            });
+            let q = q.unwrap_or(a);
+            Vec3::new(q.x, t.terrain(q.x, q.y).max(t.pos[t.nearest(q.x, q.y).1].y) + 16., q.y)
+        })
+        .collect();
+    let mut cable = Mb::new();
+    for (k, p) in tops.iter().enumerate() {
+        let dir = if k + 1 < tops.len() { tops[k + 1] - *p } else { *p - tops[k - 1] };
+        let q = Quat::from_rotation_y(yaw_of(dir));
+        x.place("pylon", at(*p - Vec3::Y * 12.2).with_rotation(q));
+        keep.push((*p, 3.));
+        if k + 1 == tops.len() {
+            continue;
+        }
+        let q2 = Quat::from_rotation_y(yaw_of(if k + 2 < tops.len() { tops[k + 2] - tops[k + 1] } else { dir }));
+        for s in [-3f32, 3.] {
+            let (u, v) = (*p + q * Vec3::X * s, tops[k + 1] + q2 * Vec3::X * s);
+            cable.tube(&[u, v], &[0.05], hex(0x20242C), 5);
+            let e = x.place(if s > 0. { "gondola0" } else { "gondola1" }, at(u));
+            let (u, v) = if s > 0. { (u, v) } else { (v, u) };
+            x.c.entity(e).insert(Motion::Cable { a: u - Vec3::Y * 3.4, b: v - Vec3::Y * 3.4, phase: 0.3 * k as f32, rate: 5. / u.distance(v) });
+        }
+    }
+    x.solid(cable, 0.5, 0.5).insert(NotShadowCaster);
+
+    for &a in t.def().arches {
+        let f = t.frame(a * t.len);
+        x.place("arch", at(f.pos).with_rotation(Quat::from_rotation_y(yaw_of(f.tan))).with_scale(Vec3::splat(1.02)));
+    }
+    // Village by the start, lamps along its street
+    for k in 0..11 {
+        let (a, side) = ([0.045, 0.07, 0.095, 0.93, 0.955][k % 5] + if k > 7 { 0.2 } else { 0. }, if k % 2 == 0 { 1. } else { -1. });
+        let mut tr = x.beside(a, side, 11. + 4. * (k % 2) as f32);
+        if t.nearest(tr.translation.x, tr.translation.z).0 < 19. || keep.iter().any(|o| (o.0 - tr.translation).with_y(0.).length() < o.1 + 7.) {
+            continue;
+        }
+        tr.scale = Vec3::splat(1.15);
+        keep.push((tr.translation, 8.));
+        x.place("cabin", tr);
+    }
+    for k in 0..26 {
+        let a = -0.09 + 0.012 * (k / 2) as f32;
+        let tr = x.beside(a.rem_euclid(1.), if k % 2 == 0 { 1. } else { -1. }, 1.2);
+        let i = t.at(a * t.len);
+        x.place("lamppost", at(tr.translation.with_y(t.pos[i].y - 0.4)));
+    }
+    for k in 0..8 {
+        let mut tr = x.beside(0.02 + 0.123 * k as f32, if k % 2 == 0 { 1. } else { -1. }, 3.);
+        tr.translation.y = tr.translation.y.max(t.pos[t.at((0.02 + 0.123 * k as f32) * t.len)].y - 1.5);
+        x.place("snowman", tr);
+    }
+    let free = move |p: Vec3| keep.iter().all(|k| (k.0 - p).with_y(0.).length() > k.1);
+    x.scatter(&["pine0", "pine1", "pine2"], 430, (2.6, 95.), (0.85, 1.7), &free);
+    x.scatter(&["rock0", "rock1", "rock2"], 120, (1.8, 70.), (0.6, 3.2), &free);
+    x.scatter(&["crystal0", "crystal1"], 70, (1.6, 30.), (0.8, 2.6), &free);
+    tufts(x, 60, 12., -99., move |m, p, r| {
+        if r.f() < 0.5 {
+            blades(m, p, r, 7, 0.4, hex(0x9A8E6A), hex(0xE6DDB8));
+        } else {
+            let s = r.range(0.15, 0.5);
+            m.sq(p, Vec3::new(s * 1.5, s * 0.5, s * 1.3), (1., 1.), Quat::IDENTITY, hex(0xFAFCFF), 9);
+        }
+    });
+}
+
+fn jungle(x: &mut Ctx, waters: &mut Assets<WaterMaterial>) {
+    let t = x.t;
+    let (g1, g2) = (hex(0x3F7D2B), hex(0x7DB544));
+    let mud = hex(0x7A5B36);
+    let verge = move |s: f32, off: f32| {
+        let n = fbm(s * 0.1, off * 0.3, 3, 0);
+        mix_col(mud, mix_col(g1, g2, n), smooth(0.3, 0.5, n + 0.04 * off))
+    };
+    let ground = move |p: Vec3, n: Vec3| {
+        let v = fbm(p.x * 0.035, p.z * 0.035, 4, 0);
+        let rock = mix_col(hex(0x5F5E4C), hex(0x8D8A70), fbm(p.x * 0.1, p.y * 0.3, 3, 0));
+        let c = mix_col(mix_col(mud, mix_col(g1, g2, v), smooth(3., 4.6, p.y + v)), rock, smooth(0.80, 0.66, n.y));
+        scale_col(c, mix(1., 0.4, smooth(3.4, 0.5, p.y)))
+    };
+    land(x, 7., verge, ground, 190.);
+    water(x, waters, 3., Vec3::new(0.01, 0.10, 0.075), Vec3::new(0.06, 0.34, 0.20), false);
+
+    let mut keep: Vec<(Vec3, f32)> = vec![];
+    for (k, (p, r)) in x.clearings(3, true).into_iter().enumerate() {
+        let s = (r / 17.).clamp(0.55, 1.5);
+        if k > 0 && r < 13. {
+            continue;
+        }
+        let q = x.facing(p);
+        x.place("pyramid", at(p.with_y(p.y.max(3.2))).with_rotation(q).with_scale(Vec3::splat(s)));
+        keep.push((p, 17. * s));
+    }
+    if let Some(&(p, _)) = x.clearings(1, false).first() {
+        let q = x.facing(p);
+        x.place("pyramid", at(p.with_y(p.y.max(3.))).with_rotation(q).with_scale(Vec3::splat(1.9)));
+        keep.push((p, 34.));
+    }
+    for &a in t.def().arches {
+        let f = t.frame(a * t.len);
+        x.place("arch", at(f.pos).with_rotation(Quat::from_rotation_y(yaw_of(f.tan))));
+        // An avenue of columns and torches leads up to each arch
+        for k in 0..5 {
+            for side in [-1f32, 1.] {
+                let s = a * t.len - 10. - 8. * k as f32;
+                let f = t.frame(s);
+                if f.bridge > 0. {
+                    continue;
+                }
+                let p = t.point(s, side * (f.hw + t.shoulder + 1.7)) - Vec3::Y * 0.5;
+                let broken = x.rng.f() < 0.3;
+                x.place(if k % 2 == 1 { "torch" } else if broken { "pillar1" } else { "pillar0" }, at(p).with_rotation(x.facing(p)));
+            }
+        }
+    }
+    for k in 0..7 {
+        let mut tr = x.beside(0.05 + 0.137 * k as f32, if k % 2 == 0 { -1. } else { 1. }, 5.);
+        let i = t.at((0.05 + 0.137 * k as f32) * t.len);
+        if t.bridge[i] > 0. || t.nearest(tr.translation.x, tr.translation.z).0 < 15. {
+            continue;
+        }
+        tr.translation.y = tr.translation.y.max(t.pos[i].y - 1.2);
+        keep.push((tr.translation, 4.));
+        x.place("guardian", tr);
+    }
+    let free = move |p: Vec3| keep.iter().all(|k| (k.0 - p).with_y(0.).length() > k.1);
+    let dry = |p: Vec3| p.y > 3.4 && free(p);
+    x.scatter(&["jungletree0", "jungletree1"], 260, (5., 95.), (0.8, 1.7), &dry);
+    x.scatter(&["fern0", "fern1"], 300, (1.7, 26.), (0.8, 1.9), &dry);
+    x.scatter(&["banana"], 120, (2.6, 40.), (0.9, 1.7), &dry);
+    x.scatter(&["rock0", "rock1", "rock2"], 90, (1.8, 60.), (0.5, 2.6), &free);
+    for p in x.spots(70, 6., 60., |p| p.y < 2.7) {
+        let e = x.place("lotus", at(p.with_y(3.02)));
+        x.c.entity(e).insert(Motion::Bob { base: p.with_y(3.02), amp: 0.03, rate: 0.8, spin: 0.06 });
+    }
+    let (lo, hi) = (hex(0x2C5E20), hex(0x9CCB4E));
+    tufts(x, 330, 13., 3.3, move |m, p, r| {
+        if r.f() < 0.06 {
+            blades(m, p, r, 4, 0.5, lo, hi);
+            let c = hex([0xFF7A3D, 0xF24FA0, 0xFFE14A][r.index(3)]);
+            m.sq(p + Vec3::Y * 0.5, Vec3::new(0.12, 0.07, 0.12), (1., 1.), Quat::IDENTITY, c, 8);
+        } else {
+            blades(m, p, r, 8, 0.55, lo, hi);
+        }
+    });
+}
+
+pub fn animate(time: Res<Time>, t: Res<Track>, race: Res<Race>, mut q: Query<(&Motion, &mut Transform, &ViewVisibility)>, mut hidden: Local<u32>) {
+    let (now, dt) = (time.elapsed_secs(), time.delta_secs());
+    // Off-screen scenery only needs an occasional nudge to stay on course
+    *hidden = (*hidden + 1) % 12;
+    for (m, mut tr, seen) in &mut q {
+        if !seen.get() && *hidden != 0 && !matches!(m, Motion::Hazard { .. }) {
+            continue;
+        }
+        match *m {
+            Motion::Bob { base, amp, rate, spin } => {
+                tr.translation = base + Vec3::Y * (now * rate + base.x).sin() * amp;
+                if spin != 0. {
+                    tr.rotation = Quat::from_rotation_y(now * spin + base.z);
+                }
+            }
+            Motion::Spin { axis, rate } => tr.rotate_local(Quat::from_axis_angle(axis, rate * dt)),
+            Motion::Circle { c, r, phase, rate } => {
+                let a = phase + now * rate;
+                tr.translation = c + Vec3::new(a.cos(), 0., a.sin()) * r;
+                tr.rotation = Quat::from_rotation_y(yaw_of(Vec3::new(-a.sin(), 0., a.cos())));
+            }
+            Motion::Fly { s, rate, lat, y } => {
+                let f = t.frame(s + now * rate);
+                tr.translation = f.pos + f.right * lat + Vec3::Y * (y + (now * 0.8 + s).sin() * 0.8);
+                let to = f.tan * rate.signum() + Vec3::Y * f.grade * rate.signum();
+                tr.rotation = Transform::IDENTITY.looking_to(to, Vec3::Y).rotation * Quat::from_rotation_z(-f.curv * 14. * rate.signum());
+            }
+            Motion::Cable { a, b, phase, rate } => {
+                tr.translation = a.lerp(b, (now * rate + phase).fract());
+                tr.rotation = Quat::from_rotation_y(yaw_of(b - a)) * Quat::from_rotation_z((now * 0.9 + phase * 9.).sin() * 0.05);
+            }
+            Motion::Hazard { i, spins } => {
+                let (s, d) = t.mover(i, race.clock);
+                let f = t.frame(s);
+                tr.translation = t.point(s, d) + Vec3::Y * if spins { 1.1 + 0.15 * (now * 3.).sin() } else { MOVER_R };
+                tr.rotation = if spins {
+                    Quat::from_rotation_y(now * 1.4)
+                } else {
+                    // Roll about the direction of the road
+                    Quat::from_axis_angle(f.tan, d / MOVER_R) * Quat::from_rotation_y(0.4)
+                };
+            }
+        }
+    }
+}
+
+/// Pick detail levels, a slice of the scenery each frame.
+pub fn detail(
+    set: Res<Settings>,
+    cam: Query<&Transform, (With<Camera3d>, Without<Lod>)>,
+    mut q: Query<(&mut Lod, &Transform, &mut Mesh3d, &mut Visibility)>,
+    mut tick: Local<usize>,
+    t: Res<Track>,
+) {
+    let Ok(eye) = cam.single().map(|c| c.translation) else { return };
+    let k = [0.7, 1., 1.7][set.quality];
+    *tick = (*tick + 1) % 8;
+    let all = t.is_changed();
+    for (n, (mut l, tr, mut mesh, mut vis)) in q.iter_mut().enumerate() {
+        if !all && n % 8 != *tick {
+            continue;
+        }
+        let d = tr.translation.distance(eye);
+        let ease = |on: bool| if on { 0.94 } else { 1. };
+        let s = if d > l.hide * k * ease(l.state == 2) { 2 } else { (d > l.swap * k * ease(l.state >= 1)) as u8 };
+        if s != l.state {
+            l.state = s;
+            *vis = if s == 2 { Visibility::Hidden } else { Visibility::Inherited };
+            let want = if s == 0 { &l.near } else { &l.far };
+            if mesh.0 != *want {
+                mesh.0 = want.clone();
+            }
         }
     }
 }

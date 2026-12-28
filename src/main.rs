@@ -6,17 +6,19 @@ mod geom;
 mod items;
 mod kart;
 mod materials;
+mod models;
+mod pad;
 mod race;
 mod racers;
 mod shots;
 mod track;
 mod ui;
 mod util;
+mod view;
 mod visual;
 mod world;
 
 use bevy::{
-    core_pipeline::tonemapping::Tonemapping,
     prelude::*,
     window::{MonitorSelection, PresentMode, WindowMode, WindowResolution},
 };
@@ -43,26 +45,28 @@ fn main() {
         }));
     }
     let settings = shots.as_ref().map_or_else(race::Settings::load, |p| p.settings.clone());
+    let settings_track = settings.track;
     app.add_plugins(materials::plugin)
         .init_state::<Screen>()
         .insert_resource(ClearColor(Color::BLACK))
         .insert_resource(GlobalAmbientLight::NONE)
         .insert_resource(settings)
         .init_resource::<race::Race>()
-        .init_resource::<race::Loaded>()
+        .insert_resource(race::Loaded { now: None, want: settings_track })
         .init_resource::<race::Restart>()
-        .init_resource::<race::Controls>()
-        .init_resource::<race::CamRig>()
+        .init_resource::<pad::Controls>()
+        .init_resource::<pad::Device>()
+        .init_resource::<view::CamRig>()
         .init_resource::<audio::SfxQueue>()
         .add_systems(
             Startup,
             (
-                (camera, items::setup_art, fx::setup, visual::setup, ui::setup, audio::setup),
+                (view::setup, materials::setup, items::setup_art, fx::setup, visual::setup, ui::setup, audio::setup),
                 |mut n: ResMut<NextState<Screen>>| n.set(Screen::Menu),
             )
                 .chain(),
         )
-        .add_systems(OnEnter(Screen::Menu), (race::begin, ui::clear, ui::menu).chain())
+        .add_systems(OnEnter(Screen::Menu), (race::begin, ui::clear, ui::enter_menu).chain())
         .add_systems(OnExit(Screen::Menu), ui::clear)
         .add_systems(OnEnter(Screen::Race), (race::begin, ui::hud).chain())
         .add_systems(OnEnter(Screen::Results), ui::results)
@@ -70,8 +74,9 @@ fn main() {
             Update,
             (
                 shots::drive.run_if(resource_exists::<shots::Plan>),
-                race::read_input,
-                ui::menu_update.run_if(in_state(Screen::Menu)),
+                pad::connections,
+                pad::read,
+                (ui::menu, ui::menu_show).chain().run_if(in_state(Screen::Menu)),
                 ui::pause.run_if(in_state(Screen::Race)),
                 ui::results_update.run_if(in_state(Screen::Results)),
                 race::load_track,
@@ -81,12 +86,12 @@ fn main() {
                     .run_if(not(in_state(Screen::Menu)).and_then(not_paused)),
                 race::finish.run_if(in_state(Screen::Race)),
                 visual::animate,
-                race::camera,
-                fx::draw,
-                race::apply_look,
-                (ui::hud_update.run_if(in_state(Screen::Race)), ui::scale),
+                view::camera,
+                (fx::weather, fx::draw).chain(),
+                (view::apply_look, view::resolution),
+                (ui::hud_update.run_if(in_state(Screen::Race)), ui::scale, ui::hints, ui::overlay),
                 (audio::music, audio::loops, audio::play),
-                world::animate,
+                (world::animate, world::detail),
                 fullscreen,
             )
                 .chain()
@@ -99,13 +104,6 @@ fn not_paused(r: Res<race::Race>) -> bool {
     !r.paused
 }
 
-fn camera(mut c: Commands, plan: Option<Res<shots::Plan>>) {
-    let mut e = c.spawn((Camera3d::default(), Msaa::Off, Tonemapping::TonyMcMapface, IsDefaultUiCamera));
-    if let Some(t) = plan.and_then(|p| p.target.clone()) {
-        e.insert(bevy::camera::RenderTarget::Image(t.into()));
-    }
-}
-
 fn fullscreen(keys: Res<ButtonInput<KeyCode>>, mut w: Query<&mut Window>) {
     if keys.just_pressed(KeyCode::F11) {
         for mut w in &mut w {
@@ -114,5 +112,27 @@ fn fullscreen(keys: Res<ButtonInput<KeyCode>>, mut w: Query<&mut Window>) {
                 _ => WindowMode::Windowed,
             };
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// The engine only rejects clashing queries once a system first runs, so try them all here.
+    #[test]
+    fn systems_do_not_clash() {
+        fn init<M>(s: impl IntoSystem<(), (), M>) {
+            IntoSystem::into_system(s).initialize(&mut World::new());
+        }
+        macro_rules! all { ($($s:path),* $(,)?) => { [$((stringify!($s), std::panic::catch_unwind(|| init($s)).is_ok())),*] }; }
+        let done = all![
+            shots::drive, pad::connections, pad::read, ui::menu, ui::menu_show, ui::pause, ui::results_update, ui::results, ui::hud,
+            ui::hud_update, ui::scale, ui::hints, ui::overlay, ui::enter_menu, race::begin, race::load_track, race::spawn_karts,
+            race::simulate, race::feedback, race::finish, items::fire, items::shots, items::boxes, fx::emit, fx::weather, fx::draw,
+            visual::animate, view::camera, view::apply_look, view::resolution, world::animate, world::detail, audio::music,
+            audio::loops, audio::play, fullscreen,
+        ];
+        let bad: Vec<_> = done.iter().filter(|d| !d.1).map(|d| d.0).collect();
+        assert!(bad.is_empty(), "{bad:?}");
     }
 }

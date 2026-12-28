@@ -1,11 +1,19 @@
 [package]
 name = "ultra-kart"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "An original arcade kart racer for Steam Deck and Linux"
 
 [dependencies]
-bevy = { version = "0.20.1", features = ["wav"] }
+# Only the engine parts this game uses, which keeps the binary and start-up small
+bevy = { version = "0.20.1", default-features = false, features = [
+    "std", "async_executor", "multi_threaded", "bevy_asset", "bevy_log", "bevy_state",
+    "bevy_winit", "x11", "wayland", "bevy_gilrs", "gamepad", "keyboard",
+    "bevy_render", "bevy_core_pipeline", "bevy_pbr", "bevy_light", "bevy_mikktspace",
+    "bevy_anti_alias", "bevy_post_process", "smaa_luts", "tonemapping_luts", "ktx2", "zstd_rust",
+    "bevy_ui", "bevy_ui_render", "bevy_text", "bevy_input_focus", "bevy_audio", "wav", "png",
+] }
+miniz_oxide = "0.8"
 
 [features]
 # Faster incremental builds: cargo run --features dev

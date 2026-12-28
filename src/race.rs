@@ -1,13 +1,8 @@
-//! Race flow: settings, starting grid, input, ranking and the chase camera.
-use crate::{ai, audio::*, fx, items::*, kart::*, materials::*, racers::RACERS, track::*, util::*, visual, world};
+//! Race flow: settings, starting grid, ranking and finishing.
+use crate::{ai, audio::*, fx, items::*, kart::*, materials::*, pad::*, racers::*, track::*, util::*, view::CamRig, visual, world};
 use bevy::{
-    anti_alias::{fxaa::Fxaa, smaa::Smaa},
     input::gamepad::{GamepadRumbleIntensity, GamepadRumbleRequest},
-    light::DirectionalLightShadowMap,
-    pbr::ScreenSpaceAmbientOcclusion,
-    post_process::bloom::Bloom,
     prelude::*,
-    render::view::ColorGrading,
 };
 
 #[derive(States, Default, Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -26,22 +21,47 @@ pub struct Player;
 #[derive(Resource, Clone)]
 pub struct Settings {
     pub racer: usize,
+    /// Each racer keeps their own kart.
+    pub builds: [Build; CAST],
     pub track: usize,
     pub difficulty: usize,
     pub laps: usize,
     pub quality: usize,
+    /// 0 adapts to the machine; otherwise a fixed entry of `view::STEPS`.
+    pub res: usize,
     pub music: usize,
-    pub best: [f32; 3],
+    /// Button names: 0 follows the device in use.
+    pub labels: usize,
+    pub rumble: bool,
+    pub fps: bool,
+    pub best: [f32; TRACKS.len()],
 }
 pub const DIFFICULTY: [(&str, f32); 3] = [("Chill", 0.90), ("Spicy", 0.965), ("Ultra", 1.015)];
 pub const QUALITY: [&str; 3] = ["Battery Saver", "Steam Deck", "High"];
+pub const FIELD: usize = 8;
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { racer: 0, track: 0, difficulty: 1, laps: 3, quality: 1, music: 7, best: [0.; 3] }
+        Self {
+            racer: 0,
+            builds: std::array::from_fn(|i| RACERS[i].build),
+            track: 0,
+            difficulty: 1,
+            laps: 3,
+            quality: 1,
+            res: 0,
+            music: 7,
+            labels: 0,
+            rumble: true,
+            fps: false,
+            best: [0.; TRACKS.len()],
+        }
     }
 }
 impl Settings {
+    pub fn build(&self) -> Build {
+        self.builds[self.racer]
+    }
     fn path() -> Option<std::path::PathBuf> {
         let base = std::env::var_os("XDG_DATA_HOME")
             .map(std::path::PathBuf::from)
@@ -49,36 +69,61 @@ impl Settings {
         Some(base.join("ultra-kart/save.txt"))
     }
     pub fn load() -> Self {
+        Self::path().and_then(|p| std::fs::read_to_string(p).ok()).map_or_else(Self::default, |t| Self::parse(&t))
+    }
+    fn parse(txt: &str) -> Self {
         let mut s = Self::default();
-        let Some(txt) = Self::path().and_then(|p| std::fs::read_to_string(p).ok()) else { return s };
         for l in txt.lines() {
             let Some((k, v)) = l.split_once('=') else { continue };
-            let n = v.parse::<f32>().unwrap_or(0.).max(0.);
+            if let Some(id) = k.strip_prefix("build.") {
+                if let (Some(i), Some(b)) = (RACERS.iter().position(|r| r.id == id), Build::parse(v)) {
+                    s.builds[i] = b;
+                }
+                continue;
+            }
+            let n = v.parse::<f32>().ok().filter(|n| n.is_finite()).unwrap_or(0.).max(0.);
             let i = n as usize;
+            if let Some(t) = k.strip_prefix("best").and_then(|t| t.parse::<usize>().ok()) {
+                if let Some(b) = s.best.get_mut(t) {
+                    *b = n;
+                }
+                continue;
+            }
             match k {
-                "racer" => s.racer = i.min(RACERS.len() - 1),
+                "racer" => s.racer = i.min(CAST - 1),
                 "track" => s.track = i.min(TRACKS.len() - 1),
                 "difficulty" => s.difficulty = i.min(2),
                 "laps" => s.laps = i.clamp(1, 9),
                 "quality" => s.quality = i.min(2),
+                "res" => s.res = i.min(crate::view::STEPS.len()),
                 "music" => s.music = i.min(10),
-                "best0" => s.best[0] = n,
-                "best1" => s.best[1] = n,
-                "best2" => s.best[2] = n,
+                "labels" => s.labels = i.min(STYLES.len() - 1),
+                "rumble" => s.rumble = i > 0,
+                "fps" => s.fps = i > 0,
                 _ => {}
             }
         }
         s
     }
+    fn text(&self) -> String {
+        let mut o = format!(
+            "racer={}\ntrack={}\ndifficulty={}\nlaps={}\nquality={}\nres={}\nmusic={}\nlabels={}\nrumble={}\nfps={}\n",
+            self.racer, self.track, self.difficulty, self.laps, self.quality, self.res, self.music, self.labels, self.rumble as u8, self.fps as u8
+        );
+        for (i, b) in self.best.iter().enumerate() {
+            o += &format!("best{i}={b}\n");
+        }
+        for (r, b) in RACERS.iter().zip(&self.builds) {
+            o += &format!("build.{}={}\n", r.id, b.0.map(|v| v.to_string()).join(","));
+        }
+        o
+    }
     pub fn save(&self) {
         let Some(p) = Self::path() else { return };
         let _ = p.parent().map(std::fs::create_dir_all);
-        let b = self.best;
-        let txt = format!(
-            "racer={}\ntrack={}\ndifficulty={}\nlaps={}\nquality={}\nmusic={}\nbest0={}\nbest1={}\nbest2={}\n",
-            self.racer, self.track, self.difficulty, self.laps, self.quality, self.music, b[0], b[1], b[2]
-        );
-        if let Err(e) = std::fs::write(&p, txt) {
+        // Written beside the old file first, so a crash cannot leave half a save
+        let tmp = p.with_extension("tmp");
+        if let Err(e) = std::fs::write(&tmp, self.text()).and_then(|_| std::fs::rename(&tmp, &p)) {
             warn!("could not save settings to {}: {e}", p.display());
         }
     }
@@ -98,7 +143,9 @@ pub struct Race {
     pub last_lap: f32,
     gas_at: Option<f32>,
     beeped: i32,
-    shake: f32,
+    pub shake: f32,
+    /// What is about to hit the player, and how far off it is.
+    pub threat: Option<(Item, f32)>,
     pub autopilot: bool,
 }
 impl Default for Race {
@@ -116,19 +163,22 @@ impl Default for Race {
             gas_at: None,
             beeped: 4,
             shake: 0.,
+            threat: None,
             autopilot: false,
         }
     }
 }
 
-/// Which world is currently built.
+/// Which world is built, and which should be.
 #[derive(Resource, Default)]
-pub struct Loaded(pub Option<usize>);
+pub struct Loaded {
+    pub now: Option<usize>,
+    pub want: usize,
+}
 
 #[allow(clippy::too_many_arguments)]
 pub fn load_track(
     mut c: Commands,
-    set: Res<Settings>,
     mut loaded: ResMut<Loaded>,
     old: Query<Entity, With<world::WorldPart>>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -136,41 +186,59 @@ pub fn load_track(
     mut images: ResMut<Assets<Image>>,
     mut skies: ResMut<Assets<SkyMaterial>>,
     mut waters: ResMut<Assets<WaterMaterial>>,
-    mut sway: ResMut<Assets<SwayMaterial>>,
     art: Res<ItemArt>,
+    kit: Res<Kit>,
 ) {
-    if loaded.0 == Some(set.track) {
+    if loaded.now == Some(loaded.want) {
         return;
     }
     for e in &old {
         c.entity(e).despawn();
     }
     let t0 = std::time::Instant::now();
-    let track = Track::new(set.track);
-    let mood = world::build(&mut c, &mut meshes, &mut mats, &mut images, &mut skies, &mut waters, &mut sway, &track);
-    spawn_boxes(&mut c, &art, &track);
+    let track = Track::new(loaded.want);
+    let mood = world::build(&mut c, &mut meshes, &mut mats, &mut images, &mut skies, &mut waters, &kit, &art, &track);
     info!("built {} in {:.0} ms", track.def().name, t0.elapsed().as_secs_f32() * 1000.);
     c.insert_resource(track);
     c.insert_resource(mood);
-    loaded.0 = Some(set.track);
+    loaded.now = Some(loaded.want);
 }
 
 /// Put the right karts on the road for the current screen.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn spawn_karts(
     mut c: Commands,
     screen: Res<State<Screen>>,
     set: Res<Settings>,
+    loaded: Res<Loaded>,
     track: Res<Track>,
     art: Res<visual::KartArt>,
+    kit: Res<Kit>,
+    mut mats: ResMut<Assets<ModelMaterial>>,
     old: Query<Entity, Or<(With<Kart>, With<RacePart>)>>,
+    mut mine: Query<&mut Kart, With<Player>>,
     mut parts: ResMut<fx::Particles>,
     mut fxm: ResMut<fx::FxMeshes>,
-    mut last: Local<Option<(Screen, usize, usize)>>,
+    mut race: ResMut<Race>,
+    mut last: Local<Option<(Screen, usize, Option<usize>, Build)>>,
     mut restart: ResMut<Restart>,
 ) {
-    let key = (*screen.get(), set.racer, set.track);
+    let build = set.build();
+    let key = (*screen.get(), set.racer, loaded.now, build);
     if *screen.get() == Screen::Results || (*last == Some(key) && !restart.0) {
+        return;
+    }
+    let racing = *screen.get() == Screen::Race;
+    // A fresh coat of paint needs no new parts
+    if let Some(l) = *last
+        && !restart.0
+        && (l.0, l.1, l.2) == (key.0, key.1, key.2)
+        && l.3.0[..PAINT] == build.0[..PAINT]
+        && let Ok(mut k) = mine.single_mut()
+    {
+        k.build = build;
+        visual::paint(&kit, &mut mats, &k);
+        *last = Some(key);
         return;
     }
     restart.0 = false;
@@ -179,12 +247,11 @@ pub fn spawn_karts(
         c.entity(e).despawn();
     }
     fx::reset(&mut parts, &mut fxm);
-    let racing = *screen.get() == Screen::Race;
-    let mut order: Vec<usize> = (0..RACERS.len()).filter(|r| *r != set.racer).collect();
-    let mut rng = Rng::new(std::time::Instant::now().elapsed().subsec_nanos() ^ (set.racer as u32 + 3));
+    let mut order: Vec<usize> = (0..CAST).filter(|r| *r != set.racer).collect();
     for i in (1..order.len()).rev() {
-        order.swap(i, rng.index(i + 1));
+        order.swap(i, race.rng.index(i + 1));
     }
+    order.truncate(FIELD - 1);
     // The player starts mid-pack
     order.insert(5, set.racer);
     for (slot, r) in order.into_iter().enumerate() {
@@ -192,19 +259,18 @@ pub fn spawn_karts(
         if !racing && !me {
             continue;
         }
-        let mut k = Kart::new(r, &track, slot);
+        let mut k = Kart::new(r, if me { build } else { RACERS[r].build }, &track, slot);
         if !racing {
             k.s = track.len - 9.;
             k.lat = 0.;
             k.pos = track.point(k.s, 0.);
         }
-        let e = c
-            .spawn((Transform::from_translation(k.pos), Visibility::Inherited, k, ai::Brain::new(r as u32 + slot as u32 * 9)))
-            .id();
+        let e = c.spawn((Transform::from_translation(k.pos), Visibility::Inherited, ai::Brain::new(r as u32 + slot as u32 * 9))).id();
         if me {
             c.entity(e).insert(Player);
         }
-        visual::dress(&mut c, &art, r, e);
+        visual::dress(&mut c, &art, &kit, &mut mats, &k, e);
+        c.entity(e).insert(k);
     }
 }
 
@@ -218,76 +284,6 @@ pub fn begin(mut race: ResMut<Race>, mut restart: ResMut<Restart>, mut cam: ResM
     cam.snap = true;
 }
 
-/// Combined keyboard and gamepad controls.
-#[derive(Resource, Default, Clone, Copy)]
-pub struct Controls {
-    pub kart: Input,
-    pub menu: IVec2,
-    pub ok: bool,
-    pub back: bool,
-    pub pause: bool,
-    held: IVec2,
-    repeat: f32,
-}
-
-pub fn read_input(keys: Res<ButtonInput<KeyCode>>, pads: Query<&Gamepad>, time: Res<Time<Real>>, mut out: ResMut<Controls>) {
-    use KeyCode::*;
-    let k = |c: &[KeyCode]| keys.any_pressed(c.iter().copied());
-    let kj = |c: &[KeyCode]| keys.any_just_pressed(c.iter().copied());
-    let f = |b: bool| b as i32 as f32;
-    let mut i = Input {
-        gas: f(k(&[KeyW, ArrowUp])),
-        brake: f(k(&[KeyS, ArrowDown])),
-        steer: f(k(&[KeyD, ArrowRight])) - f(k(&[KeyA, ArrowLeft])),
-        drift: k(&[Space, ShiftLeft]),
-        drift_pressed: kj(&[Space, ShiftLeft]),
-        item: kj(&[KeyE, Enter, ShiftRight]),
-        look_back: k(&[KeyQ]),
-    };
-    let mut nav = IVec2::new(
-        k(&[KeyD, ArrowRight]) as i32 - k(&[KeyA, ArrowLeft]) as i32,
-        k(&[KeyS, ArrowDown]) as i32 - k(&[KeyW, ArrowUp]) as i32,
-    );
-    let mut ok = kj(&[Enter, Space]);
-    let mut back = kj(&[Backspace, Escape]);
-    let mut pause = kj(&[Escape, KeyP]);
-    for p in &pads {
-        use GamepadButton::*;
-        i.gas = i.gas.max(p.get(RightTrigger2).unwrap_or(0.)).max(f(p.pressed(South)));
-        i.brake = i.brake.max(p.get(LeftTrigger2).unwrap_or(0.)).max(f(p.pressed(East)));
-        let x = p.get(GamepadAxis::LeftStickX).unwrap_or(0.);
-        let y = p.get(GamepadAxis::LeftStickY).unwrap_or(0.);
-        // Dead zone, then a gentle curve for fine corrections
-        let m = ((x.abs() - 0.1) / 0.85).clamp(0., 1.).powf(1.35) * x.signum();
-        let d = f(p.pressed(DPadRight)) - f(p.pressed(DPadLeft));
-        i.steer = (i.steer + m + d).clamp(-1., 1.);
-        i.drift |= p.pressed(RightTrigger);
-        i.drift_pressed |= p.just_pressed(RightTrigger);
-        i.item |= p.just_pressed(LeftTrigger) || p.just_pressed(West);
-        i.look_back |= p.pressed(North);
-        nav.x += (x > 0.55 || p.pressed(DPadRight)) as i32 - (x < -0.55 || p.pressed(DPadLeft)) as i32;
-        nav.y += (y < -0.55 || p.pressed(DPadDown)) as i32 - (y > 0.55 || p.pressed(DPadUp)) as i32;
-        ok |= p.just_pressed(South);
-        back |= p.just_pressed(East);
-        pause |= p.just_pressed(Start);
-    }
-    // Menu navigation repeats while held
-    let nav = nav.signum();
-    out.menu = IVec2::ZERO;
-    if nav != out.held {
-        out.menu = nav;
-        out.repeat = 0.42;
-    } else if nav != IVec2::ZERO {
-        out.repeat -= time.delta_secs();
-        if out.repeat < 0. {
-            out.repeat = 0.13;
-            out.menu = nav;
-        }
-    }
-    out.held = nav;
-    (out.kart, out.ok, out.back, out.pause) = (i, ok, back, pause);
-}
-
 /// Decide what every kart wants to do, then simulate.
 #[allow(clippy::too_many_arguments)]
 pub fn simulate(
@@ -298,7 +294,7 @@ pub fn simulate(
     mut race: ResMut<Race>,
     mut sfx: ResMut<SfxQueue>,
     mut q: Query<(Entity, &mut Kart, &mut ai::Brain, Has<Player>)>,
-    goo: Query<&GooPool>,
+    goo: Query<&Trap>,
     boxes: Query<&ItemBox>,
 ) {
     let dt = time.delta_secs().min(0.05);
@@ -315,7 +311,7 @@ pub fn simulate(
     }
     let go = before < 0. && race.clock >= 0.;
 
-    let hazards: Vec<_> = goo.iter().map(|g| (g.s, g.d)).collect();
+    let loose: Vec<_> = goo.iter().map(|g| (g.s, g.d)).collect();
     let crystals: Vec<_> = boxes.iter().filter(|b| b.off <= 0.).map(|b| (b.s, b.d)).collect();
     let pads: Vec<_> = t.pads.iter().map(|p| (p.0 + 2., p.1)).collect();
     let field: Vec<(usize, f32)> = q.iter().map(|k| (k.1.rank, k.1.progress)).collect();
@@ -340,14 +336,15 @@ pub fn simulate(
         if me && k.finish.is_none() && !race.autopilot {
             k.input = ctl.kart;
         } else {
-            let good = if k.item.is_none() && k.roulette <= 0. { &crystals } else { &pads };
+            let good = if (k.item.is_none() || k.spare.is_none()) && k.roulette <= 0. { &crystals } else { &pads };
+            let hazards = ai::hazards(&t, k, race.clock, &loose);
             k.input = ai::drive(&mut b, k, &t, &hazards, good, dt);
             if k.finish.is_none() {
                 k.input.item = ai::use_item(&mut b, k, &t, gap(k.rank.saturating_sub(1), k.progress), gap(k.rank + 1, k.progress), dt);
             }
             // Keep the pack around the player without obvious cheating
             let lead = ((k.progress - mine) / 130.).clamp(-1., 1.);
-            let own = 1. - 0.004 * (k.racer as f32 - 3.5).abs();
+            let own = 1. - 0.004 * (k.slot as f32 - 3.5).abs();
             k.pace = if me { 1. } else { DIFFICULTY[set.difficulty].1 * own - 0.055 * lead };
         }
         if go {
@@ -448,7 +445,8 @@ pub fn feedback(
     q: Query<(&Kart, Has<Player>)>,
     mut race: ResMut<Race>,
     mut sfx: ResMut<SfxQueue>,
-    pads: Query<Entity, With<Gamepad>>,
+    dev: Res<Device>,
+    set: Res<Settings>,
     mut rumble: MessageWriter<GamepadRumbleRequest>,
 ) {
     let ear = q.iter().find(|k| k.1).map(|k| k.0.pos).unwrap_or_default();
@@ -459,14 +457,12 @@ pub fn feedback(
             continue;
         }
         let mut hum = |s: f32, ms: u64| {
-            if me {
-                for p in &pads {
-                    rumble.write(GamepadRumbleRequest::Add {
-                        gamepad: p,
-                        duration: std::time::Duration::from_millis(ms),
-                        intensity: GamepadRumbleIntensity { strong_motor: s, weak_motor: s * 0.7 },
-                    });
-                }
+            if let Some(p) = dev.active.filter(|_| me && set.rumble) {
+                rumble.write(GamepadRumbleRequest::Add {
+                    gamepad: p,
+                    duration: std::time::Duration::from_millis(ms),
+                    intensity: GamepadRumbleIntensity { strong_motor: s, weak_motor: s * 0.7 },
+                });
             }
         };
         if e.boost {
@@ -510,160 +506,19 @@ pub fn feedback(
     }
 }
 
-#[derive(Resource)]
-pub struct CamRig {
-    pub snap: bool,
-    yaw: f32,
-    pos: Vec3,
-    look_y: f32,
-    fov: f32,
-    t: f32,
-}
-impl Default for CamRig {
-    fn default() -> Self {
-        Self { snap: true, yaw: 0., pos: Vec3::ZERO, look_y: 0., fov: 1.1, t: 0. }
-    }
-}
-
-pub fn camera(
-    time: Res<Time>,
-    screen: Res<State<Screen>>,
-    t: Res<Track>,
-    mut race: ResMut<Race>,
-    mut rig: ResMut<CamRig>,
-    q: Query<&Kart, With<Player>>,
-    mut cam: Query<(&mut Transform, &mut Projection), With<Camera3d>>,
-    mut dome: Query<&mut Transform, (With<world::SkyDome>, Without<Camera3d>)>,
-) {
-    let dt = time.delta_secs();
-    let (Ok(k), Ok((mut tr, mut proj))) = (q.single(), cam.single_mut()) else { return };
-    rig.t += dt;
-    let intro = race.clock < -3.0;
-    let (eye, target, fov) = if *screen.get() == Screen::Menu {
-        // Showroom: a slow sweep around the parked kart, which sits right of centre
-        let f = t.frame(k.s);
-        let a = 2.55 + (rig.t * 0.22).sin() * 0.45;
-        let dir = Quat::from_rotation_y(k.yaw + a) * Vec3::Z;
-        let eye = k.pos + dir * 5.4 + Vec3::Y * 1.5;
-        let side = (k.pos - eye).cross(Vec3::Y).normalize();
-        rig.snap = true;
-        (eye.with_y(eye.y.max(f.pos.y + 0.9)), k.pos + Vec3::Y * 0.12 - side * 1.45, 0.85)
-    } else if *screen.get() == Screen::Results || race.done_t.is_some() {
-        // Victory orbit
-        let a = rig.t * 0.35;
-        let eye = k.pos + Vec3::new(a.sin() * 5.4, 2.1, a.cos() * 5.4);
-        let g = t.ground(k.s, k.lat).unwrap_or(k.pos.y);
-        rig.snap = true;
-        // Results sit on the left, so frame the winner on the right
-        let side = (k.pos - eye).cross(Vec3::Y).normalize();
-        let shift = if *screen.get() == Screen::Results { 1.7 } else { 0. };
-        (eye.with_y(eye.y.max(g + 1.2)), k.pos + Vec3::Y * 0.8 - side * shift, 0.95)
-    } else {
-        if rig.snap {
-            rig.yaw = k.yaw;
-            rig.pos = k.pos;
-            rig.look_y = k.pos.y;
-            rig.snap = false;
-        }
-        let want = k.yaw + wrap_angle(k.travel - k.yaw) * 0.45;
-        let want = if k.spin_t > 0. { rig.yaw } else { want };
-        rig.yaw += wrap_angle(want - rig.yaw) * (1. - (-7.5 * dt).exp());
-        // Ease vertical movement so kerbs and hops do not jolt the view
-        rig.look_y = damp(rig.look_y, k.pos.y, if k.grounded { 12. } else { 7. }, dt);
-        rig.pos = k.pos.with_y(rig.look_y);
-        let back = if k.input.look_back && k.finish.is_none() { -1. } else { 1. };
-        let f = heading(rig.yaw) * back;
-        let grade = t.frame(k.s).grade * heading(k.yaw).dot(t.frame(k.s).tan) * back;
-        let rush = if k.boosting() { 1. } else { 0. };
-        let fast = (k.speed / BASE_SPEED).clamp(0., 1.2);
-        let dist = 4.9 + 0.7 * fast + 0.5 * rush;
-        let mut eye = rig.pos - f * dist + Vec3::Y * (2.25 - grade * dist * 0.75);
-        let (s, d) = t.locate(eye, k.s);
-        if let Some(g) = t.ground(s, d) {
-            eye.y = eye.y.max(g + 1.1);
-        }
-        let mut target = rig.pos + f * 5. + Vec3::Y * (0.95 + grade * 4.);
-        if intro {
-            // Swoop in from beside the grid
-            let u = smooth(-4.2, -3.0, race.clock);
-            eye = eye.lerp(k.pos + t.frame(k.s).right * -7. + Vec3::Y * 4. + f * 5., 1. - u);
-            target = target.lerp(k.pos, 1. - u);
-        }
-        let sh = race.shake;
-        eye += Vec3::new((rig.t * 61.).sin(), (rig.t * 73.).cos(), (rig.t * 53.).sin()) * sh * 0.35;
-        (eye, target, 1.08 + 0.12 * fast + 0.2 * rush)
-    };
-    race.shake = damp(race.shake, 0., 6., dt);
-    rig.fov = if rig.snap { fov } else { damp(rig.fov, fov, 5., dt) };
-    *tr = Transform::from_translation(eye).looking_at(target, Vec3::Y);
-    if let Projection::Perspective(p) = &mut *proj {
-        p.fov = rig.fov;
-        p.far = 4200.;
-    }
-    for mut d in &mut dome {
-        d.translation = eye;
-    }
-}
-
-/// Apply theme mood and graphics quality to the camera.
-pub fn apply_look(
-    mut c: Commands,
-    mood: Option<Res<world::Mood>>,
-    set: Res<Settings>,
-    cam: Query<Entity, With<Camera3d>>,
-    mut sun: Query<&mut bevy::light::CascadeShadowConfig, With<world::Sun>>,
-    mut last: Local<Option<(usize, usize)>>,
-    mut map: ResMut<DirectionalLightShadowMap>,
-) {
-    let (Some(m), Ok(e)) = (mood, cam.single()) else { return };
-    let key = (set.quality, set.track);
-    if *last == Some(key) && !m.is_changed() {
-        return;
-    }
-    *last = Some(key);
-    let mut grade = ColorGrading::default();
-    grade.global.exposure = m.exposure;
-    grade.global.post_saturation = m.saturation;
-    let mut cam = c.entity(e);
-    cam.insert((
-        DistanceFog {
-            color: m.fog,
-            directional_light_color: m.fog_sun,
-            directional_light_exponent: 14.,
-            falloff: FogFalloff::from_visibility_squared(m.fog_far),
-        },
-        bevy::light::EnvironmentMapLight {
-            diffuse_map: m.env.0.clone(),
-            specular_map: m.env.1.clone(),
-            intensity: m.env_intensity,
-            ..default()
-        },
-        grade,
-    ));
-    cam.remove::<(Fxaa, Smaa, ScreenSpaceAmbientOcclusion, Bloom)>();
-    let bloom = Bloom { intensity: m.bloom, max_mip_dimension: if set.quality == 2 { 512 } else { 256 }, ..Bloom::NATURAL };
-    let (size, casc, dist) = match set.quality {
-        0 => {
-            cam.insert(Fxaa::default());
-            (1024, 2, 70.)
-        }
-        1 => {
-            cam.insert((Smaa::default(), bloom));
-            (2048, 3, 130.)
-        }
-        _ => {
-            cam.insert((Smaa { preset: bevy::anti_alias::smaa::SmaaPreset::Ultra }, bloom, ScreenSpaceAmbientOcclusion::default()));
-            (4096, 4, 200.)
-        }
-    };
-    map.size = size;
-    for mut s in &mut sun {
-        *s = bevy::light::CascadeShadowConfigBuilder {
-            num_cascades: casc,
-            maximum_distance: dist,
-            first_cascade_far_bound: 15.,
-            ..default()
-        }
-        .build();
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn saves_round_trip_and_survive_nonsense() {
+        let mut s = Settings { racer: 7, track: 4, res: 2, labels: 3, rumble: false, ..default() };
+        s.best[4] = 61.25;
+        s.builds[7] = Build([3, 2, 1, 23, 9, 4, 6]);
+        let r = Settings::parse(&s.text());
+        assert_eq!(r.text(), s.text());
+        // Files from version 0.1, and damaged ones
+        let r = Settings::parse("racer=99\ntrack=2\nbest1=40.5\nbest77=1\nbuild.fennick=9,9\nbuild.nobody=1\nlaps=NaN\nres=80\n=\n");
+        assert_eq!((r.racer, r.track, r.best[1], r.laps), (CAST - 1, 2, 40.5, 1));
+        assert_eq!(r.builds[0], RACERS[0].build);
     }
 }

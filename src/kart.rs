@@ -1,5 +1,5 @@
 //! Arcade kart physics. No engine systems here, so it can be simulated in tests.
-use crate::{items::Item, racers::RACERS, track::Track, util::*};
+use crate::{items::Item, racers::*, track::*, util::*};
 use bevy::prelude::*;
 
 pub const BASE_SPEED: f32 = 29.;
@@ -35,6 +35,10 @@ pub struct Events {
 #[derive(Component, Clone)]
 pub struct Kart {
     pub racer: usize,
+    pub build: Build,
+    pub stats: Stats,
+    /// Grid slot, 0..8. Also picks the livery.
+    pub slot: usize,
     pub input: Input,
     pub ev: Events,
     pub pos: Vec3,
@@ -68,6 +72,18 @@ pub struct Kart {
     pub offroad: bool,
     pub item: Option<Item>,
     pub item_n: u8,
+    /// A second item waiting behind the first.
+    pub spare: Option<Item>,
+    /// Untouchable and see-through.
+    pub ghost_t: f32,
+    /// Orbiting blades: time left and how many.
+    pub blades_t: f32,
+    pub blades: u8,
+    /// Being reeled in towards the kart in this slot.
+    pub tow: Option<usize>,
+    pub tow_t: f32,
+    /// Since an item was last thrown, for the driver's arm.
+    pub throw_t: f32,
     pub roulette: f32,
     /// Handicap applied to the AI for difficulty and catch-up.
     pub pace: f32,
@@ -78,7 +94,7 @@ pub struct Kart {
 pub const TIERS: [f32; 3] = [0.75, 1.7, 2.9];
 
 impl Kart {
-    pub fn new(racer: usize, track: &Track, slot: usize) -> Self {
+    pub fn new(racer: usize, build: Build, track: &Track, slot: usize) -> Self {
         let back = 7. + slot as f32 * 4.2;
         let lat = if slot % 2 == 0 { -3.2 } else { 3.2 };
         let s = track.len - back;
@@ -86,6 +102,9 @@ impl Kart {
         let yaw = yaw_of(track.frame(s).tan);
         Self {
             racer,
+            build,
+            stats: stats(racer, &build),
+            slot,
             input: default(),
             ev: default(),
             pos,
@@ -117,6 +136,13 @@ impl Kart {
             offroad: false,
             item: None,
             item_n: 0,
+            spare: None,
+            ghost_t: 0.,
+            blades_t: 0.,
+            blades: 0,
+            tow: None,
+            tow_t: 0.,
+            throw_t: 9.,
             roulette: 0.,
             pace: 1.,
             finish: None,
@@ -136,7 +162,7 @@ impl Kart {
     }
     /// Returns true if the hit landed.
     pub fn hit(&mut self) -> bool {
-        if self.over_t > 0. || self.safe_t > 0. || self.spin_t > 0. || self.respawn_t > 0. {
+        if self.over_t > 0. || self.ghost_t > 0. || self.safe_t > 0. || self.spin_t > 0. || self.respawn_t > 0. {
             return false;
         }
         if self.shield_t > 0. {
@@ -151,12 +177,13 @@ impl Kart {
         self.boost_t = 0.;
         self.drift_dir = 0.;
         self.drift_charge = 0.;
+        self.tow = None;
         self.ev.hit = true;
         true
     }
 
     pub fn step(&mut self, track: &Track, dt: f32) {
-        let st = &RACERS[self.racer].stats;
+        let st = self.stats;
         let mut inp = self.input;
         for t in [
             &mut self.boost_t,
@@ -166,10 +193,17 @@ impl Kart {
             &mut self.slow_t,
             &mut self.safe_t,
             &mut self.trick_spin,
+            &mut self.ghost_t,
+            &mut self.blades_t,
+            &mut self.tow_t,
         ] {
             *t = (*t - dt).max(0.);
         }
+        self.throw_t += dt;
         self.hop = (self.hop - dt * 4.).max(0.);
+        if self.blades_t <= 0. {
+            self.blades = 0;
+        }
 
         if self.respawn_t > 0. {
             self.respawn_t -= dt;
@@ -193,7 +227,7 @@ impl Kart {
         // --- Speed ---
         let mut top = BASE_SPEED * st.speed * self.pace;
         if self.offroad && !self.boosting() && self.grounded {
-            top *= 0.56;
+            top *= st.offroad;
         }
         if self.slow_t > 0. {
             top *= 0.62;
@@ -204,6 +238,10 @@ impl Kart {
         if self.boost_t > 0. {
             top *= 1.32;
             self.speed = damp(self.speed, top, 5., dt);
+        }
+        if self.tow.is_some() {
+            top *= 1.42;
+            self.speed = damp(self.speed, top, 4., dt);
         }
         let gas = if self.boost_t > 0. { 1. } else { inp.gas };
         if self.grounded {
@@ -284,6 +322,8 @@ impl Kart {
             _ => {
                 if self.offroad {
                     5.
+                } else if track.ice[track.at(self.s)] && !self.boosting() {
+                    2.6
                 } else {
                     11.
                 }
@@ -328,6 +368,28 @@ impl Kart {
                 }
             }
         }
+        // Road blocks shove karts aside
+        for &(bs, bd) in &track.blocks {
+            let x = track.delta(bs, self.s);
+            if x.abs() > 4. || self.ghost_t > 0. || self.pos.y > f.pos.y + 3.5 {
+                continue;
+            }
+            let c = track.point(bs, bd);
+            let away = (self.pos - c).with_y(0.);
+            let l = away.length().max(1e-3);
+            if l < BLOCK_R + 0.8 {
+                let n = away / l;
+                self.pos += n * (BLOCK_R + 0.8 - l);
+                let into = -(heading(self.travel) * self.speed + self.knock).dot(n);
+                if into > 0. {
+                    self.ev.bump = self.ev.bump.max(into);
+                    self.speed *= 1. - (into / 40.).min(0.6);
+                    self.knock = n * (into * 0.55).min(11.);
+                    self.drift_dir = 0.;
+                    self.drift_charge = 0.;
+                }
+            }
+        }
         self.offroad = self.lat.abs() > f.hw + 0.5;
 
         // --- Vertical ---
@@ -362,7 +424,13 @@ impl Kart {
                 }
             }
         }
-        if self.pos.y < f.pos.y - 16. {
+        if self.pos.y < f.pos.y - 9. {
+            // Set down on the far side of whatever was missed
+            if let Some(e) = track.past_gap(self.s) {
+                self.progress += track.delta(self.s, e + 3.);
+                self.s = (e + 3.).rem_euclid(track.len);
+            }
+            self.tow = None;
             self.respawn_t = 1.1;
             self.ev.fell = true;
             self.drift_dir = 0.;
@@ -376,7 +444,7 @@ impl Kart {
 /// Push overlapping karts apart, heavier ones moving less.
 pub fn collide(a: &mut Kart, b: &mut Kart) {
     let d = b.pos - a.pos;
-    if d.y.abs() > 1.6 || a.respawn_t > 0. || b.respawn_t > 0. {
+    if d.y.abs() > 1.6 || a.respawn_t > 0. || b.respawn_t > 0. || a.ghost_t > 0. || b.ghost_t > 0. {
         return;
     }
     let d = d.with_y(0.);
@@ -386,7 +454,7 @@ pub fn collide(a: &mut Kart, b: &mut Kart) {
         return;
     }
     let n = d / l;
-    let (wa, wb) = (RACERS[a.racer].stats.weight, RACERS[b.racer].stats.weight);
+    let (wa, wb) = (a.stats.weight, b.stats.weight);
     let share = wb / (wa + wb);
     a.pos -= n * (min - l) * share;
     b.pos += n * (min - l) * (1. - share);
@@ -413,29 +481,32 @@ mod tests {
     /// A lone AI kart must lap every track quickly and without getting stuck.
     #[test]
     fn ai_laps_every_track() {
-        for i in 0..TRACKS.len() {
+        std::thread::scope(|s| (0..TRACKS.len()).for_each(|i| drop(s.spawn(move || laps(i)))));
+    }
+    fn laps(i: usize) {
+        {
             let t = Track::new(i);
             for racer in 0..RACERS.len() {
-                let mut k = Kart::new(racer, &t, racer);
+                let mut k = Kart::new(racer, RACERS[racer].build, &t, racer % 8);
                 let mut brain = ai::Brain::new(racer as u32);
                 let (mut time, mut falls, mut bumps, mut drifts, mut tiers) = (0., 0, 0, 0, 0);
                 while k.progress < 2. * t.len {
                     k.ev = default();
                     let was = k.drift_dir;
-                    k.input = ai::drive(&mut brain, &k, &t, &[], &[], 1. / 60.);
+                    k.input = ai::drive(&mut brain, &k, &t, &ai::hazards(&t, &k, time, &[]), &[], 1. / 60.);
                     k.step(&t, 1. / 120.);
                     falls += k.ev.fell as i32;
                     k.input.drift_pressed = false;
                     k.step(&t, 1. / 120.);
                     falls += k.ev.fell as i32;
-                    bumps += (k.ev.bump > 4.) as i32;
+                    bumps += (k.ev.bump > 9.) as i32;
                     drifts += (was == 0. && k.drift_dir != 0.) as i32;
                     tiers += k.ev.tier_up as i32;
                     time += 1. / 60.;
                     assert!(time < 160., "{} {} stuck at s={} lat={}", t.def().name, racer, k.s, k.lat);
                 }
                 println!("{:14} racer {racer} lap {:.1}s falls {falls} bumps {bumps} drifts {drifts} tiers {tiers}", t.def().name, time / 2.);
-                assert!(falls <= 1 && tiers > 0);
+                assert!(falls <= 1 && tiers > 0 && bumps < 9);
             }
         }
     }
@@ -443,7 +514,7 @@ mod tests {
     #[test]
     fn reversing_over_the_line_does_not_grant_a_lap() {
         let t = Track::new(0);
-        let mut k = Kart::new(0, &t, 0);
+        let mut k = Kart::new(0, RACERS[0].build, &t, 0);
         k.input.brake = 1.;
         for _ in 0..600 {
             k.step(&t, 1. / 60.);
@@ -452,10 +523,56 @@ mod tests {
     }
 
     #[test]
+    fn a_slow_kart_that_drops_into_a_gap_carries_on_beyond_it() {
+        for i in 0..TRACKS.len() {
+            let t = Track::new(i);
+            let Some(g) = t.gap.iter().position(|g| *g) else { continue };
+            let mut k = Kart::new(0, RACERS[0].build, &t, 0);
+            k.s = (g - 9) as f32 * t.ds;
+            k.lat = 0.;
+            k.pos = t.point(k.s, 0.);
+            k.yaw = yaw_of(t.frame(k.s).tan);
+            k.travel = k.yaw;
+            k.input.gas = 0.35;
+            k.speed = 4.;
+            k.pace = 0.3;
+            let (mut fell, start) = (false, k.progress);
+            for _ in 0..1600 {
+                k.ev = default();
+                k.step(&t, 1. / 120.);
+                fell |= k.ev.fell;
+            }
+            assert!(fell && k.progress > start + 20. && k.grounded, "{}", t.def().name);
+        }
+    }
+
+    #[test]
+    fn blocks_are_solid() {
+        let t = Track::new(0);
+        let (s, d) = t.blocks[0];
+        let mut k = Kart::new(0, RACERS[0].build, &t, 0);
+        k.s = s - 20.;
+        k.lat = d;
+        k.pos = t.point(k.s, d);
+        k.yaw = yaw_of(t.point(s, d) - k.pos);
+        k.travel = k.yaw;
+        k.input.gas = 1.;
+        k.speed = 28.;
+        let mut hit = 0f32;
+        for _ in 0..240 {
+            k.ev = default();
+            k.step(&t, 1. / 120.);
+            hit = hit.max(k.ev.bump);
+            assert!((k.pos - t.point(s, d)).with_y(0.).length() > BLOCK_R);
+        }
+        assert!(hit > 10.);
+    }
+
+    #[test]
     fn falling_off_the_skyway_respawns_on_the_road() {
         let t = Track::new(2);
         let gap = (0..t.n).find(|i| !t.rail[*i]).unwrap() + 20;
-        let mut k = Kart::new(0, &t, 0);
+        let mut k = Kart::new(0, RACERS[0].build, &t, 0);
         k.s = gap as f32 * t.ds;
         k.lat = 0.;
         k.pos = t.point(k.s, 0.);
@@ -479,7 +596,7 @@ mod tests {
     #[test]
     fn shield_absorbs_one_hit() {
         let t = Track::new(0);
-        let mut k = Kart::new(0, &t, 0);
+        let mut k = Kart::new(0, RACERS[0].build, &t, 0);
         k.shield_t = 5.;
         assert!(!k.hit() && k.shield_t == 0.);
         k.safe_t = 0.;

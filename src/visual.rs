@@ -1,77 +1,36 @@
-//! Kart models and their animation.
-use crate::{geom::Mb, kart::*, racers::*, track::*, util::*};
-use bevy::{light::NotShadowCaster, prelude::*};
+//! Puts karts and drivers together from their parts, and brings them to life.
+use crate::{kart::*, materials::*, models::Pack, race::*, racers::*, track::*, util::*};
+use bevy::{light::NotShadowCaster, mesh::MeshTag, platform::collections::HashMap, prelude::*};
+use std::f32::consts::{PI, TAU};
 
-#[derive(Component)]
-pub struct KartVis {
-    up: Vec3,
-    body: Entity,
-    head: Entity,
-    wheels: [Entity; 4],
-    shield: Entity,
-    aura: Entity,
-    roll: f32,
-    pitch: f32,
-    slide: f32,
-    squash: f32,
-    spin: f32,
+struct Shape {
+    near: Handle<Mesh>,
+    far: Option<Handle<Mesh>>,
+    pivot: Vec3,
 }
-
 #[derive(Resource)]
 pub struct KartArt {
-    racers: Vec<RacerArt>,
-    paint: Handle<StandardMaterial>,
-    matte: Handle<StandardMaterial>,
-    metal: Handle<StandardMaterial>,
-    glow: Handle<StandardMaterial>,
-    skin: Handle<StandardMaterial>,
+    shapes: HashMap<String, Shape>,
     bubble: Handle<StandardMaterial>,
-    pub aura: Handle<StandardMaterial>,
+    aura: Handle<StandardMaterial>,
     ball: Handle<Mesh>,
-}
-struct RacerArt {
-    paint: Handle<Mesh>,
-    matte: Handle<Mesh>,
-    metal: Handle<Mesh>,
-    glow: Handle<Mesh>,
-    body: Handle<Mesh>,
-    head: Handle<Mesh>,
-    tyre: Handle<Mesh>,
-    rim: Handle<Mesh>,
 }
 
 pub fn setup(mut c: Commands, mut me: ResMut<Assets<Mesh>>, mut ma: ResMut<Assets<StandardMaterial>>) {
-    let racers = RACERS
+    let mut names: Vec<&str> = RACERS.iter().map(|r| r.id).collect();
+    names.push("karts");
+    let p = Pack::load(&names);
+    let shapes = p
         .iter()
-        .map(|r| {
-            let p = kart_parts(r);
-            let (b, h) = driver(r);
-            let (t, w) = wheel(r.accent);
-            let mut a = |m: Mb| me.add(m.mesh());
-            RacerArt {
-                paint: a(p.paint),
-                matte: a(p.matte),
-                metal: a(p.metal),
-                glow: a(p.glow),
-                body: a(b),
-                head: a(h),
-                tyre: a(t),
-                rim: a(w),
-            }
+        .filter(|(k, _)| !k.ends_with(".far"))
+        .map(|(k, (m, pivot))| {
+            let far = format!("{k}.far");
+            let far = p.has(&far).then(|| me.add(p.get(&far).0.clone().packed()));
+            (k.clone(), Shape { near: me.add(m.clone().packed()), far, pivot: *pivot })
         })
         .collect();
     c.insert_resource(KartArt {
-        racers,
-        paint: ma.add(StandardMaterial {
-            // Not `clearcoat`: with ambient occlusion on, it loses the base colour
-            perceptual_roughness: 0.2,
-            reflectance: 0.62,
-            ..default()
-        }),
-        matte: ma.add(StandardMaterial { perceptual_roughness: 0.75, ..default() }),
-        metal: ma.add(StandardMaterial { perceptual_roughness: 0.22, metallic: 0.95, ..default() }),
-        glow: ma.add(StandardMaterial { unlit: true, ..default() }),
-        skin: ma.add(StandardMaterial { perceptual_roughness: 0.6, reflectance: 0.35, ..default() }),
+        shapes,
         bubble: ma.add(StandardMaterial {
             base_color: Color::srgba(0.5, 0.85, 1., 0.24),
             emissive: LinearRgba::rgb(0.03, 0.3, 0.5),
@@ -85,33 +44,110 @@ pub fn setup(mut c: Commands, mut me: ResMut<Assets<Mesh>>, mut ma: ResMut<Asset
     });
 }
 
-/// Attach the model for `racer` under `root`.
-pub fn dress(c: &mut Commands, art: &KartArt, racer: usize, root: Entity) {
-    let a = &art.racers[racer];
-    let part = |m: &Handle<Mesh>, h: &Handle<StandardMaterial>| (Mesh3d(m.clone()), MeshMaterial3d(h.clone()));
-    let head = c.spawn((part(&a.head, &art.skin), Transform::from_xyz(0., 1.0, 0.14))).id();
-    let body = c
-        .spawn((
-            Transform::IDENTITY,
-            Visibility::Inherited,
-            children![
-                part(&a.paint, &art.paint),
-                part(&a.matte, &art.matte),
-                part(&a.metal, &art.metal),
-                (part(&a.glow, &art.glow), NotShadowCaster),
-                part(&a.body, &art.skin),
-            ],
-        ))
-        .add_child(head)
-        .id();
-    let wheels = WHEELS.map(|(x, z, r)| {
-        c.spawn((
-            Transform::from_xyz(x, r, z).with_scale(Vec3::splat(r)),
-            Visibility::Inherited,
-            children![part(&a.tyre, &art.matte), part(&a.rim, &art.metal)],
-        ))
-        .id()
+/// A dangling part on a spring: angle and speed, about X and Z.
+#[derive(Default, Clone, Copy)]
+struct Floppy {
+    a: Vec2,
+    v: Vec2,
+}
+impl Floppy {
+    fn step(&mut self, push: Vec2, stiff: f32, dt: f32) {
+        let f = push - self.a * stiff - self.v * stiff.sqrt() * 0.55;
+        self.v += f * dt;
+        self.a = (self.a + self.v * dt).clamp(Vec2::splat(-0.9), Vec2::splat(0.9));
+    }
+}
+
+struct Piece {
+    e: Entity,
+    near: Handle<Mesh>,
+    far: Option<Handle<Mesh>>,
+}
+
+#[derive(Component)]
+pub struct KartVis {
+    up: Vec3,
+    pieces: Vec<Piece>,
+    chassis: Entity,
+    body: Entity,
+    head: Entity,
+    lids: Entity,
+    ears: [Option<Entity>; 2],
+    tail: Option<Entity>,
+    arms: [Entity; 2],
+    hands: [Entity; 2],
+    wheel: Entity,
+    tyres: [Entity; 4],
+    shield: Entity,
+    aura: Entity,
+    is_far: bool,
+    is_ghost: bool,
+    age: f32,
+    blink: f32,
+    roll: f32,
+    pitch: f32,
+    slide: f32,
+    squash: f32,
+    /// Body height on its springs, and how fast it is moving.
+    heave: Vec2,
+    spin: f32,
+    look: f32,
+    last_v: Vec3,
+    floppy: [Floppy; 2],
+    grip: [Vec3; 2],
+}
+
+const HEAD: Vec3 = Vec3::new(0., 1.0, 0.14);
+const WHEEL: Vec3 = Vec3::new(0., 0.75, -0.21);
+const TILT: f32 = -0.663;
+
+/// Put a kart's colours in its slot of the shared material.
+pub fn paint(kit: &Kit, mats: &mut Assets<ModelMaterial>, k: &Kart) {
+    let b = &k.build;
+    let v = |h: u32| Vec4::from_array(hex(h));
+    let livery = Livery { paint: v(b.paint()), trim: v(b.trim()), style: Vec4::new(b.0[PATTERN] as f32, b.0[FINISH] as f32, 0., 0.) };
+    for h in [&kit.solid, &kit.ghost] {
+        if let Some(mut m) = mats.get_mut(h) {
+            m.extension.liveries[k.slot] = livery;
+        }
+    }
+}
+
+/// Build the kart model for `k` under `root`, and paint its livery.
+pub fn dress(c: &mut Commands, art: &KartArt, kit: &Kit, mats: &mut Assets<ModelMaterial>, k: &Kart, root: Entity) {
+    paint(kit, mats, k);
+    let b = &k.build;
+    let id = RACERS[k.racer].id;
+    let mut pieces = vec![];
+    let mut put = |c: &mut Commands, name: &str, parent: Entity, at: Transform, shadow: bool| {
+        let s = art.shapes.get(name).unwrap_or_else(|| panic!("no kart part {name}"));
+        let mut e = c.spawn((Mesh3d(s.near.clone()), MeshMaterial3d(kit.solid.clone()), MeshTag::new(k.slot as u32), at, ChildOf(parent)));
+        if !shadow {
+            e.insert(NotShadowCaster);
+        }
+        let e = e.id();
+        pieces.push(Piece { e, near: s.near.clone(), far: s.far.clone() });
+        e
+    };
+    let at = |p: Vec3| Transform::from_translation(p);
+    let pivot = |n: &str| art.shapes[n].pivot;
+    let chassis = c.spawn((Transform::IDENTITY, Visibility::Inherited, ChildOf(root))).id();
+    let body = put(c, b.body().model, chassis, default(), true);
+    put(c, b.wing().model, body, default(), true);
+    let torso = format!("{id}.torso");
+    put(c, &torso, body, at(pivot(&torso)), true);
+    let wheel = put(c, "steering", body, at(WHEEL), false);
+    let head = put(c, &format!("{id}.head"), body, at(HEAD), true);
+    let lids = put(c, &format!("{id}.lids"), head, default(), false);
+    let ears = ["l", "r"].map(|s| {
+        let n = format!("{id}.ear_{s}");
+        art.shapes.contains_key(&n).then(|| put(c, &n, head, at(pivot(&n)), true))
     });
+    let n = format!("{id}.tail");
+    let tail = art.shapes.contains_key(&n).then(|| put(c, &n, body, at(pivot(&n)), true));
+    let arms = [0, 1].map(|_| put(c, &format!("{id}.arm"), body, default(), false));
+    let hands = [0, 1].map(|_| put(c, &format!("{id}.hand"), body, default(), false));
+    let tyres = WHEELS.map(|(x, z, r)| put(c, b.wheels().model, chassis, Transform::from_xyz(x, r, z).with_scale(Vec3::splat(r)), true));
     let mut bubble = |m: &Handle<StandardMaterial>, s: f32| {
         c.spawn((
             Mesh3d(art.ball.clone()),
@@ -119,91 +155,277 @@ pub fn dress(c: &mut Commands, art: &KartArt, racer: usize, root: Entity) {
             Transform::from_xyz(0., 0.75, 0.05).with_scale(Vec3::splat(s)),
             Visibility::Hidden,
             NotShadowCaster,
+            ChildOf(chassis),
         ))
         .id()
     };
     let (shield, aura) = (bubble(&art.bubble, 1.75), bubble(&art.aura, 1.6));
-    c.entity(body).add_children(&wheels).add_children(&[shield, aura]);
-    c.entity(root).add_child(body).insert(KartVis {
+    c.entity(root).insert(KartVis {
         up: Vec3::Y,
+        pieces,
+        chassis,
         body,
         head,
-        wheels,
+        lids,
+        ears,
+        tail,
+        arms,
+        hands,
+        wheel,
+        tyres,
         shield,
         aura,
+        is_far: false,
+        is_ghost: false,
+        age: 0.,
+        blink: 1. + k.slot as f32 * 0.37,
         roll: 0.,
         pitch: 0.,
         slide: 0.,
         squash: 0.,
+        heave: Vec2::ZERO,
         spin: 0.,
+        look: 0.,
+        last_v: Vec3::ZERO,
+        floppy: default(),
+        grip: [WHEEL; 2],
     });
 }
 
+type Parts<'a> = (&'a mut Transform, &'a mut Visibility, Option<&'a mut Mesh3d>, Option<&'a mut MeshMaterial3d<ModelMaterial>>);
+
+#[allow(clippy::too_many_arguments)]
 pub fn animate(
     time: Res<Time>,
+    screen: Res<State<Screen>>,
+    set: Res<Settings>,
     t: Res<Track>,
     art: Res<KartArt>,
+    kit: Res<Kit>,
     mut mats: ResMut<Assets<StandardMaterial>>,
+    cam: Query<&Transform, (With<Camera3d>, Without<KartVis>)>,
     mut q: Query<(&Kart, &mut KartVis, &mut Transform)>,
-    mut parts: Query<(&mut Transform, &mut Visibility), Without<KartVis>>,
+    mut parts: Query<Parts, (Without<KartVis>, Without<Camera3d>)>,
 ) {
-    let (dt, now) = (time.delta_secs(), time.elapsed_secs());
+    let (dt, now) = (time.delta_secs().min(0.05), time.elapsed_secs());
     if dt <= 0. {
         return;
     }
+    let Ok(cam) = cam.single() else { return };
+    let everyone: Vec<Vec3> = q.iter().map(|k| k.0.pos).collect();
+    let reach = [16., 24., 45.][set.quality];
     let mut any_aura = false;
-    for (k, mut v, mut tr) in &mut q {
+    for (k, mut v, mut root) in &mut q {
+        let v = &mut *v;
+        v.age += dt;
         let up = if k.grounded { t.normal(k.s, k.lat) } else { Vec3::Y };
         v.up = v.up.lerp(up, 1. - (-(if k.grounded { 16. } else { 1.5 }) * dt).exp()).normalize_or(Vec3::Y);
-        tr.translation = k.pos;
-        tr.rotation = Quat::from_rotation_arc(Vec3::Y, v.up) * Quat::from_rotation_y(k.yaw);
+        root.translation = k.pos;
+        root.rotation = Quat::from_rotation_arc(Vec3::Y, v.up) * Quat::from_rotation_y(k.yaw);
+        any_aura |= k.over_t > 0.;
 
-        // Body language
-        let lean = -k.steer * (k.speed / 30.).clamp(0., 1.) * 0.07;
-        v.roll = damp(v.roll, if k.drift_dir != 0. { -k.drift_dir * 0.13 } else { lean }, 9., dt);
+        // Swap detail levels, with a margin so parts do not flicker
+        let away = k.pos.distance(cam.translation);
+        let far = away > reach * if v.is_far { 0.92 } else { 1.08 };
+        if far != v.is_far {
+            v.is_far = far;
+            for p in &v.pieces {
+                if let (Some(f), Ok((.., Some(mut m), _))) = (&p.far, parts.get_mut(p.e)) {
+                    m.0 = if far { f.clone() } else { p.near.clone() };
+                }
+            }
+            for e in v.arms.iter().chain(&v.hands).chain([&v.wheel]) {
+                if let Ok((_, mut vis, ..)) = parts.get_mut(*e) {
+                    *vis = if far && set.quality < 2 { Visibility::Hidden } else { Visibility::Inherited };
+                }
+            }
+        }
+        let ghost = k.ghost_t > 0. && (k.ghost_t > 1.2 || (k.ghost_t * 7.).fract() > 0.45);
+        if ghost != v.is_ghost {
+            v.is_ghost = ghost;
+            for p in &v.pieces {
+                if let Ok((.., Some(mut m))) = parts.get_mut(p.e) {
+                    m.0 = if ghost { kit.ghost.clone() } else { kit.solid.clone() };
+                }
+            }
+        }
+
+        // Acceleration as felt by the driver
+        let vel = heading(k.travel) * k.speed + Vec3::Y * k.vy + k.knock;
+        let felt = Quat::from_rotation_y(-k.yaw) * ((vel - v.last_v) / dt).clamp_length_max(90.);
+        v.last_v = vel;
+
+        // Whole-kart motion
+        let lean = -k.steer * (k.speed / 30.).clamp(0., 1.) * 0.06;
+        v.roll = damp(v.roll, if k.drift_dir != 0. { -k.drift_dir * 0.12 } else { lean }, 9., dt);
         v.slide = damp(v.slide, -k.drift_dir * 0.34, 8., dt);
-        let pitch = if !k.grounded { (k.vy * 0.022).clamp(-0.3, 0.3) } else if k.boost_t > 0. { 0.07 } else { -0.02 * k.input.brake };
-        v.pitch = damp(v.pitch, pitch, 9., dt);
-        v.squash = damp(v.squash, 0., 10., dt).max(if k.ev.land > 3. { (k.ev.land * 0.025).min(0.3) } else { 0. });
-        let mut rot = Quat::from_rotation_y(v.slide) * Quat::from_rotation_x(v.pitch) * Quat::from_rotation_z(v.roll);
+        let kick = if k.boost_t > 0. && k.grounded { 0.10 } else { 0. };
+        let pitch = if !k.grounded { (k.vy * 0.022).clamp(-0.3, 0.3) } else { kick + (-felt.z * 0.0016).clamp(-0.05, 0.05) - 0.03 * k.input.brake * (k.speed > 3.) as i32 as f32 };
+        v.pitch = damp(v.pitch, pitch, 8., dt);
+        v.squash = damp(v.squash, 0., 10., dt).max(if k.ev.land > 3. { (k.ev.land * 0.02).min(0.25) } else { 0. });
+        let mut rot = Quat::from_rotation_y(v.slide);
+        if !k.grounded {
+            rot *= Quat::from_rotation_x(v.pitch);
+        }
         if k.spin_t > 0. {
             rot *= Quat::from_rotation_y(k.spin_t * 15.);
         }
         if k.trick_spin > 0. {
-            let u = 1. - k.trick_spin / 0.55;
-            rot *= Quat::from_rotation_y(smooth(0., 1., u) * std::f32::consts::TAU);
+            let u = smooth(0., 1., 1. - k.trick_spin / 0.55) * TAU;
+            // Three different tricks
+            rot *= match (k.progress * 0.1) as i32 % 3 {
+                0 => Quat::from_rotation_y(u),
+                1 => Quat::from_rotation_x(u),
+                _ => Quat::from_rotation_z(u),
+            };
         }
-        let hop = (k.hop * std::f32::consts::PI).sin().max(0.) * 0.3;
-        let jig = ((now * 47. + k.racer as f32).sin() * 0.006) * (0.4 + k.input.gas);
-        if let Ok((mut b, _)) = parts.get_mut(v.body) {
+        let hop = (k.hop * PI).sin().max(0.) * 0.3;
+        if let Ok((mut b, ..)) = parts.get_mut(v.chassis) {
             b.rotation = rot;
-            b.translation = Vec3::Y * (hop + jig + if k.slow_t > 0. { (now * 60.).sin() * 0.02 } else { 0. });
-            let shrink = if k.slow_t > 0. { 0.86 } else { 1. };
-            b.scale = b.scale.lerp(Vec3::new(1. + v.squash * 0.5, 1. - v.squash, 1. + v.squash * 0.5) * shrink, (dt * 14.).min(1.));
+            b.translation = Vec3::Y * (hop + if k.trick_spin > 0. { 0.4 * (k.trick_spin / 0.55 * PI).sin() } else { 0. });
+            let shrink = if k.slow_t > 0. { 0.84 } else { 1. };
+            b.scale = b.scale.lerp(Vec3::splat(shrink), (dt * 14.).min(1.));
         }
-        if let Ok((mut h, _)) = parts.get_mut(v.head) {
-            let look = -k.steer * 0.45 - v.slide * 0.9;
-            h.rotation = h.rotation.slerp(
-                Quat::from_rotation_y(look) * Quat::from_rotation_z(k.steer * -0.12) * Quat::from_rotation_x(v.pitch * -0.6),
-                (dt * 9.).min(1.),
-            );
+
+        // Sprung body over planted wheels
+        let rough = if k.offroad && k.grounded { (k.speed / 22.).min(1.) } else { 0. };
+        let bump = rough * ((now * 31. + k.s).sin() + (now * 47.).sin()) * 7. - if k.ev.land > 3. { k.ev.land * 11. } else { 0. };
+        v.heave.y += (bump - v.heave.x * 420. - v.heave.y * 17.) * dt;
+        v.heave.x = (v.heave.x + v.heave.y * dt).clamp(-0.09, 0.12);
+        let jig = (now * 47. + k.slot as f32).sin() * 0.0035 * (0.5 + k.input.gas);
+        let shake = if k.slow_t > 0. { (now * 60.).sin() * 0.018 } else { 0. };
+        if let Ok((mut b, ..)) = parts.get_mut(v.body) {
+            b.translation = Vec3::Y * (v.heave.x + jig + shake + kick * 0.55);
+            b.rotation = Quat::from_rotation_z(v.roll) * if k.grounded { Quat::from_rotation_x(v.pitch) } else { Quat::IDENTITY };
+            b.scale = Vec3::new(1. + v.squash * 0.5, 1. - v.squash, 1. + v.squash * 0.5);
         }
-        v.spin -= k.speed * dt;
-        for (i, w) in v.wheels.iter().enumerate() {
-            if let Ok((mut w, _)) = parts.get_mut(*w) {
-                let r = WHEELS[i].2;
+        v.spin = (v.spin - k.speed * dt).rem_euclid(TAU * 90.);
+        for (i, e) in v.tyres.iter().enumerate() {
+            if let Ok((mut w, ..)) = parts.get_mut(*e) {
+                let (x, z, r) = WHEELS[i];
                 let steer = if i < 2 { -k.steer * 0.42 - v.slide * 0.8 } else { 0. };
-                w.rotation = Quat::from_rotation_y(steer) * Quat::from_rotation_x((v.spin / r).rem_euclid(std::f32::consts::TAU));
-                w.translation.y = r - if k.grounded { 0. } else { 0.06 };
+                // Hubs face outwards, so the left pair is turned round and rolls backwards
+                let flip = if x < 0. { PI } else { 0. };
+                let roll = (v.spin / r).rem_euclid(TAU) * if x < 0. { -1. } else { 1. };
+                w.rotation = Quat::from_rotation_y(steer + flip) * Quat::from_rotation_x(roll);
+                let bob = rough * 0.035 * (now * (37. + i as f32 * 5.) + i as f32 * 2.).sin();
+                let lift = if i < 2 && kick > 0. { v.pitch * 1.1 } else { 0. };
+                w.translation = Vec3::new(x, r + bob + lift - if k.grounded { 0. } else { 0.07 }, z);
             }
         }
         for (e, on, r) in [(v.shield, k.shield_t, 1.75), (v.aura, k.over_t, 1.55)] {
-            if let Ok((mut b, mut vis)) = parts.get_mut(e) {
-                *vis = if on > 1.5 || (on * 8.).fract() > 0.4 && on > 0. { Visibility::Inherited } else { Visibility::Hidden };
-                b.scale = Vec3::splat(r + 0.05 * (now * 6.).sin());
+            if let Ok((mut b, mut vis, ..)) = parts.get_mut(e) {
+                let on = on > 1.5 || (on * 8.).fract() > 0.4 && on > 0.;
+                put(&mut vis, if on { Visibility::Inherited } else { Visibility::Hidden });
+                if on {
+                    b.scale = Vec3::splat(r + 0.05 * (now * 6.).sin());
+                }
             }
         }
-        any_aura |= k.over_t > 0.;
+        // The rest is too small to see from afar
+        if v.is_far && away > reach * 2.2 {
+            continue;
+        }
+
+        // --- Driver ---
+        let menu = *screen.get() == Screen::Menu;
+        let won = k.finish.is_some() && k.rank <= 3;
+        let lost = k.finish.is_some() && !won;
+        // Glance at whoever is alongside
+        let mut glance = 0.;
+        for p in &everyone {
+            let d = Quat::from_rotation_y(-k.yaw) * (*p - k.pos);
+            if d.length_squared() > 1. && d.length_squared() < 22. && d.x.abs() > 0.9 {
+                glance = -d.x.signum() * 0.75;
+            }
+        }
+        let look = if k.input.look_back && !menu {
+            2.3
+        } else if menu {
+            0.35 * (now * 0.7).sin() * smooth(1.2, 2.2, v.age)
+        } else {
+            -k.steer * 0.45 - v.slide * 0.9 + glance * (1. - k.steer.abs()) * ((now * 0.8 + k.slot as f32).sin() > 0.) as i32 as f32
+        };
+        v.look = damp(v.look, look, 8., dt);
+        let nod = v.pitch * -0.7 + (felt.z * 0.004).clamp(-0.18, 0.18) + if lost { -0.35 } else { 0. } + if won { 0.12 * (now * 9.).sin() } else { 0. };
+        let dizzy = if k.spin_t > 0. { 0.35 } else { 0. };
+        if let Ok((mut h, ..)) = parts.get_mut(v.head) {
+            let r = Quat::from_rotation_y(v.look)
+                * Quat::from_rotation_z(k.steer * -0.14 + dizzy * (now * 14.).sin())
+                * Quat::from_rotation_x(nod + dizzy * (now * 11.).cos());
+            h.rotation = h.rotation.slerp(r, (dt * 12.).min(1.));
+            // A little breathing room in the neck
+            h.translation = HEAD + Vec3::Y * (0.008 * (now * 2.6 + k.slot as f32).sin() - v.heave.x * 0.6 - v.squash * 0.12);
+        }
+        v.blink -= dt;
+        if v.blink < -0.13 {
+            v.blink = 1.4 + 3.1 * hash2(k.slot as i32, (now * 60.) as i32);
+        }
+        if let Ok((_, mut vis, ..)) = parts.get_mut(v.lids) {
+            let shut = v.blink < 0. || k.ev.hit || (k.spin_t > 0. && k.spin_t < 0.9);
+            put(&mut vis, if shut { Visibility::Inherited } else { Visibility::Hidden });
+        }
+
+        // Ears and tail trail behind the motion
+        let push = Vec2::new(felt.z * 0.9 + felt.y * 0.5 - k.speed * 0.55, -felt.x * 0.7) * 0.5;
+        v.floppy[0].step(push, 130., dt);
+        v.floppy[1].step(push * 0.8 + Vec2::new(0., (now * 3.1 + k.slot as f32).sin() * 9.), 60., dt);
+        for (i, e) in v.ears.iter().enumerate() {
+            if let Some(Ok((mut e, ..))) = e.map(|e| parts.get_mut(e)) {
+                let f = v.floppy[0].a;
+                let perk = if menu { 0.1 * (now * 1.7 + i as f32 * 2.).sin().max(0.) } else { 0. };
+                e.rotation = Quat::from_euler(EulerRot::XYZ, -f.x + perk, 0., f.y + if i == 0 { 0.05 } else { -0.05 });
+            }
+        }
+        if let Some(Ok((mut e, ..))) = v.tail.map(|e| parts.get_mut(e)) {
+            let f = v.floppy[1].a;
+            e.rotation = Quat::from_euler(EulerRot::YXZ, f.y * 1.2 - k.steer * 0.25, f.x * 0.45, 0.);
+        }
+
+        // --- Hands ---
+        let turn = Quat::from_rotation_x(TILT) * Quat::from_rotation_z(-k.steer * 1.15 - v.slide * -1.2);
+        if let Ok((mut w, ..)) = parts.get_mut(v.wheel) {
+            w.rotation = turn;
+        }
+        for i in 0..2 {
+            let s = if i == 0 { -1f32 } else { 1. };
+            let shoulder = Vec3::new(0.2 * s, 0.865, 0.13);
+            let mut hand = WHEEL + turn * Vec3::new(0.158 * s, 0., 0.02);
+            let mut elbow = Vec3::new(s * 0.8, -1., 0.2);
+            let wave = |r: f32, k: f32| Vec3::new(s * (0.36 + 0.07 * (now * r + k).sin()), 1.20 + 0.05 * (now * r * 0.5).cos(), -0.05);
+            if won {
+                hand = wave(11., i as f32 * 1.3);
+                elbow = Vec3::new(s, 0.2, 0.3);
+            } else if k.spin_t > 0. {
+                hand = Vec3::new(s * 0.45, 1.05 + 0.14 * (now * 23. + s).sin(), -0.1 + 0.12 * (now * 19. + s).cos());
+            } else if k.trick_spin > 0. {
+                hand = Vec3::new(s * 0.42, 1.22, 0.02);
+                elbow = Vec3::new(s, 0., 0.);
+            } else if i == 1 && k.throw_t < 0.45 {
+                // Wind up, then fling
+                let u = k.throw_t / 0.45;
+                hand = Vec3::new(0.34, 1.12, 0.25).lerp(Vec3::new(0.24, 1.0, -0.32), smooth(0.25, 0.6, u));
+                elbow = Vec3::new(1., 0.3, 0.4);
+            } else if i == 1 && menu && (0.35..2.1).contains(&v.age) {
+                hand = wave(13., 0.);
+                elbow = Vec3::new(1., -0.3, 0.2);
+            }
+            v.grip[i] = v.grip[i].lerp(hand, 1. - (-22. * dt).exp());
+            let (a, b) = (0.21, 0.232);
+            let to = v.grip[i] - shoulder;
+            let d = to.length().clamp(0.06, a + b - 0.002);
+            let dir = to.normalize_or(Vec3::NEG_Z);
+            let x = (a * a - b * b + d * d) / (2. * d);
+            let side = (elbow - dir * elbow.dot(dir)).normalize_or(Vec3::NEG_Y);
+            let joint = shoulder + dir * x + side * (a * a - x * x).max(0.).sqrt();
+            let end = shoulder + dir * d;
+            if let Ok((mut u, ..)) = parts.get_mut(v.arms[i]) {
+                *u = Transform::from_translation(shoulder).looking_at(joint, Vec3::Y);
+            }
+            if let Ok((mut f, ..)) = parts.get_mut(v.hands[i]) {
+                *f = Transform::from_translation(joint).looking_at(end, Vec3::Y);
+            }
+        }
     }
     if any_aura && let Some(mut m) = mats.get_mut(&art.aura) {
         m.base_color = Color::hsla((now * 400.) % 360., 1., 0.55, 0.10);

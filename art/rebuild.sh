@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Regenerate every .blend, portrait and icon from the Python scripts, then export.
+# This overwrites edits made to the .blend files by hand.
+set -euo pipefail
+cd "$(dirname "$0")"
+mkdir -p blend ../assets/portraits ../assets/icons
+run="blender -b -t 4 --factory-startup --python-exit-code 1"
+{
+  for n in fennick moss cog duchess boulder waddle zib clover lottie rascal finley trixie; do
+    echo "$run -P characters.py -- $n \$PWD/../assets/portraits/$n.png 64"
+  done
+  echo "$run -P karts.py --"
+  for n in common coast canyon neon frost jungle items; do echo "$run -P props.py -- $n"; done
+} | xargs -P 6 -d '\n' -I{} sh -c '{} > /dev/null'
+./export.sh

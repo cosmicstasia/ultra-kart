@@ -1,6 +1,6 @@
 //! Pick-ups, projectiles and traps.
-use crate::{audio::*, fx::*, geom::*, kart::*, race::*, track::*, util::*, world::WorldPart};
-use bevy::{light::NotShadowCaster, prelude::*};
+use crate::{audio::*, fx::*, kart::*, materials::*, models::Pack, race::*, track::*, util::*, world::WorldPart};
+use bevy::{light::NotShadowCaster, platform::collections::HashMap, prelude::*};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Item {
@@ -12,11 +12,18 @@ pub enum Item {
     Shield,
     Pulse,
     Overdrive,
+    Blades,
+    Hook,
+    Decoy,
+    Phantom,
+    Swarm,
+    Twister,
 }
 use Item::*;
 
 impl Item {
-    pub const ALL: [Item; 8] = [Turbo, TripleTurbo, Disc, Seeker, Goo, Shield, Pulse, Overdrive];
+    pub const ALL: [Item; 14] =
+        [Turbo, TripleTurbo, Disc, Seeker, Goo, Shield, Pulse, Overdrive, Blades, Hook, Decoy, Phantom, Swarm, Twister];
     pub fn name(self) -> &'static str {
         match self {
             Turbo => "Turbo Cell",
@@ -27,19 +34,27 @@ impl Item {
             Shield => "Bubble Shield",
             Pulse => "EMP Pulse",
             Overdrive => "Overdrive",
+            Blades => "Orbit Blades",
+            Hook => "Grapple Hook",
+            Decoy => "Decoy Crystal",
+            Phantom => "Phantom",
+            Swarm => "Firefly Swarm",
+            Twister => "Pocket Twister",
         }
+    }
+    fn uses(self) -> u8 {
+        if self == TripleTurbo { 3 } else { 1 }
     }
 }
 
 /// Leaders get defence, backmarkers get speed.
 pub fn roll(rank: usize, field: usize, r: f32) -> Item {
     let t = (rank.max(1) - 1) as f32 / (field.max(2) - 1) as f32;
-    let front = [18., 0., 22., 4., 34., 22., 0., 0.];
-    let mid = [20., 14., 18., 24., 8., 10., 5., 1.];
-    let back = [8., 34., 2., 16., 0., 3., 17., 20.];
-    let w: [f32; 8] = std::array::from_fn(|i| {
-        if t < 0.5 { mix(front[i], mid[i], t * 2.) } else { mix(mid[i], back[i], t * 2. - 1.) }
-    });
+    let front = [14., 0., 18., 3., 22., 18., 0., 0., 9., 0., 16., 0., 0., 0.];
+    let mid = [14., 12., 13., 15., 6., 8., 4., 1., 9., 9., 5., 5., 5., 7.];
+    let back = [5., 24., 1., 9., 0., 2., 12., 16., 3., 8., 0., 9., 12., 7.];
+    let w: [f32; 14] =
+        std::array::from_fn(|i| if t < 0.5 { mix(front[i], mid[i], t * 2.) } else { mix(mid[i], back[i], t * 2. - 1.) });
     let mut x = r * w.iter().sum::<f32>();
     for (i, w) in w.iter().enumerate() {
         x -= w;
@@ -56,11 +71,12 @@ pub struct ItemBox {
     pub d: f32,
     pub off: f32,
 }
+/// Karts are referred to by grid slot.
 #[derive(Component)]
 pub struct Shot {
     kind: Item,
-    owner: Entity,
-    target: Option<Entity>,
+    owner: usize,
+    target: Option<usize>,
     s: f32,
     d: f32,
     vel: Vec3,
@@ -68,11 +84,18 @@ pub struct Shot {
     age: f32,
 }
 #[derive(Component)]
-pub struct GooPool {
+pub struct Trap {
     pub s: f32,
     pub d: f32,
-    owner: Entity,
+    kind: Item,
+    owner: usize,
     age: f32,
+}
+/// Visuals that follow a kart: an orbiting blade, or a grapple hook.
+#[derive(Component)]
+pub struct Tether {
+    slot: usize,
+    blade: Option<u8>,
 }
 /// Removed when a race is torn down.
 #[derive(Component)]
@@ -80,85 +103,35 @@ pub struct RacePart;
 
 #[derive(Resource)]
 pub struct ItemArt {
-    crystal: Handle<Mesh>,
-    core: Handle<Mesh>,
-    disc: Handle<Mesh>,
-    seeker: Handle<Mesh>,
-    goo: Handle<Mesh>,
+    m: HashMap<String, Handle<Mesh>>,
     glass: Handle<StandardMaterial>,
-    glow: Handle<StandardMaterial>,
-    slime: Handle<StandardMaterial>,
+}
+impl ItemArt {
+    fn get(&self, n: &str) -> Mesh3d {
+        Mesh3d(self.m[n].clone())
+    }
 }
 
 pub fn setup_art(mut c: Commands, mut me: ResMut<Assets<Mesh>>, mut ma: ResMut<Assets<StandardMaterial>>) {
-    let mut crystal = Mb::new();
-    for k in 0..6 {
-        // Faceted double pyramid
-        let p = |k: i32| {
-            let a = k as f32 / 6. * std::f32::consts::TAU;
-            Vec3::new(a.cos() * 0.72, 0., a.sin() * 0.72)
-        };
-        let (a, b, t, u) = (p(k), p(k + 1), Vec3::Y * 0.95, Vec3::Y * -0.95);
-        crystal.quad([b, a, t, t], [[0.; 2]; 4], [1.; 4]);
-        crystal.quad([a, b, u, u], [[0.; 2]; 4], [1.; 4]);
-    }
-    let mut core = Mb::new();
-    core.sq(Vec3::ZERO, Vec3::splat(0.24), (1.6, 1.6), Quat::IDENTITY, [5., 3.4, 0.7, 1.], 16);
-    core.torus(Vec3::ZERO, Quat::from_rotation_x(0.5), 0.42, Vec2::splat(0.03), 1., [0.3, 3.4, 5., 1.], (28, 6));
-    let mut disc = Mb::new();
-    disc.torus(Vec3::ZERO, Quat::IDENTITY, 0.48, Vec2::new(0.13, 0.09), 1., [0.3, 3., 5., 1.], (30, 8));
-    disc.sq(Vec3::ZERO, Vec3::new(0.35, 0.1, 0.35), (1., 1.), Quat::IDENTITY, [1.6, 1.8, 2., 1.], 16);
-    for k in 0..4 {
-        let q = Quat::from_rotation_y(k as f32 * 1.5708);
-        disc.cube(q * Vec3::X * 0.62, Vec3::new(0.14, 0.03, 0.06), q, [4., 5., 6., 1.]);
-    }
-    let mut seeker = Mb::new();
-    seeker.tube(
-        &[Vec3::Z * 0.55, Vec3::Z * 0.35, Vec3::Z * -0.2, Vec3::Z * -0.7],
-        &[0.1, 0.2, 0.2, 0.004],
-        [2.6, 0.25, 1.5, 1.],
-        14,
-    );
-    for k in 0..3 {
-        let q = Quat::from_rotation_z(k as f32 * 2.094);
-        seeker.cube(q * Vec3::Y * 0.27 + Vec3::Z * 0.35, Vec3::new(0.03, 0.17, 0.17), q, [5., 1.6, 3.6, 1.]);
-    }
-    let mut goo = Mb::new();
-    goo.sq(Vec3::ZERO, Vec3::new(1.15, 0.2, 1.15), (1., 1.), Quat::IDENTITY, hex(0x67E03A), 26);
-    goo.deform(0, |p| {
-        let a = p.z.atan2(p.x);
-        let k = 1. + 0.16 * (a * 5.).sin() + 0.1 * (a * 3. + 1.).cos();
-        Vec3::new(p.x * k, p.y, p.z * k)
-    });
-    for (x, z, r) in [(0.3, 0.2, 0.22), (-0.45, 0.1, 0.16), (0.05, -0.5, 0.19)] {
-        goo.ball(Vec3::new(x, 0.13, z), r, hex(0xA6F45E));
-    }
+    let p = Pack::load(&["items"]);
+    let mut m: HashMap<String, Handle<Mesh>> = p.iter().map(|(k, v)| (k.clone(), me.add(v.0.clone().packed()))).collect();
+    let mut crystal = p.get("box.frame").0.clone();
+    crystal.add(&p.get("box.core").0, &Transform::from_scale(Vec3::splat(1.3)));
+    m.insert("box".into(), me.add(crystal.packed()));
     c.insert_resource(ItemArt {
-        crystal: me.add(crystal.mesh()),
-        core: me.add(core.mesh()),
-        disc: me.add(disc.mesh()),
-        seeker: me.add(seeker.mesh()),
-        goo: me.add(goo.mesh()),
+        m,
         glass: ma.add(StandardMaterial {
-            base_color: Color::srgba(0.45, 0.8, 1., 0.32),
-            emissive: LinearRgba::rgb(0.05, 0.35, 0.55),
+            base_color: Color::srgba(0.45, 0.8, 1., 0.26),
+            emissive: LinearRgba::rgb(0.04, 0.3, 0.5),
             perceptual_roughness: 0.05,
             reflectance: 0.9,
             alpha_mode: AlphaMode::Blend,
-            double_sided: true,
-            cull_mode: None,
-            ..default()
-        }),
-        glow: ma.add(StandardMaterial { unlit: true, ..default() }),
-        slime: ma.add(StandardMaterial {
-            perceptual_roughness: 0.08,
-            emissive: LinearRgba::rgb(0.03, 0.16, 0.01),
             ..default()
         }),
     });
 }
 
-pub fn spawn_boxes(c: &mut Commands, art: &ItemArt, t: &Track) {
+pub fn spawn_boxes(c: &mut Commands, art: &ItemArt, kit: &Kit, t: &Track) {
     for &s in &t.boxes {
         let hw = t.frame(s).hw;
         for k in 0..5 {
@@ -166,11 +139,11 @@ pub fn spawn_boxes(c: &mut Commands, art: &ItemArt, t: &Track) {
             c.spawn((
                 WorldPart,
                 ItemBox { s, d, off: 0. },
-                Mesh3d(art.crystal.clone()),
-                MeshMaterial3d(art.glass.clone()),
+                art.get("box"),
+                MeshMaterial3d(kit.solid.clone()),
                 Transform::from_translation(t.point(s, d) + Vec3::Y * 1.25),
                 NotShadowCaster,
-                children![(Mesh3d(art.core.clone()), MeshMaterial3d(art.glow.clone()), NotShadowCaster)],
+                children![(art.get("box.shell"), MeshMaterial3d(art.glass.clone()), NotShadowCaster)],
             ));
         }
     }
@@ -185,22 +158,27 @@ pub fn boxes(
     mut karts: Query<(&mut Kart, Has<Player>)>,
 ) {
     let (dt, now) = (time.delta_secs(), time.elapsed_secs());
+    let me = karts.iter().find(|k| k.1).map(|k| k.0.pos).unwrap_or_default();
     for (mut b, mut tr, mut vis) in &mut q {
-        b.off -= dt;
-        *vis = if b.off > 0. { Visibility::Hidden } else { Visibility::Inherited };
-        tr.rotation = Quat::from_rotation_y(now * 1.6 + b.d) * Quat::from_rotation_z(0.16);
-        let grow = smooth(0., -0.35, b.off);
-        tr.scale = Vec3::splat(grow.max(0.01));
-        let base = t.point(b.s, b.d) + Vec3::Y * (1.25 + 0.14 * (now * 2.2 + b.d).sin());
-        tr.translation = base;
+        if b.off > -1. {
+            b.off -= dt;
+        }
+        put(&mut vis, if b.off > 0. { Visibility::Hidden } else { Visibility::Inherited });
         if b.off > 0. {
             continue;
+        }
+        let base = t.point(b.s, b.d) + Vec3::Y * 1.25;
+        // Only those near the player are worth spinning
+        if base.distance_squared(me) < 150. * 150. {
+            tr.rotation = Quat::from_rotation_y(now * 1.6 + b.d);
+            tr.scale = Vec3::splat(smooth(0., -0.35, b.off).max(0.01) * 0.92);
+            tr.translation = base + Vec3::Y * 0.14 * (now * 2.2 + b.d).sin();
         }
         for (mut k, me) in &mut karts {
             if k.pos.distance_squared(base - Vec3::Y * 0.6) < 2.9 {
                 b.off = 3.5;
                 fx.burst(base, 16, [0.4, 2., 3.4], 7., 0.22, 0.5);
-                if k.item.is_none() && k.roulette <= 0. {
+                if (k.item.is_none() || k.spare.is_none()) && k.roulette <= 0. {
                     k.roulette = 1.3;
                     if me {
                         sfx.play(Sfx::Pickup, 0.7);
@@ -213,45 +191,65 @@ pub fn boxes(
 }
 
 /// Finish roulettes, and fire items for karts that pressed the button.
+#[allow(clippy::too_many_arguments)]
 pub fn fire(
     mut c: Commands,
     time: Res<Time>,
     t: Res<Track>,
     art: Res<ItemArt>,
+    kit: Res<Kit>,
     mut race: ResMut<Race>,
     mut fx: ResMut<Particles>,
     mut sfx: ResMut<SfxQueue>,
-    mut karts: Query<(Entity, &mut Kart, Has<Player>)>,
+    mut karts: Query<(&mut Kart, Has<Player>)>,
 ) {
     let dt = time.delta_secs();
     let field = karts.iter().count();
-    let order: Vec<(Entity, usize)> = karts.iter().map(|(e, k, _)| (e, k.rank)).collect();
-    let listener = karts.iter().find(|k| k.2).map(|k| k.1.pos).unwrap_or_default();
+    // slot, rank, place on the road
+    let order: Vec<(usize, usize, f32)> = karts.iter().map(|(k, _)| (k.slot, k.rank, k.progress)).collect();
+    let ahead = |rank: usize, by: usize| order.iter().find(|o| o.1 + by == rank).copied();
+    let listener = karts.iter().find(|k| k.1).map(|k| k.0.pos).unwrap_or_default();
     let mut pulses: Vec<(usize, Vec3)> = vec![];
-    for (e, mut k, me) in &mut karts {
+    let mut thieves: Vec<usize> = vec![];
+    for (mut k, me) in &mut karts {
         if k.roulette > 0. {
             k.roulette -= dt;
             if k.roulette <= 0. {
                 let it = roll(k.rank, field, race.rng.f());
-                k.item = Some(it);
-                k.item_n = if it == TripleTurbo { 3 } else { 1 };
+                if k.item.is_none() {
+                    k.item = Some(it);
+                    k.item_n = it.uses();
+                } else {
+                    k.spare = Some(it);
+                }
                 if me {
                     sfx.play(Sfx::Ready, 0.7);
                 }
             }
-            continue;
         }
         let Some(it) = k.item.filter(|_| k.input.item && k.spin_t <= 0. && k.respawn_t <= 0. && race.clock > 0.) else {
             continue;
         };
+        // Nobody in range: keep the hook rather than waste it
+        let prey = ahead(k.rank, 1).filter(|o| o.2 - k.progress < 75.);
+        if it == Hook && prey.is_none() {
+            continue;
+        }
         k.item_n -= 1;
         if k.item_n == 0 {
-            k.item = None;
+            k.item = k.spare.take();
+            k.item_n = k.item.map_or(0, Item::uses);
         }
         let vol = falloff(k.pos, listener);
         let f = heading(k.yaw);
+        let slot = k.slot;
+        k.throw_t = 0.;
+        let shot = |kind, target, s, d, vel, life| Shot { kind, owner: slot, target, s, d, vel, life, age: 0. };
         match it {
-            Turbo | TripleTurbo => k.boost(1.3),
+            Turbo | TripleTurbo => {
+                k.boost(1.3);
+                k.throw_t = 9.;
+            }
             Shield => {
                 k.shield_t = 9.;
                 sfx.play(Sfx::Shield, vol);
@@ -261,47 +259,111 @@ pub fn fire(
                 k.ev.boost = true;
                 sfx.play(Sfx::Overdrive, vol);
             }
+            Phantom => {
+                k.ghost_t = 6.;
+                k.safe_t = 0.;
+                thieves.push(slot);
+                sfx.play(Sfx::Phantom, vol);
+            }
             Pulse => {
                 pulses.push((k.rank, k.pos));
                 sfx.play(Sfx::Pulse, 0.8);
             }
-            Goo => {
-                let p = k.pos - f * 2.4;
-                let (s, d) = t.locate(p, k.s);
+            Blades => {
+                k.blades_t = 12.;
+                k.blades = 3;
+                for i in 0..3 {
+                    c.spawn((RacePart, Tether { slot, blade: Some(i) }, art.get("disc"), MeshMaterial3d(kit.solid.clone()), Transform::from_translation(k.pos)));
+                }
+                sfx.play(Sfx::Shield, vol);
+            }
+            Hook => {
+                k.tow = prey.map(|p| p.0);
+                k.tow_t = 3.2;
+                c.spawn((RacePart, Tether { slot, blade: None }, art.get("hook"), MeshMaterial3d(kit.solid.clone()), Transform::from_translation(k.pos)));
+                sfx.play(Sfx::Shoot, vol);
+            }
+            Goo | Decoy => {
+                let (s, d) = t.locate(k.pos - f * 2.6, k.s);
+                let up = Quat::from_rotation_arc(Vec3::Y, t.normal(s, d));
                 c.spawn((
                     RacePart,
-                    GooPool { s, d, owner: e, age: 0. },
-                    Mesh3d(art.goo.clone()),
-                    MeshMaterial3d(art.slime.clone()),
-                    Transform::from_translation(t.point(s, d))
-                        .with_rotation(Quat::from_rotation_arc(Vec3::Y, t.normal(s, d))),
+                    Trap { s, d, kind: it, owner: slot, age: 0. },
+                    art.get(if it == Goo { "goo" } else { "decoy" }),
+                    MeshMaterial3d(kit.solid.clone()),
+                    Transform::from_translation(t.point(s, d) + Vec3::Y * if it == Goo { 0. } else { 1.25 }).with_rotation(up),
+                    NotShadowCaster,
                 ));
                 sfx.play(Sfx::Splat, vol);
             }
-            Disc | Seeker => {
-                let back = it == Disc && k.input.look_back;
-                let dir = if back { -f } else { f };
+            Disc | Seeker | Twister => {
+                let dir = if it == Disc && k.input.look_back { -f } else { f };
                 let p = k.pos + dir * 2.2;
                 let (s, d) = t.locate(p, k.s);
-                let target = (it == Seeker)
-                    .then(|| order.iter().find(|o| o.1 + 1 == k.rank).map(|o| o.0))
-                    .flatten();
+                let target = ahead(k.rank, 1).filter(|_| it == Seeker).map(|o| o.0);
+                let (mesh, life) = match it {
+                    Disc => ("disc", 7.),
+                    Seeker => ("seeker", 7.),
+                    _ => ("twister", 9.),
+                };
                 c.spawn((
                     RacePart,
-                    Shot { kind: it, owner: e, target, s, d, vel: dir * (k.speed.max(0.) * 0.3 + 42.), life: 7., age: 0. },
-                    Mesh3d(if it == Disc { art.disc.clone() } else { art.seeker.clone() }),
-                    MeshMaterial3d(art.glow.clone()),
+                    shot(it, target, s, d, dir * (k.speed.max(0.) * 0.3 + 42.), life),
+                    art.get(mesh),
+                    MeshMaterial3d(if it == Twister { kit.leafy.clone() } else { kit.solid.clone() }),
                     Transform::from_translation(p + Vec3::Y * 0.6),
-                    NotShadowCaster,
                 ));
-                sfx.play(Sfx::Shoot, vol);
+                sfx.play(if it == Twister { Sfx::Wind } else { Sfx::Shoot }, vol);
+            }
+            Swarm => {
+                for i in 0..3 {
+                    let side = i as f32 - 1.;
+                    let p = k.pos + f * 1.8 + f.cross(Vec3::Y) * side * 1.2;
+                    let (s, d) = t.locate(p, k.s);
+                    let target = ahead(k.rank, i + 1).map(|o| o.0);
+                    c.spawn((
+                        RacePart,
+                        shot(Swarm, target, s, d, f * 40., 6. + i as f32 * 0.3),
+                        art.get("firefly"),
+                        MeshMaterial3d(kit.solid.clone()),
+                        Transform::from_translation(p + Vec3::Y * 1.2),
+                        NotShadowCaster,
+                    ));
+                }
+                sfx.play(Sfx::Swarm, vol);
+            }
+        }
+    }
+    for slot in thieves {
+        let mut full: Vec<usize> = karts.iter().filter(|(k, _)| k.item.is_some() && k.slot != slot).map(|(k, _)| k.slot).collect();
+        if full.is_empty() {
+            continue;
+        }
+        let victim = full.swap_remove(race.rng.index(full.len()));
+        let mut loot = None;
+        for (mut k, _) in &mut karts {
+            if k.slot == victim {
+                loot = k.item.take();
+                k.item = k.spare.take();
+                k.item_n = k.item.map_or(0, Item::uses);
+                fx.ring(k.pos + Vec3::Y * 0.7, [1.6, 1., 3.4]);
+            }
+        }
+        for (mut k, _) in &mut karts {
+            if k.slot == slot {
+                if k.item.is_none() {
+                    k.item = loot;
+                    k.item_n = loot.map_or(0, Item::uses);
+                } else {
+                    k.spare = loot;
+                }
             }
         }
     }
     for (rank, from) in pulses {
         fx.ring(from + Vec3::Y, [2.2, 0.7, 5.]);
-        for (_, mut k, _) in &mut karts {
-            if k.rank < rank && k.over_t <= 0. && k.respawn_t <= 0. {
+        for (mut k, _) in &mut karts {
+            if k.rank < rank && k.over_t <= 0. && k.ghost_t <= 0. && k.respawn_t <= 0. {
                 if k.shield_t > 0. {
                     k.shield_t = 0.;
                     k.ev.shield_pop = true;
@@ -310,6 +372,7 @@ pub fn fire(
                     k.drift_dir = 0.;
                     k.drift_charge = 0.;
                     k.boost_t = 0.;
+                    k.tow = None;
                     fx.ring(k.pos + Vec3::Y * 0.6, [2.2, 0.7, 5.]);
                 }
             }
@@ -317,52 +380,73 @@ pub fn fire(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn shots(
     mut c: Commands,
     time: Res<Time>,
     t: Res<Track>,
+    mut race: ResMut<Race>,
     mut fx: ResMut<Particles>,
     mut sfx: ResMut<SfxQueue>,
-    mut q: Query<(Entity, &mut Shot, &mut Transform), Without<GooPool>>,
-    mut goo: Query<(Entity, &mut GooPool, &mut Transform), Without<Shot>>,
-    mut karts: Query<(Entity, &mut Kart, Has<Player>)>,
+    mut q: Query<(Entity, &mut Shot, &mut Transform), (Without<Trap>, Without<Tether>)>,
+    mut traps: Query<(Entity, &mut Trap, &mut Transform), Without<Tether>>,
+    mut tethers: Query<(Entity, &Tether, &mut Transform)>,
+    mut karts: Query<(&mut Kart, Has<Player>)>,
 ) {
-    let dt = time.delta_secs();
-    let listener = karts.iter().find(|k| k.2).map(|k| k.1.pos).unwrap_or_default();
+    let (dt, now) = (time.delta_secs(), time.elapsed_secs());
+    let (ear, mine) = karts.iter().find(|k| k.1).map(|k| (k.0.pos, k.0.slot)).unwrap_or_default();
+    let place: HashMap<usize, (f32, Vec3)> = karts.iter().map(|(k, _)| (k.slot, (k.s, k.pos))).collect();
+    let mut threat: Option<(Item, f32)> = None;
+
     for (e, mut s, mut tr) in &mut q {
         s.life -= dt;
         s.age += dt;
         let old = tr.translation;
         let mut p = old;
         let mut dead = s.life <= 0.;
-        if s.kind == Seeker {
-            // Follow the road, then dive at the target when close
-            let v = 47.;
-            let goal = s.target.and_then(|g| karts.get(g).ok()).map(|k| (k.1.s, k.1.lat, k.1.pos));
-            let near = goal.filter(|g| (0. ..16.).contains(&t.delta(s.s, g.0)));
-            if let Some(g) = near {
-                let to = g.2 + Vec3::Y * 0.5 - p;
-                p += to.normalize_or(Vec3::Y) * v * dt;
-            } else {
-                let ns = s.s + v * dt;
-                let nd = damp(s.d, t.frame(ns + 8.).line * 0.8, 3., dt);
-                p = t.point(ns, nd) + Vec3::Y * 0.8;
+        match s.kind {
+            Seeker | Swarm => {
+                // Follow the road, then dive at the target when close
+                let v = if s.kind == Seeker { 47. } else { 44. };
+                let goal = s.target.and_then(|g| place.get(&g).copied());
+                let wob = if s.kind == Swarm { Vec3::new((s.age * 9.).sin(), (s.age * 13.).cos() * 0.6, (s.age * 7. + s.life).sin()) * 2.6 } else { Vec3::ZERO };
+                if let Some(g) = goal.filter(|g| (0. ..18.).contains(&t.delta(s.s, g.0))) {
+                    p += ((g.1 + Vec3::Y * 0.5 - p).normalize_or(Vec3::Y) * v + wob) * dt;
+                } else {
+                    let ns = s.s + v * dt;
+                    let f = t.frame(ns + 8.);
+                    let nd = damp(s.d, f.line * 0.8, 3., dt);
+                    p = t.point(ns, nd) + Vec3::Y * 0.8 + wob * 0.12;
+                }
+                let vel = (p - old) / dt.max(1e-4);
+                if vel.length() > 1. {
+                    tr.look_to(vel, Vec3::Y);
+                    if s.kind == Seeker {
+                        tr.rotate_local_z(s.age * 9.);
+                    }
+                }
+                fx.trail(old, if s.kind == Seeker { [3., 0.4, 2.2] } else { [2.6, 2.4, 0.4] }, if s.kind == Seeker { 0.26 } else { 0.15 }, 0.35);
             }
-            let vel = (p - old) / dt.max(1e-4);
-            if vel.length() > 1. {
-                tr.look_to(vel, Vec3::Y);
-                tr.rotate_local_z(s.age * 9.);
+            Twister => {
+                let ns = s.s + 25. * dt;
+                let f = t.frame(ns);
+                s.d = (f.line * 0.6 + (s.age * 2.1).sin() * f.hw * 0.62).clamp(-f.hw, f.hw);
+                p = t.point(ns, s.d);
+                tr.rotation = Quat::from_rotation_y(-s.age * 11.);
+                tr.scale = Vec3::splat(1.55 * smooth(0., 0.6, s.age) * smooth(0., 0.6, s.life)).max(Vec3::splat(0.02));
+                let j = fx.rng.dir();
+                fx.smoke(p + j.with_y(0.1) * 1.2, j.cross(Vec3::Y) * 5. + Vec3::Y * 3., [0.6, 0.62, 0.66], 0.25, 0.5, 0.6);
             }
-            fx.trail(old, [3., 0.4, 2.2], 0.26, 0.35);
-        } else {
-            p += s.vel * dt;
-            tr.rotation = Quat::from_rotation_y(s.age * 22.);
-            fx.trail(old, [0.3, 1.8, 3.], 0.22, 0.25);
+            _ => {
+                p += s.vel * dt;
+                tr.rotation = Quat::from_rotation_y(s.age * 22.);
+                fx.trail(old, [0.3, 1.8, 3.], 0.22, 0.25);
+            }
         }
         (s.s, s.d) = t.locate(p, s.s);
-        let f = t.frame(s.s);
-        let lim = f.hw + t.shoulder - 0.5;
         if s.kind == Disc {
+            let f = t.frame(s.s);
+            let lim = f.hw + t.shoulder - 0.5;
             if s.d.abs() > lim && f.rail {
                 let side = s.d.signum();
                 let into = s.vel.dot(f.right) * side;
@@ -370,53 +454,162 @@ pub fn shots(
                     s.vel -= f.right * side * into * 2.;
                     p -= f.right * (s.d - side * lim);
                     fx.burst(p, 8, [0.5, 2.4, 4.], 5., 0.14, 0.35);
-                    sfx.play(Sfx::Clink, falloff(p, listener) * 0.6);
+                    sfx.play(Sfx::Clink, falloff(p, ear) * 0.6);
                 }
             }
             match t.ground(s.s, s.d) {
                 Some(g) => p.y = damp(p.y, g + 0.6, 14., dt),
-                None => dead = true,
+                None => p.y -= 6. * dt,
             }
+            dead |= p.y < f.pos.y - 6. || t.blocks.iter().any(|b| t.point(b.0, b.1).with_y(p.y).distance_squared(p) < BLOCK_R * BLOCK_R);
         }
         tr.translation = p;
-        for (ke, mut k, _) in &mut karts {
-            if (ke == s.owner && s.age < 0.5) || dead || k.respawn_t > 0. {
+        // Tell the player what is coming
+        if s.owner != mine && (s.target == Some(mine) || s.kind == Disc) {
+            let gap = place.get(&mine).map_or(999., |m| t.delta(s.s, m.0));
+            let coming = s.kind != Disc || s.vel.dot(ear - p) > 0.;
+            if coming && (0. ..if s.kind == Disc { 26. } else { 60. }).contains(&gap) && threat.is_none_or(|t| gap < t.1) {
+                threat = Some((s.kind, gap));
+            }
+        }
+        for (mut k, _) in &mut karts {
+            if (k.slot == s.owner && (s.age < 0.5 || s.kind != Disc)) || dead || k.respawn_t > 0. {
                 continue;
             }
-            if (k.pos + Vec3::Y * 0.5).distance_squared(p) < 2.4 {
+            let near = (k.pos + Vec3::Y * 0.5).distance_squared(p);
+            if s.kind == Twister {
+                if near < 5. && k.hit() {
+                    k.vy = 11.;
+                    k.grounded = false;
+                    k.pos.y += 0.35;
+                }
+            } else if k.blades > 0 && near < 7. {
+                k.blades -= 1;
+                dead = true;
+            } else if near < 2.4 && k.ghost_t <= 0. {
                 k.hit();
+                if s.kind == Swarm {
+                    k.spin_t = k.spin_t.min(0.7);
+                }
                 dead = true;
             }
         }
-        for (ge, g, gt) in &goo {
-            if !dead && g.age > 0.3 && gt.translation.distance_squared(p) < 1.7 {
+        for (ge, g, gt) in &traps {
+            if !dead && s.kind != Twister && g.age > 0.3 && gt.translation.distance_squared(p) < 1.7 {
                 c.entity(ge).try_despawn();
                 dead = true;
             }
         }
         if dead {
-            fx.explode(p);
-            sfx.play(Sfx::Boom, falloff(p, listener));
+            if s.kind != Twister {
+                fx.explode(p);
+                sfx.play(Sfx::Boom, falloff(p, ear));
+            }
             c.entity(e).despawn();
         }
     }
-    for (e, mut g, mut tr) in &mut goo {
+    if race.threat.is_none() && threat.is_some() {
+        sfx.play(Sfx::Warn, 0.7);
+    }
+    race.threat = threat;
+
+    for (e, mut g, mut tr) in &mut traps {
         g.age += dt;
         tr.scale = Vec3::splat(smooth(0., 0.25, g.age).max(0.05)) * (1. + 0.03 * (g.age * 5.).sin());
-        for (ke, mut k, _) in &mut karts {
-            if (ke == g.owner && g.age < 0.8) || k.pos.y - tr.translation.y > 1.1 || k.respawn_t > 0. {
+        if g.kind == Decoy {
+            tr.rotation = Quat::from_rotation_y(now * 1.6 + g.d);
+        }
+        for (mut k, _) in &mut karts {
+            let d = k.pos.with_y(tr.translation.y).distance_squared(tr.translation);
+            if (k.slot == g.owner && g.age < 0.8) || (k.pos.y - tr.translation.y).abs() > 1.6 || k.respawn_t > 0. || k.ghost_t > 0. || d > 2.6 {
                 continue;
             }
-            if k.pos.distance_squared(tr.translation) < 2.6 {
-                k.hit();
-                fx.burst(tr.translation + Vec3::Y * 0.3, 22, [0.35, 1.3, 0.15], 6., 0.3, 0.6);
-                sfx.play(Sfx::Splat, falloff(k.pos, listener));
-                c.entity(e).try_despawn();
-                break;
-            }
+            k.hit();
+            let (c0, s0) = if g.kind == Goo { ([0.35, 1.3, 0.15], Sfx::Splat) } else { ([4., 0.6, 1.2], Sfx::Boom) };
+            fx.burst(tr.translation + Vec3::Y * 0.3, 26, c0, 7., 0.3, 0.6);
+            sfx.play(s0, falloff(k.pos, ear));
+            c.entity(e).try_despawn();
+            break;
         }
         if g.age > 60. {
             c.entity(e).try_despawn();
+        }
+    }
+
+    // Orbiting blades and grapple lines
+    for (e, th, mut tr) in &mut tethers {
+        let Some((k, _)) = karts.iter().find(|k| k.0.slot == th.slot) else { continue };
+        let from = k.pos + Vec3::Y * 0.6;
+        if let Some(i) = th.blade {
+            if i >= k.blades {
+                fx.burst(tr.translation, 10, [0.5, 2.4, 4.], 5., 0.14, 0.35);
+                c.entity(e).try_despawn();
+                continue;
+            }
+            let a = now * 5.2 + i as f32 * 2.094;
+            tr.translation = from + Vec3::new(a.cos(), 0., a.sin()) * 2.05;
+            tr.rotation = Quat::from_rotation_y(now * 20.);
+            let (at, slot) = (tr.translation, th.slot);
+            let mut spent = false;
+            for (mut o, _) in &mut karts {
+                if o.slot != slot && o.pos.distance_squared(at) < 2.2 && o.hit() {
+                    spent = true;
+                }
+            }
+            if spent && let Some((mut k, _)) = karts.iter_mut().find(|k| k.0.slot == slot) {
+                k.blades = k.blades.saturating_sub(1);
+            }
+        } else {
+            let Some(goal) = k.tow.and_then(|g| place.get(&g)) else {
+                c.entity(e).try_despawn();
+                continue;
+            };
+            let to = goal.1 + Vec3::Y * 0.6;
+            let u = smooth(0., 0.25, k.throw_t);
+            tr.translation = from.lerp(to, u);
+            tr.look_to(to - from, Vec3::Y);
+            for j in 0..12 {
+                fx.trail(from.lerp(tr.translation, j as f32 / 12.), [2.6, 1.6, 0.4], 0.09, dt * 2.);
+            }
+        }
+    }
+    let mut dragged = vec![];
+    for (mut k, _) in &mut karts {
+        let Some(g) = k.tow else { continue };
+        let Some(goal) = place.get(&g) else { continue };
+        let gap = t.delta(k.s, goal.0);
+        if k.tow_t <= 0. || gap < 4.5 {
+            k.tow = None;
+            if gap < 30. {
+                k.boost(0.9);
+                dragged.push(g);
+            }
+        } else if gap < 40. {
+            // Drift across towards the target's line
+            let r = t.frame(k.s).right;
+            let side = (goal.1 - k.pos).dot(r).clamp(-3., 3.);
+            k.pos += r * side * dt * 1.2;
+        }
+    }
+    for (mut k, _) in &mut karts {
+        if dragged.contains(&k.slot) && k.ghost_t <= 0. && k.over_t <= 0. {
+            k.slow_t = k.slow_t.max(1.);
+        }
+    }
+
+    // Rolling hazards
+    for i in 0..t.movers.len() {
+        let (s, d) = t.mover(i, race.clock);
+        let p = t.point(s, d) + Vec3::Y * MOVER_R;
+        for (mut k, _) in &mut karts {
+            if (k.pos + Vec3::Y * 0.6).distance_squared(p) < (MOVER_R + 0.8).powi(2) && k.respawn_t <= 0. && k.ghost_t <= 0. {
+                let away = (k.pos - p).with_y(0.).normalize_or(Vec3::X);
+                if k.hit() {
+                    k.knock += away * 9.;
+                    fx.burst(p, 18, [2., 1.8, 1.4], 7., 0.2, 0.5);
+                    sfx.play(Sfx::Boom, falloff(p, ear) * 0.7);
+                }
+            }
         }
     }
 }
@@ -427,13 +620,16 @@ mod tests {
     #[test]
     fn odds_favour_the_back() {
         let mut r = Rng::new(3);
-        let mut n = [[0; 2]; 8];
-        for _ in 0..20_000 {
+        let mut n = [[0; 2]; 14];
+        for _ in 0..40_000 {
             let f = r.f();
-            n[Item::ALL.iter().position(|i| *i == roll(1, 8, f)).unwrap()][0] += 1;
-            n[Item::ALL.iter().position(|i| *i == roll(8, 8, f)).unwrap()][1] += 1;
+            n[roll(1, 8, f) as usize][0] += 1;
+            n[roll(8, 8, f) as usize][1] += 1;
         }
-        assert!(n[7][0] == 0 && n[7][1] > 2000, "Overdrive only for the back");
-        assert!(n[4][0] > 4000 && n[4][1] == 0, "Goo is a leader's item");
+        let of = |i: Item| n[i as usize];
+        assert!(of(Overdrive)[0] == 0 && of(Overdrive)[1] > 3000, "Overdrive only for the back");
+        assert!(of(Goo)[0] > 6000 && of(Goo)[1] == 0, "Goo is a leader's item");
+        assert!(of(Swarm)[0] == 0 && of(Decoy)[1] == 0);
+        assert!(Item::ALL.iter().enumerate().all(|(i, x)| *x as usize == i));
     }
 }

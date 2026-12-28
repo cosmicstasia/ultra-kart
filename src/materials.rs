@@ -41,6 +41,10 @@ pub struct Water {
     #[texture(100)]
     #[sampler(101)]
     pub normals: Handle<Image>,
+    #[uniform(102)]
+    pub deep: Vec4,
+    #[uniform(103)]
+    pub reef: Vec4,
 }
 impl MaterialExtension for Water {
     fn fragment_shader() -> ShaderRef {
@@ -55,35 +59,64 @@ impl MaterialExtension for Water {
 }
 pub type WaterMaterial = ExtendedMaterial<StandardMaterial, Water>;
 
-#[derive(Asset, TypePath, AsBindGroup, Clone, Default)]
-pub struct Sway {
-    #[uniform(100)]
-    pub _pad: Vec4,
+/// Colours and pattern of one kart. Meshes pick theirs with a `MeshTag`.
+#[derive(ShaderType, Clone, Copy, Default)]
+pub struct Livery {
+    pub paint: Vec4,
+    pub trim: Vec4,
+    pub style: Vec4,
 }
-impl MaterialExtension for Sway {
+#[derive(Asset, TypePath, AsBindGroup, Clone, Default)]
+pub struct Model {
+    #[uniform(100)]
+    pub liveries: [Livery; 9],
+}
+impl MaterialExtension for Model {
     fn vertex_shader() -> ShaderRef {
         "embedded://ultra_kart/shaders/sway.wesl".into()
+    }
+    fn fragment_shader() -> ShaderRef {
+        "embedded://ultra_kart/shaders/model.wesl".into()
     }
     fn enable_prepass() -> bool {
         false
     }
 }
-pub type SwayMaterial = ExtendedMaterial<StandardMaterial, Sway>;
+pub type ModelMaterial = ExtendedMaterial<StandardMaterial, Model>;
+
+/// The few materials that dress every model in the game, so they all batch together.
+#[derive(Resource)]
+pub struct Kit {
+    pub solid: Handle<ModelMaterial>,
+    /// Two-sided, for leaves and grass.
+    pub leafy: Handle<ModelMaterial>,
+    /// See-through, for phantoms.
+    pub ghost: Handle<ModelMaterial>,
+}
+pub fn setup(mut c: Commands, mut m: ResMut<Assets<ModelMaterial>>) {
+    let base = StandardMaterial { reflectance: 0.45, ..default() };
+    c.insert_resource(Kit {
+        solid: m.add(ModelMaterial { base: base.clone(), extension: default() }),
+        leafy: m.add(ModelMaterial { base: StandardMaterial { double_sided: true, cull_mode: None, reflectance: 0.25, ..default() }, extension: default() }),
+        ghost: m.add(ModelMaterial { base: StandardMaterial { base_color: Color::srgba(0.7, 0.9, 1., 0.38), alpha_mode: AlphaMode::Blend, ..base }, extension: default() }),
+    });
+}
 
 pub fn plugin(app: &mut App) {
     embedded_asset!(app, "shaders/sky.wesl");
     embedded_asset!(app, "shaders/water.wesl");
     embedded_asset!(app, "shaders/sway.wesl");
+    embedded_asset!(app, "shaders/model.wesl");
     app.add_plugins((
         MaterialPlugin::<SkyMaterial>::default(),
         MaterialPlugin::<WaterMaterial>::default(),
-        MaterialPlugin::<SwayMaterial>::default(),
+        MaterialPlugin::<ModelMaterial>::default(),
     ));
 }
 
 /// Build a tiling RGBA8 texture with a full mip chain.
-pub fn texture(w: usize, h: usize, srgb: bool, f: impl Fn(usize, usize) -> [f32; 4]) -> Image {
-    let mut level: Vec<[f32; 4]> = (0..w * h).map(|i| f(i % w, i / w)).collect();
+pub fn texture(w: usize, h: usize, srgb: bool, f: impl Fn(usize, usize) -> [f32; 4] + Sync) -> Image {
+    let mut level: Vec<[f32; 4]> = par(w * h, |i| f(i % w, i / w));
     let (mut lw, mut lh, mut data, mut mips) = (w, h, Vec::new(), 0);
     loop {
         for p in &level {
@@ -125,8 +158,8 @@ pub fn texture(w: usize, h: usize, srgb: bool, f: impl Fn(usize, usize) -> [f32;
 }
 
 /// Tangent-space normal map from a tiling height function.
-pub fn normal_map(n: usize, strength: f32, h: impl Fn(f32, f32) -> f32) -> Image {
-    let hs: Vec<f32> = (0..n * n).map(|i| h((i % n) as f32 / n as f32, (i / n) as f32 / n as f32)).collect();
+pub fn normal_map(n: usize, strength: f32, h: impl Fn(f32, f32) -> f32 + Sync) -> Image {
+    let hs: Vec<f32> = par(n * n, |i| h((i % n) as f32 / n as f32, (i / n) as f32 / n as f32));
     texture(n, n, false, |x, y| {
         let g = |x: usize, y: usize| hs[(y % n) * n + x % n];
         let dx = (g(x + 1, y) - g(x + n - 1, y)) * strength;
@@ -136,7 +169,7 @@ pub fn normal_map(n: usize, strength: f32, h: impl Fn(f32, f32) -> f32) -> Image
     })
 }
 
-pub fn grain(k: f32, oct: u32) -> impl Fn(f32, f32) -> f32 {
+pub fn grain(k: f32, oct: u32) -> impl Fn(f32, f32) -> f32 + Sync {
     move |u, v| fbm(u * k, v * k, oct, k as i32)
 }
 
@@ -184,13 +217,12 @@ fn sky_colour(s: &Sky, d: Vec3) -> Vec3 {
     c + s.sun_color.xyz() * (sd.powf(60.) * 1.5 + sd.powf(6.) * 0.12)
 }
 
-fn cubemap(n: usize, mips: usize, f: impl Fn(usize, Vec3) -> Vec3) -> Image {
+fn cubemap(n: usize, mips: usize, f: impl Fn(usize, Vec3) -> Vec3 + Sync) -> Image {
     let mut data = Vec::new();
     for face in 0..6 {
         for m in 0..mips {
             let k = n >> m;
-            for i in 0..k * k {
-                let c = f(m, face_dir(face, i % k, i / k, k));
+            for c in par(k * k, |i| f(m, face_dir(face, i % k, i / k, k))) {
                 for v in [c.x, c.y, c.z, 1.] {
                     data.extend(f16_bits(v).to_le_bytes());
                 }

@@ -1,4 +1,4 @@
-//! Procedural mesh builder. Everything in the game is modelled in code.
+//! Mesh builder for roads, terrain and effects, and the home of loaded Blender models.
 use bevy::{
     asset::RenderAssetUsages,
     mesh::{Indices, PrimitiveTopology},
@@ -71,9 +71,6 @@ impl Mb {
         self.grid(base, rows, seg, true);
         self
     }
-    pub fn ball(&mut self, c: Vec3, r: f32, col: Col) -> &mut Self {
-        self.sq(c, Vec3::splat(r), (1., 1.), Quat::IDENTITY, col, 18)
-    }
 
     /// Swept tube through points with a radius at each point.
     pub fn tube(&mut self, pts: &[Vec3], rad: &[f32], col: Col, sides: u32) -> &mut Self {
@@ -120,10 +117,6 @@ impl Mb {
     pub fn cyl(&mut self, a: Vec3, b: Vec3, r: f32, col: Col, sides: u32) -> &mut Self {
         self.tube(&[a, b], &[r], col, sides)
     }
-    pub fn cone(&mut self, a: Vec3, b: Vec3, r: f32, col: Col) -> &mut Self {
-        self.tube(&[a, b], &[r, 0.001], col, 14)
-    }
-
     pub fn torus(&mut self, c: Vec3, rot: Quat, big: f32, small: Vec2, sharp: f32, col: Col, seg: (u32, u32)) -> &mut Self {
         let p = |v: f32, e: f32| v.signum() * v.abs().powf(e);
         let base = self.len() as u32;
@@ -173,20 +166,6 @@ impl Mb {
         }
         self
     }
-    /// Lumpy boulder.
-    pub fn rock(&mut self, c: Vec3, r: Vec3, col: Col, seed: f32) -> &mut Self {
-        let s = self.len();
-        self.sq(c, r, (0.8, 0.8), Quat::IDENTITY, col, 14);
-        self.deform(s, |p| {
-            let q = (p - c) / r;
-            let k = 0.72
-                + 0.5 * crate::util::noise(q.x * 1.7 + seed + q.y, q.z * 1.7 + seed * 3. - q.y * 1.3, 0)
-                + 0.1 * (q.y * 5. + seed).sin();
-            c + (p - c) * k
-        });
-        self
-    }
-
     /// Move vertices from `start` on through `f`, then rebuild smooth normals.
     pub fn deform(&mut self, start: usize, f: impl Fn(Vec3) -> Vec3) -> &mut Self {
         for p in &mut self.pos[start..] {
@@ -229,10 +208,47 @@ impl Mb {
             .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.col)
             .with_inserted_indices(Indices::U32(self.idx))
     }
-    /// With tangents, for normal-mapped materials.
-    pub fn mesh_nm(self) -> Mesh {
+    /// Half-size vertices for the graphics card, kept there only.
+    pub fn packed(self) -> Mesh {
+        use bevy::mesh::{AttributeQuantization, MeshAttributeCompressionFlags as F, MeshCompressionArgs};
+        let args = MeshCompressionArgs {
+            compress_indices: true,
+            // Half floats, since glowing colours go past 1
+            quantize_attributes: vec![(Mesh::ATTRIBUTE_COLOR.id, AttributeQuantization::Float16)].into(),
+            // Bevy 0.20 draws nothing when positions or UVs are packed as well
+            compress_attributes: F::COMPRESS_NORMAL,
+        };
+        let mut m = self.mesh().compressed_mesh(&args).unwrap_or_else(|(m, _)| m);
+        m.asset_usage = RenderAssetUsages::RENDER_WORLD;
+        m
+    }
+    /// Append another model, moved by `t`.
+    pub fn add(&mut self, o: &Mb, t: &Transform) -> &mut Self {
+        let b = self.len() as u32;
+        self.pos.extend(o.pos.iter().map(|p| t.transform_point((*p).into()).to_array()));
+        self.nor.extend(o.nor.iter().map(|n| (t.rotation * (Vec3::from(*n) / t.scale)).normalize_or(Vec3::Y).to_array()));
+        self.uv.extend(&o.uv);
+        self.col.extend(&o.col);
+        self.idx.extend(o.idx.iter().map(|i| i + b));
+        self
+    }
+    /// Give everything one finish for the model shader: roughness and metal, 0..1.
+    pub fn finish(&mut self, rough: f32, metal: f32) -> &mut Self {
+        self.uv.fill([rough, metal * 100.]);
+        self
+    }
+    /// Packed, with tangents for normal maps. Positions stay exact so neighbouring pieces meet.
+    pub fn packed_nm(self) -> Mesh {
+        use bevy::mesh::{AttributeQuantization, MeshAttributeCompressionFlags as F, MeshCompressionArgs};
         let mut m = self.mesh();
         let _ = m.generate_tangents();
+        let args = MeshCompressionArgs {
+            compress_indices: true,
+            quantize_attributes: vec![(Mesh::ATTRIBUTE_COLOR.id, AttributeQuantization::Float16)].into(),
+            compress_attributes: F::COMPRESS_NORMAL | F::COMPRESS_TANGENT,
+        };
+        let mut m = m.compressed_mesh(&args).unwrap_or_else(|(m, _)| m);
+        m.asset_usage = RenderAssetUsages::RENDER_WORLD;
         m
     }
 }
@@ -256,7 +272,7 @@ mod tests {
     #[test]
     fn winding() {
         let w = [1.; 4];
-        check(Mb::new().ball(Vec3::ZERO, 1., w));
+        check(Mb::new().sq(Vec3::ZERO, Vec3::ONE, (1., 1.), Quat::IDENTITY, w, 18));
         check(Mb::new().cube(Vec3::ZERO, Vec3::ONE, Quat::IDENTITY, w));
         check(Mb::new().cyl(Vec3::ZERO, Vec3::Y, 1., w, 12));
         check(Mb::new().cyl(Vec3::ZERO, Vec3::X, 1., w, 12));

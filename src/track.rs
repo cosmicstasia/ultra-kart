@@ -7,6 +7,8 @@ pub enum Theme {
     Coast,
     Canyon,
     Neon,
+    Frost,
+    Jungle,
 }
 
 /// Control point: x, z, height, half-width, has guard rail.
@@ -17,10 +19,15 @@ type Cp = (f32, f32, f32, f32, bool);
 pub struct RampDef {
     pub at: f32,
     pub lat: f32,
+    /// Half-width in metres. FULL spans the whole road.
     pub half: f32,
     pub len: f32,
     pub h: f32,
 }
+pub const FULL: f32 = 99.;
+
+/// Something rolling from side to side: place, reach across the road, and speed.
+type Mover = (f32, f32, f32);
 
 pub struct TrackDef {
     pub name: &'static str,
@@ -32,9 +39,20 @@ pub struct TrackDef {
     pub ramps: &'static [RampDef],
     pub pads: &'static [(f32, f32)],
     pub boxes: &'static [f32],
+    /// Solid ornaments standing in the road.
+    pub blocks: &'static [(f32, f32)],
+    pub movers: &'static [Mover],
+    /// Missing road: where, and how many metres.
+    pub gaps: &'static [(f32, f32)],
+    /// Slippery stretches, from and to.
+    pub ice: &'static [(f32, f32)],
+    /// Raised decks: from, to, and the drop beneath in metres.
+    pub bridges: &'static [(f32, f32, f32)],
+    /// Set-piece arches over the road.
+    pub arches: &'static [f32],
 }
 
-pub static TRACKS: [TrackDef; 3] = [
+pub static TRACKS: [TrackDef; 5] = [
     TrackDef {
         name: "Coral Coast",
         blurb: "Sun, sand and sweeping cliffside bends",
@@ -67,6 +85,12 @@ pub static TRACKS: [TrackDef; 3] = [
         ],
         pads: &[(0.09, 0.4), (0.44, -0.4), (0.565, 0.), (0.9, 0.5)],
         boxes: &[0.14, 0.4, 0.6, 0.83],
+        blocks: &[(0.345, 0.), (0.72, 0.)],
+        movers: &[(0.5, 0.75, 0.9), (0.52, 0.75, 1.1)],
+        gaps: &[],
+        ice: &[],
+        bridges: &[],
+        arches: &[],
     },
     TrackDef {
         name: "Ember Canyon",
@@ -99,6 +123,12 @@ pub static TRACKS: [TrackDef; 3] = [
         ],
         pads: &[(0.05, -0.4), (0.27, 0.35), (0.385, 0.), (0.65, 0.4), (0.8, -0.3)],
         boxes: &[0.1, 0.33, 0.55, 0.77],
+        blocks: &[(0.17, 0.), (0.615, 0.1)],
+        movers: &[(0.29, 0.8, 1.0), (0.87, 0.8, 0.9), (0.89, 0.8, 1.2)],
+        gaps: &[],
+        ice: &[],
+        bridges: &[],
+        arches: &[0.2, 0.5, 0.71],
     },
     TrackDef {
         name: "Neon Skyway",
@@ -123,11 +153,92 @@ pub static TRACKS: [TrackDef; 3] = [
             (-75., 6., 20., 9., true),
         ],
         ramps: &[
-            RampDef { at: 0.40, lat: 0., half: 4., len: 10., h: 2.2 },
+            RampDef { at: 0.40, lat: 0., half: FULL, len: 10., h: 2.2 },
             RampDef { at: 0.92, lat: 0.45, half: 3., len: 9., h: 1.8 },
         ],
         pads: &[(0.07, 0.4), (0.24, -0.45), (0.385, 0.), (0.53, 0.), (0.545, 0.), (0.88, -0.4)],
         boxes: &[0.12, 0.34, 0.6, 0.85],
+        blocks: &[(0.17, 0.), (0.66, 0.)],
+        movers: &[(0.29, 0.75, 0.8), (0.72, 0.75, 1.0), (0.74, 0.75, 1.3)],
+        gaps: &[(0.4075, 12.)],
+        ice: &[],
+        bridges: &[],
+        arches: &[],
+    },
+    TrackDef {
+        name: "Frostfall Peak",
+        blurb: "Up through the pines, over the crevasse, down on the ice",
+        theme: Theme::Frost,
+        scale: 1.22,
+        shoulder: 4.5,
+        cps: &[
+            (0., 0., 12., 8.5, true),
+            (80., 0., 12., 8.5, true),
+            (150., 12., 14., 8., true),
+            (196., 58., 18., 8., true),
+            (192., 118., 23., 8., true),
+            (145., 152., 28., 8., true),
+            (92., 132., 33., 8., true),
+            (45., 98., 37., 8., true),
+            (-8., 108., 39., 8.5, true),
+            (-42., 150., 37., 8.5, true),
+            (-90., 188., 32., 8.5, true),
+            (-150., 172., 26., 8., true),
+            (-178., 118., 21., 8., true),
+            (-146., 68., 18., 8., true),
+            (-160., 14., 15., 8., true),
+            (-128., -30., 13., 8., true),
+            (-68., -22., 12., 8.5, true),
+        ],
+        ramps: &[
+            RampDef { at: 0.455, lat: 0., half: FULL, len: 10., h: 2.3 },
+            RampDef { at: 0.93, lat: 0.45, half: 3., len: 9., h: 1.8 },
+        ],
+        pads: &[(0.06, 0.35), (0.2, -0.3), (0.435, 0.), (0.6, 0.35), (0.86, -0.35)],
+        boxes: &[0.1, 0.33, 0.56, 0.79],
+        blocks: &[(0.14, 0.), (0.69, 0.)],
+        movers: &[(0.26, 0.8, 0.9), (0.28, 0.8, 1.2), (0.83, 0.75, 1.0)],
+        gaps: &[(0.4625, 12.)],
+        ice: &[(0.355, 0.42), (0.52, 0.585), (0.735, 0.775)],
+        bridges: &[(0.445, 0.49, 24.)],
+        arches: &[0.38, 0.55, 0.75],
+    },
+    TrackDef {
+        name: "Tanglewood Temple",
+        blurb: "Leap the broken bridge and dodge the guardians' marbles",
+        theme: Theme::Jungle,
+        scale: 1.25,
+        shoulder: 4.,
+        cps: &[
+            (0., 0., 8., 8.5, true),
+            (80., 0., 8., 8.5, true),
+            (145., -14., 8., 8., true),
+            (185., -60., 10., 8., true),
+            (172., -115., 13., 8., true),
+            (115., -138., 16., 8., true),
+            (62., -112., 19., 8., true),
+            (40., -58., 21., 8., true),
+            (36., 0., 22., 8., true),
+            (30., 60., 22., 8., true),
+            (-12., 104., 20., 8., true),
+            (-70., 112., 16., 8., true),
+            (-122., 80., 12., 8., true),
+            (-150., 28., 9., 8., true),
+            (-128., -28., 8., 8., true),
+            (-72., -20., 8., 8.5, true),
+        ],
+        ramps: &[
+            RampDef { at: 0.66, lat: 0., half: FULL, len: 10., h: 2.2 },
+            RampDef { at: 0.205, lat: -0.4, half: 3.2, len: 9., h: 1.8 },
+        ],
+        pads: &[(0.055, 0.), (0.18, -0.4), (0.42, 0.), (0.64, 0.), (0.88, 0.35)],
+        boxes: &[0.11, 0.32, 0.56, 0.8],
+        blocks: &[(0.15, 0.), (0.37, 0.), (0.75, 0.)],
+        movers: &[(0.26, 0.8, 1.0), (0.28, 0.8, 1.3), (0.845, 0.8, 1.1)],
+        gaps: &[(0.6675, 13.)],
+        ice: &[],
+        bridges: &[(0.425, 0.545, 14.), (0.65, 0.7, 16.)],
+        arches: &[0.08, 0.35, 0.6, 0.82],
     },
 ];
 
@@ -165,7 +276,18 @@ pub struct Track {
     /// s, lateral metres
     pub pads: Vec<(f32, f32)>,
     pub boxes: Vec<f32>,
+    /// s, lateral metres
+    pub blocks: Vec<(f32, f32)>,
+    /// s, reach in metres, rate
+    pub movers: Vec<Mover>,
+    pub gap: Vec<bool>,
+    pub ice: Vec<bool>,
+    /// Depth below the deck, or 0 on solid ground.
+    pub bridge: Vec<f32>,
 }
+/// Size of a road block and of a rolling hazard.
+pub const BLOCK_R: f32 = 2.3;
+pub const MOVER_R: f32 = 1.3;
 
 #[derive(Clone, Copy)]
 pub struct Frame {
@@ -178,6 +300,7 @@ pub struct Frame {
     pub grade: f32,
     pub rail: bool,
     pub line: f32,
+    pub bridge: f32,
 }
 
 fn right_of(t: Vec3) -> Vec3 {
@@ -249,6 +372,7 @@ impl Track {
             10,
         );
         let at = |f: f32| (f * n as f32) as usize % n;
+        let spans = |v: &[(f32, f32)]| -> Vec<bool> { (0..n).map(|i| v.iter().any(|r| (r.0..r.1).contains(&(i as f32 / n as f32)))).collect() };
         Self {
             index,
             theme: d.theme,
@@ -259,10 +383,27 @@ impl Track {
             ramps: d
                 .ramps
                 .iter()
-                .map(|r| Ramp { s: r.at * len, lat: r.lat * hw[at(r.at)], half: r.half, len: r.len, h: r.h })
+                .map(|r| Ramp { s: r.at * len, lat: r.lat * hw[at(r.at)], half: r.half.min(hw[at(r.at)] + d.shoulder), len: r.len, h: r.h })
                 .collect(),
             pads: d.pads.iter().map(|&(f, l)| (f * len, l * hw[at(f)])).collect(),
             boxes: d.boxes.iter().map(|f| f * len).collect(),
+            blocks: d.blocks.iter().map(|&(f, l)| (f * len, l * hw[at(f)])).collect(),
+            movers: d.movers.iter().map(|&(f, a, r)| (f * len, a * hw[at(f)], r)).collect(),
+            // A gap opens where its ramp ends
+            gap: spans(
+                &d.gaps
+                    .iter()
+                    .map(|&(f, m)| {
+                        let end = |r: &RampDef| r.at + (r.len + 0.6) / len;
+                        let f = d.ramps.iter().map(end).min_by(|a, b| (a - f).abs().total_cmp(&(b - f).abs())).unwrap_or(f);
+                        (f, f + m / len)
+                    })
+                    .collect::<Vec<_>>(),
+            ),
+            ice: spans(d.ice),
+            bridge: (0..n)
+                .map(|i| d.bridges.iter().find(|b| (b.0..b.1).contains(&(i as f32 / n as f32))).map_or(0., |b| b.2))
+                .collect(),
             pos,
             tan,
             hw,
@@ -295,7 +436,22 @@ impl Track {
             grade: (self.pos[j].y - self.pos[i].y) / self.ds,
             rail: self.rail[i],
             line: mix(self.line[i], self.line[j], t),
+            bridge: self.bridge[i],
         }
+    }
+    /// Index of the sample at or before `s`.
+    pub fn at(&self, s: f32) -> usize {
+        (s.rem_euclid(self.len) / self.ds) as usize % self.n
+    }
+    /// If the road is missing at `s`, where it picks up again.
+    pub fn past_gap(&self, s: f32) -> Option<f32> {
+        let i = self.at(s);
+        self.gap[i].then(|| (i..i + self.n).find(|k| !self.gap[k % self.n]).unwrap() as f32 * self.ds)
+    }
+    /// Where hazard `i` is at time `t`: s and lateral metres.
+    pub fn mover(&self, i: usize, t: f32) -> (f32, f32) {
+        let (s, a, r) = self.movers[i];
+        (s, a * (t * r + i as f32 * 2.1).sin())
     }
     /// Track coordinates (s, lateral) near a known `hint`. Searching locally keeps
     /// karts on the right deck where the track crosses over itself.
@@ -330,7 +486,7 @@ impl Track {
     /// Drivable surface height, or None over open air.
     pub fn ground(&self, s: f32, d: f32) -> Option<f32> {
         let f = self.frame(s);
-        if d.abs() > f.hw + self.shoulder + 0.6 {
+        if d.abs() > f.hw + self.shoulder + 0.6 || self.gap[self.at(s)] {
             return None;
         }
         Some(f.pos.y + d * f.bank + self.ramp_height(s, d))
@@ -346,11 +502,27 @@ impl Track {
     }
     /// Distance to the nearest centreline sample, and its index.
     pub fn nearest(&self, x: f32, z: f32) -> (f32, usize) {
+        self.nearest_of(x, z, |_| true)
+    }
+    fn nearest_of(&self, x: f32, z: f32, ok: impl Fn(usize) -> bool) -> (f32, usize) {
         let (mut best, mut bi) = (f32::MAX, 0);
-        for (i, p) in self.pos.iter().enumerate() {
-            let d = (p.x - x).powi(2) + (p.z - z).powi(2);
-            if d < best {
-                (best, bi) = (d, i);
+        // Coarse pass, then refine around the winner
+        const STEP: usize = 8;
+        let d = |i: usize| (self.pos[i].x - x).powi(2) + (self.pos[i].z - z).powi(2);
+        for i in (0..self.n).step_by(STEP) {
+            if d(i) < best && ok(i) {
+                (best, bi) = (d(i), i);
+            }
+        }
+        let slack = (best.sqrt() + STEP as f32 * self.ds).powi(2);
+        for c in (0..self.n).step_by(STEP) {
+            if d(c) < slack {
+                for k in c + self.n - STEP..c + self.n + STEP {
+                    let i = k % self.n;
+                    if d(i) < best && ok(i) {
+                        (best, bi) = (d(i), i);
+                    }
+                }
             }
         }
         (best.sqrt(), bi)
@@ -371,13 +543,14 @@ impl Track {
 
     /// Scenery ground height. Under the road corridor it sinks out of sight.
     pub fn terrain(&self, x: f32, z: f32) -> f32 {
-        let (dist, i) = self.nearest(x, z);
+        // Raised decks do not pull the ground up with them
+        let (dist, i) = self.nearest_of(x, z, |i| self.bridge[i] == 0.);
         let road = self.pos[i].y;
         let lat = (Vec3::new(x, 0., z) - self.pos[i]).dot(right_of(self.tan[i]));
         let edge = self.hw[i] + self.shoulder;
         let base = road + lat.clamp(-edge, edge) * self.bank[i];
         let f = |k: f32, o: f32| fbm(x * k + o, z * k - o, 4, 0);
-        let natural = match self.theme {
+        let mut natural = match self.theme {
             Theme::Coast => {
                 if self.inside(x, z) {
                     base + smooth(edge + 4., 90., dist) * (4. + 26. * f(0.014, 40.)) + 1.5 * f(0.06, 3.)
@@ -395,8 +568,29 @@ impl Track {
                 let rise = smooth(edge + 5., edge + 22., dist);
                 base + rise * terr * 13. + 2.2 * (f(0.05, 7.) - 0.4) * smooth(edge, edge + 10., dist)
             }
-            Theme::Neon => -60.,
+            Theme::Neon => return -60.,
+            Theme::Frost => {
+                // Ridged peaks that grow with distance from the road
+                let ridge = 1. - (f(0.011, 31.) * 2. - 1.).abs();
+                let far = if self.inside(x, z) { 0.45 } else { 1. };
+                base + smooth(edge + 4., 130., dist) * far * ridge * ridge * 88. + (f(0.05, 12.) - 0.45) * 5. * smooth(edge, edge + 12., dist)
+            }
+            Theme::Jungle => {
+                // Low hummocks around still pools, with hills on the horizon
+                let bowl = smooth(edge + 6., edge + 26., dist) * smooth(0.42, 0.6, f(0.016, 3.));
+                mix(base + 3.5 * (f(0.045, 5.) - 0.4), 1.2, bowl)
+                    + smooth(70., 190., dist) * (if self.inside(x, z) { 6. } else { 60. }) * f(0.012, 60.)
+            }
         };
+        if self.bridge.iter().any(|b| *b > 0.) {
+            // Carve the ravine that a deck crosses
+            let (bd, k) = self.nearest_of(x, z, |i| self.bridge[i] > 0.);
+            let n = self.n;
+            let along = (1..12).take_while(|j| self.bridge[(k + j) % n] > 0. && self.bridge[(k + n - j) % n] > 0.).count() as f32;
+            let floor = self.pos[k].y - self.bridge[k] + 1.6 * f(0.09, 2.);
+            let t = smooth(58., 16., bd) * smooth(0., 6., along) * smooth(edge + 2., edge + 9., dist);
+            natural = mix(natural, natural.min(floor), t);
+        }
         // Tuck beneath the verge strip, which provides the visible surface there.
         let t = smooth(edge + 0.5, edge + 5., dist);
         mix(base - 1.6, natural, t)
@@ -429,6 +623,37 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn features_leave_room_to_race() {
+        for i in 0..TRACKS.len() {
+            let t = Track::new(i);
+            let name = t.def().name;
+            for (s, d) in &t.blocks {
+                assert!(t.frame(*s).hw - d.abs() - BLOCK_R > 2.5, "{name}: no way past the block at {s}");
+            }
+            for r in &t.ramps {
+                assert!(t.blocks.iter().all(|b| t.delta(r.s, b.0).abs() > 30.), "{name}: block too near a ramp");
+            }
+            for g in (0..t.n).filter(|g| t.gap[*g] && !t.gap[g - 1]) {
+                let s = g as f32 * t.ds;
+                let r = t.ramps.iter().find(|r| (0. ..4.).contains(&t.delta(r.s + r.len, s)));
+                assert!(r.is_some_and(|r| r.half >= t.frame(s).hw + t.shoulder - 0.3), "{name}: gap at {s} has no full-width ramp");
+                assert!(!t.gap[t.at(t.past_gap(s).unwrap())]);
+            }
+        }
+    }
+
+    #[test]
+    fn nearest_matches_brute_force() {
+        let t = Track::new(4);
+        let mut r = Rng::new(8);
+        for _ in 0..3000 {
+            let (x, z) = (r.range(-400., 400.), r.range(-400., 400.));
+            let slow = t.pos.iter().map(|p| Vec2::new(p.x - x, p.z - z).length()).fold(f32::MAX, f32::min);
+            assert!((t.nearest(x, z).0 - slow).abs() < 1e-3);
         }
     }
 
