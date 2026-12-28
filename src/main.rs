@@ -1,22 +1,31 @@
 //! Ultra Kart: an original arcade kart racer.
 mod ai;
 mod audio;
+mod ctx;
 mod fx;
 mod geom;
 mod items;
 mod kart;
+mod land;
+mod look;
 mod materials;
+mod models;
+mod pad;
+mod places;
 mod race;
 mod racers;
+mod rays;
+mod road;
 mod shots;
 mod track;
+mod tracks;
 mod ui;
 mod util;
+mod view;
 mod visual;
 mod world;
 
 use bevy::{
-    core_pipeline::tonemapping::Tonemapping,
     prelude::*,
     window::{MonitorSelection, PresentMode, WindowMode, WindowResolution},
 };
@@ -30,7 +39,7 @@ fn main() {
     if let Some(p) = &shots {
         shots::headless(&mut app, p);
     } else {
-        app.add_plugins(DefaultPlugins.set(WindowPlugin {
+        app.add_plugins(DefaultPlugins.set(audio::log()).set(WindowPlugin {
             primary_window: Some(Window {
                 title: "Ultra Kart".into(),
                 name: Some("ultra-kart".into()),
@@ -43,50 +52,56 @@ fn main() {
         }));
     }
     let settings = shots.as_ref().map_or_else(race::Settings::load, |p| p.settings.clone());
-    app.add_plugins(materials::plugin)
+    let settings_track = settings.track;
+    let wanted = settings.quality == 3;
+    app.add_plugins((materials::plugin, rays::RaysPlugin { wanted }))
         .init_state::<Screen>()
         .insert_resource(ClearColor(Color::BLACK))
         .insert_resource(GlobalAmbientLight::NONE)
         .insert_resource(settings)
         .init_resource::<race::Race>()
-        .init_resource::<race::Loaded>()
+        .insert_resource(race::Loaded { now: None, want: settings_track })
         .init_resource::<race::Restart>()
-        .init_resource::<race::Controls>()
-        .init_resource::<race::CamRig>()
+        .init_resource::<pad::Controls>()
+        .init_resource::<pad::Device>()
+        .init_resource::<view::Rigs>()
+        .init_resource::<race::Cup>()
         .init_resource::<audio::SfxQueue>()
         .add_systems(
             Startup,
             (
-                (camera, items::setup_art, fx::setup, visual::setup, ui::setup, audio::setup),
+                (view::setup, materials::setup, items::setup_art, fx::setup, visual::setup, ui::setup, audio::setup),
                 |mut n: ResMut<NextState<Screen>>| n.set(Screen::Menu),
             )
                 .chain(),
         )
-        .add_systems(OnEnter(Screen::Menu), (race::begin, ui::clear, ui::menu).chain())
+        .add_systems(OnEnter(Screen::Menu), (race::begin, ui::clear, ui::enter_menu).chain())
         .add_systems(OnExit(Screen::Menu), ui::clear)
-        .add_systems(OnEnter(Screen::Race), (race::begin, ui::hud).chain())
+        .add_systems(OnEnter(Screen::Race), (race::begin, race::arrive, ui::clear, ui::hud).chain())
         .add_systems(OnEnter(Screen::Results), ui::results)
+        .add_systems(OnEnter(Screen::Podium), (race::podium, ui::podium))
         .add_systems(
             Update,
             (
                 shots::drive.run_if(resource_exists::<shots::Plan>),
-                race::read_input,
-                ui::menu_update.run_if(in_state(Screen::Menu)),
+                (pad::connections, pad::read).chain(),
+                (ui::menu, ui::menu_show).chain().run_if(in_state(Screen::Menu)),
                 ui::pause.run_if(in_state(Screen::Race)),
                 ui::results_update.run_if(in_state(Screen::Results)),
-                race::load_track,
-                race::spawn_karts,
-                (race::simulate, items::fire, items::shots, items::boxes, fx::emit, race::feedback)
+                (ui::podium_update, race::confetti).run_if(in_state(Screen::Podium)),
+                ui::launch,
+                (race::load_track, race::spawn_karts).chain(),
+                (race::simulate, items::fire, items::shots, items::boxes, (fx::emit, fx::machines).chain(), race::feedback)
                     .chain()
-                    .run_if(not(in_state(Screen::Menu)).and_then(not_paused)),
+                    .run_if(in_state(Screen::Race).or_else(in_state(Screen::Results)).and_then(not_paused)),
                 race::finish.run_if(in_state(Screen::Race)),
                 visual::animate,
-                race::camera,
-                fx::draw,
-                race::apply_look,
-                (ui::hud_update.run_if(in_state(Screen::Race)), ui::scale),
-                (audio::music, audio::loops, audio::play),
-                world::animate,
+                view::camera,
+                (fx::weather, fx::draw).chain(),
+                (view::apply_look, view::resolution),
+                ((ui::hud_update, ui::tour).run_if(in_state(Screen::Race)), ui::scale, ui::hints, ui::overlay),
+                (audio::music, audio::loops, audio::airs, audio::play),
+                (world::animate, world::detail, world::tide),
                 fullscreen,
             )
                 .chain()
@@ -99,13 +114,6 @@ fn not_paused(r: Res<race::Race>) -> bool {
     !r.paused
 }
 
-fn camera(mut c: Commands, plan: Option<Res<shots::Plan>>) {
-    let mut e = c.spawn((Camera3d::default(), Msaa::Off, Tonemapping::TonyMcMapface, IsDefaultUiCamera));
-    if let Some(t) = plan.and_then(|p| p.target.clone()) {
-        e.insert(bevy::camera::RenderTarget::Image(t.into()));
-    }
-}
-
 fn fullscreen(keys: Res<ButtonInput<KeyCode>>, mut w: Query<&mut Window>) {
     if keys.just_pressed(KeyCode::F11) {
         for mut w in &mut w {
@@ -114,5 +122,27 @@ fn fullscreen(keys: Res<ButtonInput<KeyCode>>, mut w: Query<&mut Window>) {
                 _ => WindowMode::Windowed,
             };
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// The engine only rejects clashing queries once a system first runs, so try them all here.
+    #[test]
+    fn systems_do_not_clash() {
+        fn init<M>(s: impl IntoSystem<(), (), M>) {
+            IntoSystem::into_system(s).initialize(&mut World::new());
+        }
+        macro_rules! all { ($($s:path),* $(,)?) => { [$((stringify!($s), std::panic::catch_unwind(|| init($s)).is_ok())),*] }; }
+        let done = all![
+            shots::drive, pad::connections, pad::read, ui::menu, ui::menu_show, ui::pause, ui::results_update, ui::results, ui::hud,
+            ui::hud_update, ui::tour, ui::launch, ui::podium, ui::podium_update, race::podium, race::confetti, ui::scale, ui::hints, ui::overlay, ui::enter_menu, race::begin, race::load_track, race::spawn_karts,
+            race::simulate, race::feedback, race::finish, items::fire, items::shots, items::boxes, fx::emit, fx::machines, fx::weather, fx::draw,
+            visual::animate, view::camera, view::apply_look, view::resolution, world::animate, world::detail, audio::music,
+            audio::loops, audio::airs, audio::play, fullscreen,
+        ];
+        let bad: Vec<_> = done.iter().filter(|d| !d.1).map(|d| d.0).collect();
+        assert!(bad.is_empty(), "{bad:?}");
     }
 }

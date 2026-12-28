@@ -36,15 +36,71 @@ impl Material for SkyMaterial {
     }
 }
 
+/// Land and roads: four surfaces blended by vertex colour.
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
-pub struct Water {
+pub struct Ground {
+    #[texture(100, dimension = "2d_array")]
+    #[sampler(101)]
+    pub colours: Handle<Image>,
+    #[texture(102, dimension = "2d_array")]
+    #[sampler(103)]
+    pub bumps: Handle<Image>,
+    #[texture(104)]
+    #[sampler(105)]
+    pub area: Handle<Image>,
+    #[uniform(106)]
+    pub look: GroundLook,
+}
+#[derive(ShaderType, Clone, Copy, Default)]
+pub struct GroundLook {
+    /// Colour, and which surface.
+    pub tint: [Vec4; 4],
+    /// Colour it varies towards, and metres per repeat.
+    pub tint2: [Vec4; 4],
+    /// Light from each surface, and how dark its joints are.
+    pub glow: Vec4,
+    pub joint: Vec4,
+    /// Paint: side lines, and dashes.
+    pub line: Vec4,
+    pub dash: Vec4,
+    /// Sea level, whether there is water, whether this is road, how much blows onto it.
+    pub tide: Vec4,
+    /// Corner and 1 / size of the area map.
+    pub area: Vec4,
+    /// Bands in the rock, brightness of lit lanes, share of roughness, metal.
+    pub extra: Vec4,
+}
+impl MaterialExtension for Ground {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://ultra_kart/shaders/ground.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+}
+pub type GroundMaterial = ExtendedMaterial<StandardMaterial, Ground>;
+
+#[derive(Asset, TypePath, AsBindGroup, Clone)]
+pub struct Sea {
     #[texture(100)]
     #[sampler(101)]
     pub normals: Handle<Image>,
+    #[texture(102)]
+    #[sampler(103)]
+    pub area: Handle<Image>,
+    #[uniform(104)]
+    pub look: SeaLook,
 }
-impl MaterialExtension for Water {
+#[derive(ShaderType, Clone, Copy)]
+pub struct SeaLook {
+    /// Colour, and what kind of liquid it is.
+    pub deep: Vec4,
+    pub reef: Vec4,
+    pub area: Vec4,
+}
+impl MaterialExtension for Sea {
     fn fragment_shader() -> ShaderRef {
-        "embedded://ultra_kart/shaders/water.wesl".into()
+        "embedded://ultra_kart/shaders/sea.wesl".into()
     }
     fn enable_prepass() -> bool {
         false
@@ -53,37 +109,161 @@ impl MaterialExtension for Water {
         false
     }
 }
-pub type WaterMaterial = ExtendedMaterial<StandardMaterial, Water>;
+pub type SeaMaterial = ExtendedMaterial<StandardMaterial, Sea>;
 
-#[derive(Asset, TypePath, AsBindGroup, Clone, Default)]
-pub struct Sway {
-    #[uniform(100)]
-    pub _pad: Vec4,
+/// Surfaces packed by `art/textures.py`, with a number for each.
+macro_rules! surfaces {
+    ($($id:ident $n:literal),* $(,)?) => {
+        static SURFACES: &[[&[u8]; 2]] = &[$([include_bytes!(concat!("../assets/textures/", $n, "_c.jpg")), include_bytes!(concat!("../assets/textures/", $n, "_n.jpg"))]),*];
+        #[allow(non_camel_case_types, clippy::upper_case_acronyms)]
+        enum Number { $($id),* }
+        $(pub const $id: usize = Number::$id as usize;)*
+    };
 }
-impl MaterialExtension for Sway {
+surfaces!(
+    SAND "sand", GRASS "grass", ROCK "rock", ASPHALT "asphalt", PLANKS "planks", STONE "stone", SNOW "snow", DIRT "dirt",
+    METAL "metal", LAVA "lava", TILES "tiles", MOSS "moss", LEAVES "leaves", BRICK "brick", SLATE "slate", CONCRETE "concrete",
+    CIRCUIT "circuit", WAFER "wafer",
+);
+
+/// Stack the colour (0) or bump (1) pictures of some surfaces into one texture array.
+pub fn stack(which: usize, layers: &[usize]) -> Image {
+    let layers = par(layers.len(), |i| {
+        let img = Image::from_buffer(
+            SURFACES[layers[i]][which],
+            bevy::image::ImageType::Extension("jpg"),
+            bevy::image::CompressedImageFormats::NONE,
+            false,
+            ImageSampler::Default,
+            RenderAssetUsages::all(),
+        )
+        .expect("bad surface picture");
+        let (w, h) = (img.width() as usize, img.height() as usize);
+        let mut level = img.data.expect("empty surface picture");
+        let (mut n, mut out) = (w, level.clone());
+        assert!(w == h && level.len() == w * h * 4, "surfaces are square, with four channels");
+        while n > 1 {
+            let half = n / 2;
+            level = (0..half * half * 4)
+                .map(|i| {
+                    let (x, y, k) = (i / 4 % half * 2, i / 4 / half * 2, i % 4);
+                    let g = |a: usize, b: usize| level[((y + b) * n + x + a) * 4 + k] as u32;
+                    ((g(0, 0) + g(1, 0) + g(0, 1) + g(1, 1) + 2) / 4) as u8
+                })
+                .collect();
+            n = half;
+            out.extend(&level);
+        }
+        (w, out)
+    });
+    let w = layers[0].0;
+    let mut img = Image::new_uninit(
+        Extent3d { width: w as u32, height: w as u32, depth_or_array_layers: layers.len() as u32 },
+        TextureDimension::D2,
+        TextureFormat::Rgba8Unorm,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    img.texture_descriptor.mip_level_count = w.ilog2() + 1;
+    img.data = Some(layers.into_iter().flat_map(|l| l.1).collect());
+    img.sampler = tiling();
+    img.texture_view_descriptor = Some(TextureViewDescriptor { dimension: Some(TextureViewDimension::D2Array), ..default() });
+    img
+}
+
+/// Two numbers per texel over an area of the map, smoothly interpolated.
+pub fn area_map(n: usize, v: &[[f32; 2]]) -> Image {
+    let mut img = Image::new_uninit(
+        Extent3d { width: n as u32, height: n as u32, depth_or_array_layers: 1 },
+        TextureDimension::D2,
+        TextureFormat::Rg16Float,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    img.data = Some(v.iter().flatten().flat_map(|x| signed_f16(*x).to_le_bytes()).collect());
+    img.sampler = ImageSampler::linear();
+    img
+}
+fn signed_f16(v: f32) -> u16 {
+    f16_bits(v.abs()) | if v < 0. { 0x8000 } else { 0 }
+}
+
+/// Colours and pattern of one kart. Meshes pick theirs with a `MeshTag`.
+#[derive(ShaderType, Clone, Copy, Default)]
+pub struct Livery {
+    pub paint: Vec4,
+    pub trim: Vec4,
+    pub style: Vec4,
+}
+#[derive(Asset, TypePath, AsBindGroup, Clone, Default)]
+pub struct Model {
+    #[uniform(100)]
+    pub liveries: [Livery; 9],
+}
+impl MaterialExtension for Model {
     fn vertex_shader() -> ShaderRef {
         "embedded://ultra_kart/shaders/sway.wesl".into()
+    }
+    fn fragment_shader() -> ShaderRef {
+        "embedded://ultra_kart/shaders/model.wesl".into()
     }
     fn enable_prepass() -> bool {
         false
     }
 }
-pub type SwayMaterial = ExtendedMaterial<StandardMaterial, Sway>;
+pub type ModelMaterial = ExtendedMaterial<StandardMaterial, Model>;
+
+/// Glassy ice, which ray traced frames reflect in.
+#[derive(Asset, TypePath, AsBindGroup, Clone, Default)]
+pub struct Ice {}
+impl MaterialExtension for Ice {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://ultra_kart/shaders/ice.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+}
+pub type IceMaterial = ExtendedMaterial<StandardMaterial, Ice>;
+
+/// The few materials that dress every model in the game, so they all batch together.
+#[derive(Resource)]
+pub struct Kit {
+    pub solid: Handle<ModelMaterial>,
+    /// Karts and hazards, which dissolve close to the camera.
+    pub kart: Handle<ModelMaterial>,
+    /// Two-sided, for leaves and grass.
+    pub leafy: Handle<ModelMaterial>,
+    /// See-through, for phantoms.
+    pub ghost: Handle<ModelMaterial>,
+}
+pub fn setup(mut c: Commands, mut m: ResMut<Assets<ModelMaterial>>) {
+    let base = StandardMaterial { reflectance: 0.45, ..default() };
+    c.insert_resource(Kit {
+        solid: m.add(ModelMaterial { base: base.clone(), extension: default() }),
+        kart: m.add(ModelMaterial { base: StandardMaterial { alpha_mode: AlphaMode::Mask(0.5), ..base.clone() }, extension: default() }),
+        leafy: m.add(ModelMaterial { base: StandardMaterial { double_sided: true, cull_mode: None, reflectance: 0.25, ..default() }, extension: default() }),
+        ghost: m.add(ModelMaterial { base: StandardMaterial { base_color: Color::srgba(0.7, 0.9, 1., 0.38), alpha_mode: AlphaMode::Blend, ..base }, extension: default() }),
+    });
+}
 
 pub fn plugin(app: &mut App) {
     embedded_asset!(app, "shaders/sky.wesl");
-    embedded_asset!(app, "shaders/water.wesl");
+    embedded_asset!(app, "shaders/ground.wesl");
+    embedded_asset!(app, "shaders/sea.wesl");
     embedded_asset!(app, "shaders/sway.wesl");
+    embedded_asset!(app, "shaders/model.wesl");
+    embedded_asset!(app, "shaders/ice.wesl");
     app.add_plugins((
         MaterialPlugin::<SkyMaterial>::default(),
-        MaterialPlugin::<WaterMaterial>::default(),
-        MaterialPlugin::<SwayMaterial>::default(),
+        MaterialPlugin::<ModelMaterial>::default(),
+        MaterialPlugin::<GroundMaterial>::default(),
+        MaterialPlugin::<SeaMaterial>::default(),
+        MaterialPlugin::<IceMaterial>::default(),
     ));
 }
 
 /// Build a tiling RGBA8 texture with a full mip chain.
-pub fn texture(w: usize, h: usize, srgb: bool, f: impl Fn(usize, usize) -> [f32; 4]) -> Image {
-    let mut level: Vec<[f32; 4]> = (0..w * h).map(|i| f(i % w, i / w)).collect();
+pub fn texture(w: usize, h: usize, srgb: bool, f: impl Fn(usize, usize) -> [f32; 4] + Sync) -> Image {
+    let mut level: Vec<[f32; 4]> = par(w * h, |i| f(i % w, i / w));
     let (mut lw, mut lh, mut data, mut mips) = (w, h, Vec::new(), 0);
     loop {
         for p in &level {
@@ -112,7 +292,11 @@ pub fn texture(w: usize, h: usize, srgb: bool, f: impl Fn(usize, usize) -> [f32;
     );
     img.texture_descriptor.mip_level_count = mips;
     img.data = Some(data);
-    img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+    img.sampler = tiling();
+    img
+}
+fn tiling() -> ImageSampler {
+    ImageSampler::Descriptor(ImageSamplerDescriptor {
         address_mode_u: ImageAddressMode::Repeat,
         address_mode_v: ImageAddressMode::Repeat,
         mag_filter: ImageFilterMode::Linear,
@@ -120,13 +304,12 @@ pub fn texture(w: usize, h: usize, srgb: bool, f: impl Fn(usize, usize) -> [f32;
         mipmap_filter: ImageFilterMode::Linear,
         anisotropy_clamp: 8,
         ..default()
-    });
-    img
+    })
 }
 
 /// Tangent-space normal map from a tiling height function.
-pub fn normal_map(n: usize, strength: f32, h: impl Fn(f32, f32) -> f32) -> Image {
-    let hs: Vec<f32> = (0..n * n).map(|i| h((i % n) as f32 / n as f32, (i / n) as f32 / n as f32)).collect();
+pub fn normal_map(n: usize, strength: f32, h: impl Fn(f32, f32) -> f32 + Sync) -> Image {
+    let hs: Vec<f32> = par(n * n, |i| h((i % n) as f32 / n as f32, (i / n) as f32 / n as f32));
     texture(n, n, false, |x, y| {
         let g = |x: usize, y: usize| hs[(y % n) * n + x % n];
         let dx = (g(x + 1, y) - g(x + n - 1, y)) * strength;
@@ -136,7 +319,7 @@ pub fn normal_map(n: usize, strength: f32, h: impl Fn(f32, f32) -> f32) -> Image
     })
 }
 
-pub fn grain(k: f32, oct: u32) -> impl Fn(f32, f32) -> f32 {
+pub fn grain(k: f32, oct: u32) -> impl Fn(f32, f32) -> f32 + Sync {
     move |u, v| fbm(u * k, v * k, oct, k as i32)
 }
 
@@ -184,13 +367,12 @@ fn sky_colour(s: &Sky, d: Vec3) -> Vec3 {
     c + s.sun_color.xyz() * (sd.powf(60.) * 1.5 + sd.powf(6.) * 0.12)
 }
 
-fn cubemap(n: usize, mips: usize, f: impl Fn(usize, Vec3) -> Vec3) -> Image {
+fn cubemap(n: usize, mips: usize, f: impl Fn(usize, Vec3) -> Vec3 + Sync) -> Image {
     let mut data = Vec::new();
     for face in 0..6 {
         for m in 0..mips {
             let k = n >> m;
-            for i in 0..k * k {
-                let c = f(m, face_dir(face, i % k, i / k, k));
+            for c in par(k * k, |i| f(m, face_dir(face, i % k, i / k, k))) {
                 for v in [c.x, c.y, c.z, 1.] {
                     data.extend(f16_bits(v).to_le_bytes());
                 }

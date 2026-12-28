@@ -1,0 +1,196 @@
+//! Deep green: a temple that swallowed a road, and a swamp that glows.
+use super::*;
+
+pub const LOOK: Look = Look {
+    packs: &["jungle"],
+    air: &[(Air::Birds, 0.6), (Air::Stream, 0.35)],
+    top: (0x2E8CC4, 0.85),
+    horizon: (0xE3EFC4, 1.),
+    below: (0x4C6B3A, 0.55),
+    sun: Vec3::new(-0.42, 0.66, -0.36),
+    disc: 0.9991,
+    sun_col: (0xFFEFB8, 1.1),
+    cloud: (0xFFFDF0, 1.5),
+    cover: 0.5,
+    light: (11000., 0xFFF0C8),
+    fog: 0xBFD6A4,
+    fog_sun: (0xFFF8D3, 0.55),
+    fog_far: 520.,
+    env: 1150.,
+    exposure: 0.12,
+    bloom: 0.13,
+    land: [skin(LEAVES, 0x9A7A50, 0x7C6440, 5.), skin(GRASS, 0x5FA038, 0x3C8030, 4.), skin(ROCK, 0x8D8A70, 0x6C6B56, 11.), skin(MOSS, 0xA8A488, 0x868468, 4.)],
+    grow: (0.5, 1.9, 0.85),
+    way: [skin(MOSS, 0xB4AE92, 0x97937A, 5.), skin(PLANKS, 0xA88460, 0x86664A, 3.4), skin(DIRT, 0x9A7A50, 0x7C6040, 5.), skin(GRASS, 0x5FA038, 0x3C8030, 4.)],
+    blow: 0.75,
+    paint: Paint::None,
+    kerb: Kerb::Stripes(0xA09C84, 0x6F7259),
+    rail: Rail::Wall(0x8F8C76, 0x7C7B64, 0x6F8F42),
+    liquid: Some(Liquid { kind: Fluid::Water, deep: 0x0C3A2C, shallow: 0x3F9A6A }),
+    weather: FIREFLIES,
+    dust: [0.34, 0.25, 0.13],
+    ..look::BASE
+};
+
+pub const TANGLEWOOD: TrackDef = TrackDef {
+    name: "Tanglewood Temple",
+    blurb: "Leap the broken bridge and dodge the guardians' marbles",
+    shoulder: 4.,
+    land: Land::Pools(1.2),
+    look: &LOOK,
+    place: tanglewood,
+    tune: Tune { bpm: 126., root: 55., minor: true, chords: [0., 3., 5., 3., 0., 10., 8., 10.], seed: 118, kick: &[0, 3, 8, 11, 14], lead: Lead::Flute, perc: Perc::Hands, ..BASE_TUNE },
+    path: Path::Points(1.25, &[
+        (0., 0., 8., 8.5, true),
+        (80., 0., 8., 8.5, true),
+        (145., -14., 8., 8., true),
+        (185., -60., 10., 8., true),
+        (172., -115., 13., 8., true),
+        (115., -138., 16., 8., true),
+        (62., -112., 19., 8., true),
+        (40., -58., 21., 8., true),
+        (36., 0., 22., 8., true),
+        (30., 60., 22., 8., true),
+        (-12., 104., 20., 8., true),
+        (-70., 112., 16., 8., true),
+        (-122., 80., 12., 8., true),
+        (-150., 28., 9., 8., true),
+        (-128., -28., 8., 8., true),
+        (-72., -20., 8., 8.5, true),
+    ]),
+    ramps: &[
+        RampDef { at: 0.66, lat: 0., half: FULL, len: 10., h: 2.2 },
+        RampDef { at: 0.205, lat: -0.4, half: 3.2, len: 9., h: 1.8 },
+    ],
+    pads: &[(0.055, 0.), (0.18, -0.4), (0.42, 0.), (0.64, 0.), (0.88, 0.35)],
+    boxes: &[0.11, 0.32, 0.56, 0.8],
+    blocks: &[(0.15, 0.), (0.37, 0.), (0.75, 0.)],
+    movers: &[(0.26, 0.8, 1.0), (0.28, 0.8, 1.3), (0.845, 0.8, 1.1)],
+    gaps: &[(0.6675, 13.)],
+    bridges: &[(0.425, 0.545, 14.), (0.65, 0.7, 16.)],
+    arches: &[0.08, 0.35, 0.6, 0.82],
+    tide: (3., 3.),
+    ..BASE
+};
+
+fn tanglewood(x: &mut Ctx) {
+    let t = x.t;
+    x.landmarks(&["pyramid", "pyramid", "pyramid"], true, 1.5);
+    x.landmarks(&["pyramid"], false, 1.9);
+    x.arches("arch", 1.);
+    for a in t.def().arches {
+        // An avenue of columns and torches leads up to each arch
+        for k in 0..5 {
+            for side in [-1f32, 1.] {
+                let s = a * t.len - 10. - 8. * k as f32;
+                let f = t.frame(s);
+                if f.bridge > 0. {
+                    continue;
+                }
+                let p = t.point(s, side * (f.hw + t.shoulder + 1.7)) - Vec3::Y * 0.5;
+                let broken = x.rng.f() < 0.3;
+                x.place(if k % 2 == 1 { "torch" } else if broken { "pillar1" } else { "pillar0" }, at(p).with_rotation(x.facing(p)));
+            }
+        }
+    }
+    for k in 0..7 {
+        x.prop("guardian", 0.05 + 0.137 * k as f32, if k % 2 == 0 { -1. } else { 1. }, 2.5, 1.1, 0.);
+    }
+    undergrowth(x);
+}
+
+fn undergrowth(x: &mut Ctx) {
+    x.wild(&["jungletree0", "jungletree1"], 260, (5., 95.), (0.8, 1.7));
+    x.wild(&["fern0", "fern1"], 300, (1.7, 26.), (0.8, 1.9));
+    x.wild(&["banana"], 120, (2.6, 40.), (0.9, 1.7));
+    x.wild(&["rock0", "rock1", "rock2"], 90, (1.8, 60.), (0.5, 2.6));
+    let level = x.level();
+    for p in x.spots(70, 6., 60., |p| p.y < level - 0.3) {
+        let p = p.with_y(level + 0.02);
+        x.moving("lotus", at(p), Motion::Bob { base: p, amp: 0.03, rate: 0.8, spin: 0.06 });
+    }
+    x.grass(330, 13., 0.55, (0x2C5E20, 0x9CCB4E), &[0xFF7A3D, 0xF24FA0, 0xFFE14A]);
+}
+
+const SWAMP_LOOK: Look = Look {
+    packs: &["jungle", "swamp"],
+    air: &[(Air::Crickets, 0.6), (Air::Bubbles, 0.25)],
+    top: (0x0A1A30, 0.95),
+    horizon: (0x2E6A5E, 0.8),
+    below: (0x10241E, 0.8),
+    sun: Vec3::new(0.4, 0.5, 0.6),
+    disc: 0.9965,
+    sun_col: (0xD8FFE8, 0.9),
+    cloud: (0x2A4A56, 0.6),
+    stars: 1.4,
+    light: (4400., 0xB8E4E0),
+    fog: 0x1E4A48,
+    fog_sun: (0, 0.),
+    fog_far: 330.,
+    env: 4200.,
+    exposure: 0.3,
+    bloom: 0.26,
+    land: [skin(DIRT, 0x6E5E44, 0x564A38, 5.), skin(MOSS, 0x5E8E4E, 0x3E7048, 4.), skin(ROCK, 0x6A7468, 0x4E5A52, 11.), skin(PLANKS, 0x7E6A50, 0x64523E, 3.4)],
+    grow: (0.3, 1.2, 0.9),
+    way: [skin(DIRT, 0x7E6A4E, 0x66563E, 5.), skin(PLANKS, 0x8E7658, 0x725C44, 3.4), skin(DIRT, 0x54483A, 0x40382E, 5.), skin(MOSS, 0x5E8E4E, 0x3E7048, 4.)],
+    kerb: Kerb::Glow([0.3, 2.4, 2.8], [2.6, 0.5, 2.2]),
+    rail: Rail::Rope(0x5E4E3A, 0xA89A78),
+    liquid: Some(Liquid { kind: Fluid::Goo, deep: 0x123A2A, shallow: 0x3E8A5A }),
+    weather: Weather { rate: 60., ..FIREFLIES },
+    ..LOOK
+};
+
+pub const SWAMP: TrackDef = TrackDef {
+    name: "Firefly Swamp",
+    blurb: "Glowing toadstools to bounce on, and mud that will not let go",
+    path: Path::Corners(1.05, &[
+        (83., -187., 46., 5.),
+        (62., -36., 32., 6.),
+        (204., 21., 46., 8.),
+        (120., 166., 46., 10.),
+        (0., 72., 32., 11.),
+        (-120., 166., 46., 9.),
+        (-204., 21., 46., 6.),
+        (-62., -36., 32., 5.),
+        (-83., -187., 46., 5.),
+    ]),
+    land: Land::Pools(1.4),
+    look: &SWAMP_LOOK,
+    place: swamp,
+    tune: Tune { bpm: 116., root: 50., minor: true, chords: [0., 3., 0., 5., 0., 10., 5., 7.], seed: 119, kick: &[0, 3, 10], bass: &[0, 3, 8, 11], lead: Lead::MusicBox, perc: Perc::Hands, ..BASE_TUNE },
+    tide: (3.2, 3.2),
+    ramps: &[kicker(8.5, 0.4)],
+    blocks: &[(4.5, 0.), (14.5, 0.)],
+    movers: &[(2.5, 0.8, 1.), (10.5, 0.8, 1.1)],
+    machines: &[machine(6.35, -0.45, Act::Spring, 1., 0.), machine(6.65, 0.45, Act::Spring, 1., 0.), machine(12.2, 0., Act::Spring, 1., 0.), machine(16.6, 0.45, Act::Spring, 1., 0.)],
+    zones: &[zone(4.65, 4.95, (-1., 0.1), Does::Bog(0.6)), zone(10.1, 10.4, (-0.1, 1.), Does::Bog(0.6)), zone(16.2, 16.8, (-1., 0.3), Does::Bog(0.62))],
+    gaps: &[(12.45, 10.)],
+    bridges: &[(12.3, 12.85, 6.)],
+    surf: &[(12.2, 13., 1), (17.4, 0.9, 1), (4.6, 5., 2), (10., 10.5, 2), (16.1, 16.9, 2)],
+    ..BASE
+};
+
+fn swamp(x: &mut Ctx) {
+    let level = x.level();
+    x.landmarks(&["pyramid"], false, 1.5);
+    x.row(&["hut"], (17., 1.8), 24., 0., 4., 1.1);
+    x.street("torch", (0., 18.), 36., Some(([0.5, 1., 0.75], 1_700_000.)));
+    x.strings((17.2, 0.8), 22., &[0x9FF0C0, 0xFFD27A, 0xB0A0FF], 2.8);
+    x.row(&["shroom0", "shroom1", "shroom2"], (0.1, 17.9), 14., 0., 1.4, 1.);
+    x.wild(&["shroom0", "shroom1", "shroom2"], 190, (2.4, 55.), (0.6, 2.4));
+    x.wild(&["cypress"], 190, (5., 85.), (0.9, 1.7));
+    for (k, p) in x.spots(170, 5., 60., |p| p.y < level - 0.3).into_iter().enumerate() {
+        let p = p.with_y(level + 0.02);
+        if k % 4 == 0 {
+            x.moving("frog", at(p), Motion::Bob { base: p, amp: 0.04, rate: 0.9, spin: 0. });
+        } else if k % 4 == 1 {
+            x.moving("lotus", at(p), Motion::Bob { base: p, amp: 0.03, rate: 0.8, spin: 0.06 });
+        } else {
+            let q = turned(x.rng.range(0., TAU));
+            x.place(if k % 4 == 2 { "reeds" } else { "cypress" }, at(p - Vec3::Y * 0.3).with_rotation(q));
+        }
+    }
+    x.wild(&["fern0", "fern1"], 200, (1.7, 26.), (0.8, 1.7));
+    x.wild(&["rock0", "rock1"], 60, (1.8, 60.), (0.5, 2.));
+    x.grass(260, 13., 0.55, (0x1E4A34, 0x6EA868), &[0x7FF0FF, 0xFF9FE0]);
+}

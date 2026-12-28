@@ -91,3 +91,28 @@ pub fn scale_col(c: [f32; 4], k: f32) -> [f32; 4] {
 pub fn mix_col(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
     std::array::from_fn(|i| mix(a[i], b[i], t))
 }
+
+/// Compute `f(0..n)` across all cores, in order.
+pub fn par<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    let cores = std::thread::available_parallelism().map_or(1, |c| c.get());
+    let size = n.div_ceil(cores).max(1);
+    if n < 8 || cores == 1 {
+        return (0..n).map(f).collect();
+    }
+    let f = &f;
+    std::thread::scope(|s| {
+        let jobs: Vec<_> = (0..n.div_ceil(size))
+            .map(|k| s.spawn(move || (k * size..((k + 1) * size).min(n)).map(f).collect::<Vec<T>>()))
+            .collect();
+        jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()
+    })
+}
+/// Assign only when different, so change detection stays quiet.
+pub fn put<T: PartialEq>(a: &mut Mut<T>, v: T)
+where
+    T: 'static,
+{
+    if **a != v {
+        **a = v;
+    }
+}

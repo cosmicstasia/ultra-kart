@@ -2,134 +2,255 @@
 use crate::util::*;
 use bevy::prelude::*;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Theme {
-    Coast,
-    Canyon,
-    Neon,
+/// Control point: x, z, height, half-width, has guard rail.
+pub type Cp = (f32, f32, f32, f32, bool);
+
+/// A corner on the map: x, z, how wide it is rounded in metres, and height.
+pub type Corner = (f32, f32, f32, f32);
+
+/// One piece of a lap, once its corners are rounded.
+#[derive(Clone, Copy, Debug)]
+enum Seg {
+    /// Straight on: metres, and the height it ends at.
+    S(f32, f32),
+    /// A bend: radius, radians (right is positive), and the height it ends at.
+    C(f32, f32, f32),
 }
 
-/// Control point: x, z, height, half-width, has guard rail.
-type Cp = (f32, f32, f32, f32, bool);
+/// The line a track follows.
+#[derive(Clone, Copy)]
+pub enum Path {
+    /// Control points to curve through, and a scale for x and z.
+    Points(f32, &'static [Cp]),
+    /// Corners joined by straights, and a scale for x and z. The lap starts halfway between the last
+    /// corner and the first. An `at` then counts pieces: 0 is the run to the first corner, 1 that
+    /// corner, 2 the next straight, so 4.5 is halfway from the second corner to the third.
+    Corners(f32, &'static [Corner]),
+}
 
-/// Fractions (`at`) are 0..1 around the lap; `lat` is -1..1 across the road.
+/// Places (`at`) are 0..1 around the lap, or count segments on a `Path::Corners`;
+/// `lat` is -1..1 across the road.
 #[derive(Clone, Copy)]
 pub struct RampDef {
     pub at: f32,
     pub lat: f32,
+    /// Half-width in metres. FULL spans the whole road.
     pub half: f32,
     pub len: f32,
     pub h: f32,
+}
+pub const FULL: f32 = 99.;
+/// The usual ramps: into a flight, over a gap, and a small one to one side for tricks.
+pub const fn launch(at: f32) -> RampDef {
+    RampDef { at, lat: 0., half: FULL, len: 11., h: 2.6 }
+}
+pub const fn jump(at: f32) -> RampDef {
+    RampDef { at, lat: 0., half: FULL, len: 10., h: 2.2 }
+}
+pub const fn kicker(at: f32, lat: f32) -> RampDef {
+    RampDef { at, lat, half: 3., len: 9., h: 1.8 }
+}
+
+/// Something rolling from side to side: place, reach across the road, and speed.
+pub type Mover = (f32, f32, f32);
+
+/// A stretch whose lower ground the tide covers.
+#[derive(Clone, Copy)]
+pub struct Tidal {
+    pub from: f32,
+    pub to: f32,
+    pub kind: Low,
+    /// How far the low ground sits beneath the road.
+    pub drop: f32,
+}
+#[derive(Clone, Copy, PartialEq)]
+pub enum Low {
+    /// Split by a wall: high on the left, low on the right.
+    Right,
+    /// A raised causeway with low ground on both sides.
+    Sides,
+}
+/// Half the thickness of the wall in a split road, and where it stands.
+pub const WALL: f32 = 1.1;
+pub const WALL_AT: f32 = 0.8;
+
+/// A stretch of road that does something to whoever is on it: from, to, and which part across.
+#[derive(Clone, Copy)]
+pub struct Zone {
+    pub from: f32,
+    pub to: f32,
+    pub lat: (f32, f32),
+    pub does: Does,
+}
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Does {
+    /// Carries karts along at this many metres a second, or against them if negative.
+    Belt(f32),
+    /// Gusts from the left (positive) or right, in metres a second of push.
+    Wind(f32),
+    /// Drags top speed down to this share, unless boosting.
+    Bog(f32),
+}
+pub const fn zone(from: f32, to: f32, lat: (f32, f32), does: Does) -> Zone {
+    Zone { from, to, lat, does }
+}
+
+/// Something that acts on a beat, so it can be learned.
+#[derive(Clone, Copy)]
+pub struct MachineDef {
+    pub at: f32,
+    pub lat: f32,
+    pub act: Act,
+    /// Seconds between turns, and how far through one it starts, 0..1.
+    pub every: f32,
+    pub phase: f32,
+}
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Act {
+    /// A block that slams down and blocks the way until it lifts. Half-width in metres.
+    Stomp(f32),
+    /// A jet that throws karts into the air, tricks and all.
+    Vent,
+    /// A jet that spins them out.
+    Flame,
+    /// Strikes from above after a warning on the road.
+    Bolt,
+    /// Always ready to bounce.
+    Spring,
+    /// Something long that crosses the road from left to right.
+    Cross,
+}
+pub const fn machine(at: f32, lat: f32, act: Act, every: f32, phase: f32) -> MachineDef {
+    MachineDef { at, lat, act, every, phase }
+}
+/// How far a stomping block lifts.
+pub const STOMP_UP: f32 = 7.5;
+/// How a machine stands at one moment.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Beat {
+    /// 0 at rest to 1 fully down, blowing or striking.
+    pub on: f32,
+    /// Building up to it, 0..1.
+    pub warn: f32,
+    /// Dangerous to touch.
+    pub live: bool,
+    /// Metres across the road, for what crosses it.
+    pub lat: f32,
+}
+pub const VENT_R: f32 = 2.3;
+pub const SPRING_R: f32 = 2.2;
+/// Half the length of what crosses, and half its width along the road.
+pub const CROSS: (f32, f32) = (9., 1.7);
+
+/// The lie of the land beside the road.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Land {
+    /// Hills inland, falling to a sea outside the lap. `cliffs` is the road height where they start.
+    Coast { cliffs: f32 },
+    /// Stepped mesas this high.
+    Mesas(f32),
+    /// Ridged peaks this high.
+    Ridges(f32),
+    /// Hummocks around pools at this level, with hills on the horizon.
+    Pools(f32),
+    /// Soft hills: height inside the lap, and outside it.
+    Hills(f32, f32),
+    /// Long dunes this high.
+    Dunes(f32),
+    /// Every road on its own islands, above a sea bed this deep.
+    Islands(f32),
+    /// Craters, with a rim of mountains this high.
+    Craters(f32),
+    /// Jagged walls close to the road, this high.
+    Gorge(f32),
+    /// Level ground, as in a town or hall.
+    Flat,
+    /// Nothing at all below.
+    Void,
 }
 
 pub struct TrackDef {
     pub name: &'static str,
     pub blurb: &'static str,
-    pub theme: Theme,
-    pub scale: f32,
+    pub path: Path,
+    pub land: Land,
+    /// How it looks, and what is built beside it.
+    pub look: &'static crate::look::Look,
+    pub place: fn(&mut crate::ctx::Ctx),
+    pub tune: crate::audio::Tune,
+    /// Half-width of a `Path::Corners`, and stretches that differ: from, to, half-width.
+    pub width: f32,
+    pub widths: &'static [(f32, f32, f32)],
+    /// Stretches without a guard rail.
+    pub open: &'static [(f32, f32)],
     pub shoulder: f32,
-    pub cps: &'static [Cp],
+    /// How hard bends are banked.
+    pub steep: f32,
+    /// Share of normal gravity.
+    pub gravity: f32,
     pub ramps: &'static [RampDef],
+    /// Left empty, sensible places are found for these three.
     pub pads: &'static [(f32, f32)],
     pub boxes: &'static [f32],
+    /// Solid ornaments standing in the road.
+    pub blocks: &'static [(f32, f32)],
+    pub movers: &'static [Mover],
+    pub machines: &'static [MachineDef],
+    pub zones: &'static [Zone],
+    /// Missing road: where, and how many metres.
+    pub gaps: &'static [(f32, f32)],
+    /// Flights: the glider ramp they leave from, and where the road picks up again.
+    pub glides: &'static [(f32, f32)],
+    /// Boost hoops hung along a flight: where, how far across, and metres above the usual line.
+    pub hoops: &'static [(f32, f32, f32)],
+    /// Slippery stretches, from and to.
+    pub ice: &'static [(f32, f32)],
+    /// Raised decks: from, to, and the drop beneath in metres.
+    pub bridges: &'static [(f32, f32, f32)],
+    /// Set-piece arches over the road.
+    pub arches: &'static [f32],
+    /// Stretches of road laid with the look's second (1) or third (2) surface, and paved stretches with towns beside them.
+    pub surf: &'static [(f32, f32, u8)],
+    pub paved: &'static [(f32, f32)],
+    pub tidal: &'static [Tidal],
+    /// Level of the look's liquid at low and high tide.
+    pub tide: (f32, f32),
 }
+/// What a track has unless it says otherwise.
+pub const BASE: TrackDef = TrackDef {
+    name: "",
+    blurb: "",
+    path: Path::Corners(1., &[]),
+    land: Land::Flat,
+    look: &crate::look::BASE,
+    place: |_| {},
+    tune: crate::audio::BASE_TUNE,
+    width: 8.5,
+    widths: &[],
+    open: &[],
+    shoulder: 4.,
+    steep: 5.,
+    gravity: 1.,
+    ramps: &[],
+    pads: &[],
+    boxes: &[],
+    blocks: &[],
+    movers: &[],
+    machines: &[],
+    zones: &[],
+    gaps: &[],
+    glides: &[],
+    hoops: &[],
+    ice: &[],
+    bridges: &[],
+    arches: &[],
+    surf: &[],
+    paved: &[],
+    tidal: &[],
+    tide: (0., 0.),
+};
 
-pub static TRACKS: [TrackDef; 3] = [
-    TrackDef {
-        name: "Coral Coast",
-        blurb: "Sun, sand and sweeping cliffside bends",
-        theme: Theme::Coast,
-        scale: 1.25,
-        shoulder: 5.,
-        cps: &[
-            (-60., 0., 4., 8.5, true),
-            (0., 0., 4., 8.5, true),
-            (70., 0., 4., 8.5, true),
-            (140., -8., 5., 8., true),
-            (190., -45., 7., 8., true),
-            (195., -100., 10., 8., true),
-            (155., -135., 13., 7.5, true),
-            (100., -125., 14., 7.5, true),
-            (60., -95., 13., 7.5, true),
-            (15., -90., 11., 8., true),
-            (-20., -125., 9., 8., true),
-            (-25., -180., 8., 8., true),
-            (-65., -215., 7., 8., true),
-            (-125., -205., 5., 8., true),
-            (-150., -160., 4., 8., true),
-            (-130., -110., 4., 8., true),
-            (-152., -62., 4., 8.5, true),
-            (-122., -14., 4., 8.5, true),
-        ],
-        ramps: &[
-            RampDef { at: 0.63, lat: 0.45, half: 3.2, len: 9., h: 1.9 },
-            RampDef { at: 0.115, lat: -0.5, half: 3., len: 9., h: 1.7 },
-        ],
-        pads: &[(0.09, 0.4), (0.44, -0.4), (0.565, 0.), (0.9, 0.5)],
-        boxes: &[0.14, 0.4, 0.6, 0.83],
-    },
-    TrackDef {
-        name: "Ember Canyon",
-        blurb: "Sunset slides between towering red mesas",
-        theme: Theme::Canyon,
-        scale: 1.25,
-        shoulder: 4.,
-        cps: &[
-            (0., 0., 8., 8.5, true),
-            (80., 5., 8., 8.5, true),
-            (145., 30., 10., 8., true),
-            (172., 82., 14., 8., true),
-            (135., 126., 18., 8., true),
-            (75., 120., 20., 7.5, true),
-            (25., 90., 18., 7.5, true),
-            (-28., 90., 14., 8., true),
-            (-50., 135., 10., 8., true),
-            (-22., 185., 8., 8., true),
-            (-55., 228., 8., 8., true),
-            (-122., 225., 10., 8., true),
-            (-152., 172., 14., 7.5, true),
-            (-122., 116., 16., 7.5, true),
-            (-150., 62., 12., 8., true),
-            (-132., 12., 9., 8., true),
-            (-70., -6., 8., 8.5, true),
-        ],
-        ramps: &[
-            RampDef { at: 0.40, lat: 0., half: 4.5, len: 10., h: 2.2 },
-            RampDef { at: 0.945, lat: -0.45, half: 3., len: 9., h: 1.8 },
-        ],
-        pads: &[(0.05, -0.4), (0.27, 0.35), (0.385, 0.), (0.65, 0.4), (0.8, -0.3)],
-        boxes: &[0.1, 0.33, 0.55, 0.77],
-    },
-    TrackDef {
-        name: "Neon Skyway",
-        blurb: "Midnight in the clouds. Mind the gaps in the rail",
-        theme: Theme::Neon,
-        scale: 1.35,
-        shoulder: 0.,
-        cps: &[
-            (0., 0., 20., 9., true),
-            (90., 0., 20., 9., true),
-            (160., 20., 22., 9., true),
-            (190., 80., 26., 8.5, true),
-            (150., 130., 30., 8.5, true),
-            (82., 122., 33., 8.5, false),
-            (32., 72., 36., 8.5, false),
-            (8., 0., 38., 8., true),
-            (-10., -70., 37., 8., true),
-            (-60., -112., 34., 8.5, true),
-            (-130., -102., 30., 8.5, true),
-            (-168., -46., 26., 8.5, true),
-            (-142., 8., 22., 8.5, false),
-            (-75., 6., 20., 9., true),
-        ],
-        ramps: &[
-            RampDef { at: 0.40, lat: 0., half: 4., len: 10., h: 2.2 },
-            RampDef { at: 0.92, lat: 0.45, half: 3., len: 9., h: 1.8 },
-        ],
-        pads: &[(0.07, 0.4), (0.24, -0.45), (0.385, 0.), (0.53, 0.), (0.545, 0.), (0.88, -0.4)],
-        boxes: &[0.12, 0.34, 0.6, 0.85],
-    },
-];
+pub use crate::tracks::TRACKS;
 
 pub const DS: f32 = 1.5;
 
@@ -145,7 +266,6 @@ pub struct Ramp {
 #[derive(Resource, Clone)]
 pub struct Track {
     pub index: usize,
-    pub theme: Theme,
     pub shoulder: f32,
     pub n: usize,
     pub ds: f32,
@@ -165,7 +285,43 @@ pub struct Track {
     /// s, lateral metres
     pub pads: Vec<(f32, f32)>,
     pub boxes: Vec<f32>,
+    /// s, lateral metres
+    pub blocks: Vec<(f32, f32)>,
+    /// s, reach in metres, rate
+    pub movers: Vec<Mover>,
+    pub machines: Vec<Machine>,
+    /// From and to in metres, and across the road in metres.
+    pub zones: Vec<Zone>,
+    pub gap: Vec<bool>,
+    /// Where each flight starts, and its length in metres.
+    pub glides: Vec<(f32, f32)>,
+    /// s, lateral metres, and metres above the usual line
+    pub hoops: Vec<(f32, f32, f32)>,
+    pub ice: Vec<bool>,
+    /// Depth below the deck, or 0 on solid ground.
+    pub bridge: Vec<f32>,
+    pub tidal: Vec<Tidal>,
+    /// From and to in metres, and which surface.
+    pub surf: Vec<(f32, f32, u8)>,
+    pub paved: Vec<(f32, f32)>,
+    pub gravity: f32,
+    /// Where each segment of a `Path::Corners` starts, as a fraction of the lap.
+    pub starts: Vec<f32>,
 }
+#[derive(Clone, Copy)]
+pub struct Machine {
+    pub s: f32,
+    /// Lateral metres.
+    pub d: f32,
+    pub act: Act,
+    pub every: f32,
+    pub phase: f32,
+}
+/// Size of a road block and of a rolling hazard.
+pub const BLOCK_R: f32 = 2.3;
+pub const MOVER_R: f32 = 1.3;
+/// Radius of a boost hoop.
+pub const HOOP_R: f32 = 3.1;
 
 #[derive(Clone, Copy)]
 pub struct Frame {
@@ -178,6 +334,12 @@ pub struct Frame {
     pub grade: f32,
     pub rail: bool,
     pub line: f32,
+    pub bridge: f32,
+}
+
+/// Wind strength over time, -0.3 to 1: a swell with a lull to it.
+pub fn gust(clock: f32) -> f32 {
+    (0.35 + 0.65 * (clock * 1.05).sin()).max(-0.3)
 }
 
 fn right_of(t: Vec3) -> Vec3 {
@@ -191,25 +353,173 @@ fn blur(v: &[f32], r: usize) -> Vec<f32> {
         .collect()
 }
 
+/// Whether fraction `x` lies in a stretch, which may run over the finish line.
+fn within(x: f32, a: f32, b: f32) -> bool {
+    if a <= b { (a..b).contains(&x) } else { x >= a || x < b }
+}
+
+/// Points along a line, closely spaced: place, half-width and rail.
+struct Line {
+    pts: Vec<(Vec4, bool)>,
+    /// Where each segment starts, as a fraction of the lap.
+    starts: Vec<f32>,
+}
+
+/// Catmull-Rom through control points.
+fn curve(scale: f32, cps: &[Cp]) -> Line {
+    let m = cps.len();
+    let p = |i: usize| {
+        let c = cps[i % m];
+        Vec4::new(c.0 * scale, c.2, c.1 * scale, c.3)
+    };
+    let mut pts = vec![];
+    for i in 0..m {
+        let (a, b, c, e) = (p(i + m - 1), p(i), p(i + 1), p(i + 2));
+        for k in 0..64 {
+            let t = k as f32 / 64.;
+            let v = 0.5 * (2. * b + (c - a) * t + (2. * a - 5. * b + 4. * c - e) * t * t + (3. * b - a - 3. * c + e) * t * t * t);
+            pts.push((v, cps[i].4));
+        }
+    }
+    Line { pts, starts: vec![] }
+}
+
+/// The straights and bends between corners.
+fn round_off(scale: f32, corners: &[Corner]) -> Vec<Seg> {
+    let n = corners.len();
+    let p = |i: usize| Vec2::new(corners[i % n].0, corners[i % n].1) * scale;
+    // How far each bend turns, and how much of the straights it uses up
+    let bend: Vec<(f32, f32)> = (0..n)
+        .map(|i| {
+            let a = (p(i) - p(i + n - 1)).angle_to(p(i + 1) - p(i));
+            (a, corners[i].2 * (a.abs() / 2.).tan())
+        })
+        .collect();
+    let first = p(n - 1).distance(p(0)) / 2.;
+    let mut out = vec![];
+    for i in 0..n {
+        let run = if i == 0 { first } else { p(i - 1).distance(p(i)) - bend[i - 1].1 };
+        out.push(Seg::S((run - bend[i].1).max(6.), corners[i].3));
+        out.push(Seg::C(corners[i].2, bend[i].0, corners[i].3));
+    }
+    out.push(Seg::S((first - bend[n - 1].1).max(6.), (corners[n - 1].3 + corners[0].3) / 2.));
+    out
+}
+
+/// Follow straights and bends, easing in and out and stretching the straights until the ends meet.
+fn turns(segs: &[Seg], d: &TrackDef) -> Line {
+    let turn: f32 = segs.iter().map(|s| if let Seg::C(_, a, _) = s { *a } else { 0. }).sum();
+    let mut lens: Vec<f32> = segs.iter().map(|s| match *s { Seg::S(l, _) => l, Seg::C(r, a, _) => r * a.abs() }).collect();
+    let mut starts = vec![];
+    let mut line: Vec<Vec2> = vec![];
+    for round in 0..12 {
+        let total: f32 = lens.iter().sum();
+        let n = total.round().max(8.) as usize;
+        let step = total / n as f32;
+        // Heading at every metre, eased in and out of the bends
+        let mut head = Vec::with_capacity(n);
+        let (mut k, mut from, mut base) = (0, 0., 0.);
+        starts = vec![0.];
+        for i in 0..n {
+            let s = (i as f32 + 0.5) * step;
+            while k + 1 < segs.len() && s > from + lens[k] {
+                from += lens[k];
+                starts.push(from / total);
+                if let Seg::C(_, a, _) = segs[k] {
+                    base += a;
+                }
+                k += 1;
+            }
+            head.push(base + if let Seg::C(_, a, _) = segs[k] { a * (s - from) / lens[k] } else { 0. });
+        }
+        const EASE: usize = 9;
+        let soft: Vec<f32> = (0..n)
+            .map(|i| {
+                (0..=2 * EASE)
+                    .map(|j| {
+                        let q = i as isize + j as isize - EASE as isize;
+                        head[q.rem_euclid(n as isize) as usize] + turn * q.div_euclid(n as isize) as f32
+                    })
+                    .sum::<f32>()
+                    / (2 * EASE + 1) as f32
+            })
+            .collect();
+        let mut p = Vec2::ZERO;
+        line = soft
+            .iter()
+            .map(|h| {
+                let q = p;
+                p += Vec2::from_angle(*h) * step;
+                q
+            })
+            .collect();
+        if round == 11 || p.length() < 0.05 {
+            // Share out whatever is left
+            for (i, q) in line.iter_mut().enumerate() {
+                *q -= p * i as f32 / n as f32;
+            }
+            break;
+        }
+        // The smallest stretch of the straights, in proportion to their length, that closes the gap
+        let mut heading = 0f32;
+        let mut dirs = vec![];
+        for s in segs {
+            dirs.push(if let Seg::S(..) = s { Vec2::from_angle(heading) } else { Vec2::ZERO });
+            if let Seg::C(_, a, _) = s {
+                heading += a;
+            }
+        }
+        let m = dirs.iter().zip(&lens).fold(Mat2::ZERO, |m, (d, l)| m + Mat2::from_cols(*d * d.x, *d * d.y) * *l);
+        let k = m.inverse() * -p;
+        for (l, d) in lens.iter_mut().zip(&dirs) {
+            if *d != Vec2::ZERO {
+                *l = (*l * (1. + d.dot(k)).max(0.3)).max(6.);
+            }
+        }
+    }
+    starts.resize(segs.len(), 1.);
+    let n = line.len();
+    let at = |a: f32| place(&starts, a);
+    // Heights are given at the end of each segment
+    let ends: Vec<f32> = segs.iter().map(|s| match *s { Seg::S(_, y) => y, Seg::C(_, _, y) => y }).collect();
+    let high: Vec<f32> = (0..n)
+        .map(|i| {
+            let x = i as f32 / n as f32;
+            let k = starts.iter().rposition(|a| *a <= x).unwrap();
+            let to = starts.get(k + 1).copied().unwrap_or(1.);
+            mix(ends[(k + ends.len() - 1) % ends.len()], ends[k], (x - starts[k]) / (to - starts[k]).max(1e-5))
+        })
+        .collect();
+    let high = blur(&blur(&high, 10), 7);
+    let wide: Vec<f32> = (0..n)
+        .map(|i| d.widths.iter().find(|w| within(i as f32 / n as f32, at(w.0), at(w.1))).map_or(d.width, |w| w.2))
+        .collect();
+    let wide = blur(&wide, 12);
+    let pts = (0..n)
+        .map(|i| {
+            let open = d.open.iter().any(|o| within(i as f32 / n as f32, at(o.0), at(o.1)));
+            (Vec4::new(line[i].x, high[i], line[i].y, wide[i]), !open)
+        })
+        .collect();
+    Line { pts, starts }
+}
+
+/// Turn an `at` that counts segments into a fraction of the lap.
+fn place(starts: &[f32], at: f32) -> f32 {
+    if starts.is_empty() {
+        return at;
+    }
+    let k = (at.max(0.) as usize).min(starts.len() - 1);
+    mix(starts[k], starts.get(k + 1).copied().unwrap_or(1.), at - k as f32).rem_euclid(1.)
+}
+
 impl Track {
     pub fn new(index: usize) -> Self {
         let d = &TRACKS[index];
-        let m = d.cps.len();
-        let p = |i: usize| {
-            let c = d.cps[i % m];
-            Vec4::new(c.0 * d.scale, c.2, c.1 * d.scale, c.3)
+        let Line { pts: mut dense, starts } = match d.path {
+            Path::Points(k, cps) => curve(k, cps),
+            Path::Corners(k, c) => turns(&round_off(k, c), d),
         };
-        // Dense Catmull-Rom, then resample evenly.
-        let mut dense: Vec<(Vec4, bool)> = vec![];
-        for i in 0..m {
-            let (a, b, c, e) = (p(i + m - 1), p(i), p(i + 1), p(i + 2));
-            for k in 0..64 {
-                let t = k as f32 / 64.;
-                let v = 0.5
-                    * (2. * b + (c - a) * t + (2. * a - 5. * b + 4. * c - e) * t * t + (3. * b - a - 3. * c + e) * t * t * t);
-                dense.push((v, d.cps[i].4));
-            }
-        }
         dense.push(dense[0]);
         let mut cum = vec![0.];
         for w in dense.windows(2) {
@@ -242,27 +552,106 @@ impl Track {
                 .collect::<Vec<_>>(),
             4,
         );
-        let steep = if d.theme == Theme::Neon { 9. } else { 5. };
-        let bank = blur(&curv.iter().map(|c| (-c * steep).clamp(-0.26, 0.26)).collect::<Vec<_>>(), 6);
+        // From here on, places are fractions of the lap
+        let w = |a: f32| place(&starts, a);
+        let tidal: Vec<Tidal> = d.tidal.iter().map(|t| Tidal { from: w(t.from), to: w(t.to), ..*t }).collect();
+        // Split and tidal stretches lie flat, so the water meets them evenly
+        let flat = |i: usize| tidal.iter().any(|w| (w.from - 0.02..w.to + 0.02).contains(&(i as f32 / n as f32)));
+        let bank = blur(&(0..n).map(|i| if flat(i) { 0. } else { (-curv[i] * d.steep).clamp(-0.26, 0.26) }).collect::<Vec<_>>(), 6);
         let line = blur(
-            &(0..n).map(|i| (curv[i] * 40.).clamp(-1., 1.) * hw[i] * 0.55).collect::<Vec<_>>(),
+            &(0..n).map(|i| if flat(i) { 0. } else { (curv[i] * 40.).clamp(-1., 1.) * hw[i] * 0.55 }).collect::<Vec<_>>(),
             10,
         );
         let at = |f: f32| (f * n as f32) as usize % n;
+        // Flights and gaps bring their own ramps unless they are given one
+        let mut ramps: Vec<RampDef> = d.ramps.iter().map(|r| RampDef { at: w(r.at), ..*r }).collect();
+        let near = |ramps: &[RampDef], f: f32| ramps.iter().any(|r| (r.at - f).abs() * len < 16. && r.half > 50.);
+        let flights: Vec<(f32, f32)> = d.glides.iter().map(|g| (w(g.0), w(g.1))).collect();
+        for g in &flights {
+            if !near(&ramps, g.0) {
+                ramps.push(launch(g.0));
+            }
+        }
+        let gaps: Vec<(f32, f32)> = d.gaps.iter().map(|g| (w(g.0), g.1)).collect();
+        for g in &gaps {
+            if !near(&ramps, g.0) {
+                ramps.push(jump(g.0));
+            }
+        }
+        let end = |r: &RampDef| r.at + (r.len + 0.6) / len;
+        let last = |a: f32| ramps.iter().filter(|r| r.half > 50.).map(end).min_by(|x, y| (x - a).abs().total_cmp(&(y - a).abs())).unwrap();
+        let glides: Vec<(f32, f32)> = flights.iter().map(|&(a, b)| (last(a), b)).collect();
+        let spans = |v: &[(f32, f32)]| -> Vec<bool> { (0..n).map(|i| v.iter().any(|r| within(i as f32 / n as f32, r.0, r.1))).collect() };
+        // A gap opens where its ramp ends
+        let gap = spans(&gaps.iter().map(|&(f, m)| (last(f), last(f) + m / len)).chain(glides.iter().copied()).collect::<Vec<_>>());
+        let bridges: Vec<(f32, f32, f32)> = d.bridges.iter().map(|b| (w(b.0), w(b.1), b.2)).collect();
+        let hoops = if d.hoops.is_empty() {
+            glides.iter().flat_map(|&(a, b)| [(0.27, -0.7, 0.4), (0.44, 0.75, 1.8), (0.62, -0.5, -1.), (0.79, 0.3, 0.)].map(|h| (mix(a, b, h.0), h.1, h.2))).collect()
+        } else {
+            d.hoops.iter().map(|h| (w(h.0), h.1, h.2)).collect::<Vec<_>>()
+        };
+        let machines: Vec<Machine> = d.machines.iter().map(|m| Machine { s: w(m.at) * len, d: m.lat * hw[at(w(m.at))], act: m.act, every: m.every, phase: m.phase }).collect();
+        let blocks: Vec<(f32, f32)> = d.blocks.iter().map(|&(f, l)| (w(f) * len, l * hw[at(w(f))])).collect();
+        let movers: Vec<Mover> = d.movers.iter().map(|&(f, a, r)| (w(f) * len, a * hw[at(w(f))], r)).collect();
+        // Look for a straight, empty bit of road near where one is wanted
+        let mut taken: Vec<f32> = ramps.iter().map(|r| r.at * len + 6.).chain(blocks.iter().map(|b| b.0)).chain(movers.iter().map(|b| b.0)).chain(machines.iter().map(|b| b.s)).collect();
+        let gap_ = &gap;
+        let curv_ = &curv;
+        let mut seek = |want: f32, clear: f32| -> f32 {
+            let round = |a: f32, b: f32| ((b - a + len / 2.).rem_euclid(len) - len / 2.).abs();
+            let good = |s: f32| {
+                let i = at(s / len);
+                (0..14).all(|k| !gap_[(i + n + k - 7) % n]) && curv_[i].abs() < 0.012 && round(s, 0.) > 22. && taken.iter().all(|t| round(*t, s) > clear)
+            };
+            let s = (0..160).map(|k| (want * len + if k % 2 == 0 { 2. } else { -2. } * (k / 2) as f32).rem_euclid(len)).find(|s| good(*s)).unwrap_or(want * len);
+            taken.push(s);
+            s
+        };
+        let mut boxes: Vec<f32> = if d.boxes.is_empty() { [0.12, 0.36, 0.61, 0.85].map(|f| seek(f, 20.)).to_vec() } else { d.boxes.iter().map(|f| w(*f) * len).collect() };
+        if d.boxes.is_empty() {
+            // Something to fly for as well
+            boxes.extend(glides.iter().map(|g| mix(g.0, g.1, 0.53) * len));
+        }
+        let mut pads: Vec<(f32, f32)> = if d.pads.is_empty() {
+            [(0.06, 0.4), (0.25, -0.4), (0.48, 0.35), (0.72, -0.35), (0.93, 0.4)].map(|(f, l)| (seek(f, 14.), l)).map(|(s, l)| (s, l * hw[at(s / len)])).to_vec()
+        } else {
+            d.pads.iter().map(|&(f, l)| (w(f) * len, l * hw[at(w(f))])).collect()
+        };
+        if d.pads.is_empty() {
+            pads.extend(flights.iter().map(|g| (g.0 * len - 19., 0.)));
+        }
         Self {
             index,
-            theme: d.theme,
             shoulder: d.shoulder,
             n,
             ds,
             len,
-            ramps: d
-                .ramps
+            ramps: ramps
                 .iter()
-                .map(|r| Ramp { s: r.at * len, lat: r.lat * hw[at(r.at)], half: r.half, len: r.len, h: r.h })
+                .map(|r| Ramp { s: r.at * len, lat: r.lat * hw[at(r.at)], half: r.half.min(hw[at(r.at)] + d.shoulder), len: r.len, h: r.h })
                 .collect(),
-            pads: d.pads.iter().map(|&(f, l)| (f * len, l * hw[at(f)])).collect(),
-            boxes: d.boxes.iter().map(|f| f * len).collect(),
+            pads,
+            boxes,
+            blocks,
+            movers,
+            machines,
+            zones: d.zones.iter().map(|z| { let h = hw[at(w(z.from))]; Zone { from: w(z.from) * len, to: w(z.to) * len, lat: (z.lat.0 * h, z.lat.1 * h), does: z.does } }).collect(),
+            gap,
+            hoops: hoops.iter().map(|&(f, l, y)| (f * len, l * hw[at(f)], y)).collect(),
+            glides: glides.iter().map(|&(a, b)| (a * len, (b - a) * len)).collect(),
+            ice: spans(&d.ice.iter().map(|r| (w(r.0), w(r.1))).collect::<Vec<_>>()),
+            bridge: (0..n)
+                .map(|i| {
+                    let x = i as f32 / n as f32;
+                    let under = flights.iter().find(|g| within(x, g.0 - 0.0005, g.1 + 0.0015)).map_or(0., |_| 24.);
+                    bridges.iter().find(|b| within(x, b.0, b.1)).map_or(under, |b| b.2)
+                })
+                .collect(),
+            surf: d.surf.iter().map(|z| (w(z.0) * len, w(z.1) * len, z.2)).collect(),
+            paved: d.paved.iter().map(|z| (w(z.0) * len, if z.1 - z.0 == 1. { w(z.0) + 1. } else { w(z.1) } * len)).collect(),
+            gravity: d.gravity,
+            tidal,
+            starts,
             pos,
             tan,
             hw,
@@ -275,6 +664,107 @@ impl Track {
 
     pub fn def(&self) -> &'static TrackDef {
         &TRACKS[self.index]
+    }
+    /// The lap fraction of an `at`, which may count segments.
+    pub fn frac(&self, at: f32) -> f32 {
+        place(&self.starts, at)
+    }
+    /// How an `at` would be written for this fraction of the lap.
+    pub fn to_at(&self, frac: f32) -> f32 {
+        let x = frac.rem_euclid(1.);
+        let Some(k) = self.starts.iter().rposition(|a| *a <= x) else { return x };
+        let end = self.starts.get(k + 1).copied().unwrap_or(1.);
+        k as f32 + (x - self.starts[k]) / (end - self.starts[k]).max(1e-5)
+    }
+    /// 1 within a stretch given in metres, easing to 0 across its ends.
+    fn span(&self, s: f32, a: f32, b: f32) -> f32 {
+        if b - a >= self.len - 0.1 {
+            return 1.;
+        }
+        let (l, x) = ((b - a).rem_euclid(self.len), (s - a).rem_euclid(self.len));
+        smooth(-4., 4., if x < l { x.min(l - x) } else { -(x - l).min(self.len - x) })
+    }
+    /// How paved the ground beside the road is.
+    pub fn paved(&self, s: f32) -> f32 {
+        self.paved.iter().fold(0., |k, z| k.max(self.span(s, z.0, z.1)))
+    }
+    /// What the road is made of: shares of the look's first three surfaces. The rest is the fourth.
+    pub fn paving(&self, s: f32, d: f32) -> [f32; 3] {
+        let mut w = [1., 0., 0.];
+        let mut lay = |k: f32, to: [f32; 3]| w = std::array::from_fn(|i| mix(w[i], to[i], k));
+        for z in &self.surf {
+            lay(self.span(s, z.0, z.1), if z.2 == 1 { [0., 1., 0.] } else { [0., 0., 1.] });
+        }
+        if let Some((z, k)) = self.tidal(s) {
+            let k = smooth(0.25, 0.45, k);
+            lay(k, match z.kind {
+                Low::Sides => [0., 0., smooth(8.6, 5.6, d.abs())],
+                Low::Right => [0., smooth(WALL_AT + 1., WALL_AT - 0.5, d), 0.],
+            });
+        }
+        w
+    }
+    /// Whether the liquid rises and falls.
+    pub fn tides(&self) -> bool {
+        self.def().tide.0 != self.def().tide.1
+    }
+    /// The effect of the road itself at a spot: metres a second along, sideways push, and share of top speed.
+    pub fn zone(&self, s: f32, lat: f32, clock: f32) -> (f32, f32, f32) {
+        let (mut along, mut side, mut top) = (0., 0., 1f32);
+        for z in &self.zones {
+            let (a, b) = (self.delta(z.from, s), self.delta(s, z.to));
+            if a < 0. || b < 0. {
+                continue;
+            }
+            let on = lat > z.lat.0 && lat < z.lat.1;
+            match z.does {
+                Does::Belt(v) if on => along += v,
+                Does::Bog(k) if on => top = top.min(k),
+                Does::Wind(v) => side += v * gust(clock) * smooth(0., 12., a) * smooth(0., 12., b),
+                _ => {}
+            }
+        }
+        (along, side, top)
+    }
+    /// How machine `i` stands at `clock`.
+    pub fn beat(&self, m: &Machine, clock: f32) -> Beat {
+        let u = (clock / m.every + m.phase).rem_euclid(1.);
+        // Seconds from the start of the cycle
+        let t = u * m.every;
+        let left = m.every - t;
+        match m.act {
+            Act::Stomp(_) => {
+                // Raised for the first half, a rattle, then down with a bang
+                let hold = m.every * 0.55;
+                let on = smooth(hold, hold + 0.16, t) * smooth(0., 0.7, left);
+                Beat { on, warn: smooth(hold - 0.7, hold, t) * (t < hold) as i32 as f32, live: t > hold && t < hold + 0.2, lat: m.d }
+            }
+            Act::Vent | Act::Flame => {
+                let hold = m.every * 0.58;
+                let on = smooth(hold, hold + 0.12, t) * smooth(0., 0.25, left);
+                Beat { on, warn: smooth(hold - 0.9, hold, t) * (t < hold) as i32 as f32, live: on > 0.5, lat: m.d }
+            }
+            Act::Bolt => {
+                let hold = m.every - 0.35;
+                Beat { on: (t > hold) as i32 as f32 * smooth(0., 0.35, left), warn: smooth(hold - 1.4, hold, t) * (t < hold) as i32 as f32, live: t > hold && t < hold + 0.12, lat: m.d }
+            }
+            Act::Spring => Beat { on: 0., warn: 0., live: true, lat: m.d },
+            Act::Cross => {
+                // Crosses in the second half, at a steady 26 metres a second
+                let run = t - m.every + 5.;
+                let lat = (run - 2.5) * 26.;
+                Beat { on: (run > 0.) as i32 as f32, warn: smooth(-1.6, 0., run) * (lat < 20.) as i32 as f32, live: run > 0., lat }
+            }
+        }
+    }
+    /// Lateral radius of a machine's reach.
+    pub fn reach(m: &Machine) -> f32 {
+        match m.act {
+            Act::Stomp(w) => w,
+            Act::Spring => SPRING_R,
+            Act::Cross => CROSS.0,
+            _ => VENT_R,
+        }
     }
     /// Signed distance along the lap from `a` to `b`, taking the short way round.
     pub fn delta(&self, a: f32, b: f32) -> f32 {
@@ -295,7 +785,50 @@ impl Track {
             grade: (self.pos[j].y - self.pos[i].y) / self.ds,
             rail: self.rail[i],
             line: mix(self.line[i], self.line[j], t),
+            bridge: self.bridge[i],
         }
+    }
+    /// Index of the sample at or before `s`.
+    pub fn at(&self, s: f32) -> usize {
+        (s.rem_euclid(self.len) / self.ds) as usize % self.n
+    }
+    /// If the road is missing at `s`, where it picks up again.
+    pub fn past_gap(&self, s: f32) -> Option<f32> {
+        let i = self.at(s);
+        self.gap[i].then(|| (i..i + self.n).find(|k| !self.gap[k % self.n]).unwrap() as f32 * self.ds)
+    }
+    /// How far into a flight `s` is, and how far there is to go.
+    pub fn flight(&self, s: f32) -> Option<(f32, f32)> {
+        self.glides.iter().find_map(|&(a, l)| {
+            let x = (s - a + 6.).rem_euclid(self.len) - 6.;
+            (x < l).then_some((x, l - x))
+        })
+    }
+    /// Height above the road's line that a kart settles at in flight, hands off.
+    pub fn cruise(&self, s: f32) -> f32 {
+        self.flight(s).map_or(0., |(done, left)| mix(1., 2.4 + 5.2 * smooth(0., 40., done), smooth(0., 55., left)) * smooth(-6., 0., done))
+    }
+    pub fn hoop(&self, h: &(f32, f32, f32)) -> Vec3 {
+        self.point(h.0, h.1) + Vec3::Y * (self.cruise(h.0) + 0.6 + h.2)
+    }
+    /// Half the width of open air to steer in.
+    pub fn airspace(&self, s: f32) -> f32 {
+        let f = self.frame(s);
+        f.hw + self.shoulder + self.flight(s).map_or(0., |(done, left)| 13. * smooth(0., 35., done) * smooth(4., 50., left))
+    }
+    /// Metres from a spot on the map to the nearest air that karts fly through,
+    /// negative within it, and the height of the road's line there.
+    pub fn aloft(&self, x: f32, z: f32) -> Option<(f32, f32)> {
+        if self.glides.is_empty() {
+            return None;
+        }
+        let (d, i) = self.nearest_of(x, z, |i| self.flight(i as f32 * self.ds).is_some());
+        Some((d - self.airspace(i as f32 * self.ds), self.pos[i].y))
+    }
+    /// Where hazard `i` is at time `t`: s and lateral metres.
+    pub fn mover(&self, i: usize, t: f32) -> (f32, f32) {
+        let (s, a, r) = self.movers[i];
+        (s, a * (t * r + i as f32 * 2.1).sin())
     }
     /// Track coordinates (s, lateral) near a known `hint`. Searching locally keeps
     /// karts on the right deck where the track crosses over itself.
@@ -327,30 +860,96 @@ impl Track {
         }
         0.
     }
+    /// The tidal stretch around `s`, and how fully it has opened out there, 0..1.
+    pub fn tidal(&self, s: f32) -> Option<(&Tidal, f32)> {
+        self.tidal.iter().find_map(|w| {
+            let (a, b) = (self.delta(w.from * self.len, s), self.delta(s, w.to * self.len));
+            (a > 0. && b > 0.).then(|| (w, smooth(0., 26., a) * smooth(0., 26., b)))
+        })
+    }
+    /// How far below the road plane the surface lies.
+    pub fn low(&self, s: f32, d: f32) -> f32 {
+        self.tidal(s).map_or(0., |(w, k)| {
+            w.drop * k * match w.kind {
+                Low::Right => smooth(WALL_AT - WALL, WALL_AT + WALL, d),
+                Low::Sides => smooth(4.4, 9.4, d.abs()),
+            }
+        })
+    }
+    /// Half the thickness of the dividing wall here, if there is one.
+    pub fn wall(&self, s: f32) -> Option<f32> {
+        self.tidal(s).filter(|w| w.0.kind == Low::Right && w.1 > 0.6).map(|w| WALL * smooth(0.6, 0.8, w.1))
+    }
+    /// Sea level once the leader has covered `laps` of `total`.
+    pub fn sea(&self, laps: f32, total: f32) -> f32 {
+        let (low, high) = self.def().tide;
+        // Low for the first third, then two surges
+        let x = laps / total.max(1.) * 3.;
+        low + (high - low) * (0.52 * smooth(1., 1.3, x) + 0.48 * smooth(2., 2.3, x))
+    }
+    /// Whether the low road at `s` is too deep to be worth it.
+    pub fn flooded(&self, s: f32, tide: f32) -> bool {
+        self.tides() && self.tidal(s).is_some_and(|(w, _)| tide - (self.frame(s).pos.y - w.drop) > 0.35)
+    }
+    /// Which side of a split to take, and other lateral limits, with the sea at `tide`.
+    pub fn dry(&self, s: f32, lat: f32, tide: f32) -> (f32, f32) {
+        let hw = self.frame(s).hw;
+        let Some((w, k)) = self.tidal(s).filter(|w| w.1 > 0.02) else { return (-hw, hw) };
+        let depth = if self.tides() { tide - (self.frame(s).pos.y - w.drop) } else { -9. };
+        match w.kind {
+            Low::Sides if depth > 0.35 => (-4., 4.),
+            Low::Right if k > 0.6 && lat > WALL_AT => (WALL_AT + WALL + 1.2, hw),
+            Low::Right if k > 0.6 || depth > 0.35 => (-hw, WALL_AT - WALL - 1.2),
+            _ => (-hw, hw),
+        }
+    }
     /// Drivable surface height, or None over open air.
     pub fn ground(&self, s: f32, d: f32) -> Option<f32> {
         let f = self.frame(s);
-        if d.abs() > f.hw + self.shoulder + 0.6 {
+        if d.abs() > f.hw + self.shoulder + 0.6 || self.gap[self.at(s)] {
             return None;
         }
-        Some(f.pos.y + d * f.bank + self.ramp_height(s, d))
+        Some(f.pos.y + d * f.bank - self.low(s, d) + self.ramp_height(s, d))
     }
     pub fn point(&self, s: f32, d: f32) -> Vec3 {
         let f = self.frame(s);
-        f.pos + f.right * d + Vec3::Y * d * f.bank
+        f.pos + f.right * d + Vec3::Y * (d * f.bank - self.low(s, d))
     }
     pub fn normal(&self, s: f32, d: f32) -> Vec3 {
         let f = self.frame(s);
         let g = f.grade + (self.ramp_height(s + 0.4, d) - self.ramp_height(s, d)).max(0.) / 0.4;
-        (f.right + Vec3::Y * f.bank).cross(f.tan + Vec3::Y * g).normalize()
+        let (mut g, mut bank) = (g, f.bank);
+        if self.tidal(s).is_some() {
+            g -= self.low(s + 0.5, d) - self.low(s - 0.5, d);
+            bank -= self.low(s, d + 0.5) - self.low(s, d - 0.5);
+        }
+        // The dividing wall itself is never driven on
+        let bank = bank.clamp(-0.6, 0.6);
+        (f.right + Vec3::Y * bank).cross(f.tan + Vec3::Y * g).normalize()
     }
     /// Distance to the nearest centreline sample, and its index.
     pub fn nearest(&self, x: f32, z: f32) -> (f32, usize) {
+        self.nearest_of(x, z, |_| true)
+    }
+    fn nearest_of(&self, x: f32, z: f32, ok: impl Fn(usize) -> bool) -> (f32, usize) {
         let (mut best, mut bi) = (f32::MAX, 0);
-        for (i, p) in self.pos.iter().enumerate() {
-            let d = (p.x - x).powi(2) + (p.z - z).powi(2);
-            if d < best {
-                (best, bi) = (d, i);
+        // Coarse pass, then refine around the winner
+        const STEP: usize = 8;
+        let d = |i: usize| (self.pos[i].x - x).powi(2) + (self.pos[i].z - z).powi(2);
+        for i in (0..self.n).step_by(STEP) {
+            if d(i) < best && ok(i) {
+                (best, bi) = (d(i), i);
+            }
+        }
+        let slack = (best.sqrt() + STEP as f32 * self.ds).powi(2);
+        for c in (0..self.n).step_by(STEP) {
+            if d(c) < slack {
+                for k in c + self.n - STEP..c + self.n + STEP {
+                    let i = k % self.n;
+                    if d(i) < best && ok(i) {
+                        (best, bi) = (d(i), i);
+                    }
+                }
             }
         }
         (best.sqrt(), bi)
@@ -371,32 +970,100 @@ impl Track {
 
     /// Scenery ground height. Under the road corridor it sinks out of sight.
     pub fn terrain(&self, x: f32, z: f32) -> f32 {
-        let (dist, i) = self.nearest(x, z);
+        // Raised decks do not pull the ground up with them
+        let (dist, i) = self.nearest_of(x, z, |i| self.bridge[i] == 0.);
         let road = self.pos[i].y;
         let lat = (Vec3::new(x, 0., z) - self.pos[i]).dot(right_of(self.tan[i]));
         let edge = self.hw[i] + self.shoulder;
-        let base = road + lat.clamp(-edge, edge) * self.bank[i];
+        let flat = lat.clamp(-edge, edge);
+        let base = road + flat * self.bank[i] - self.low(i as f32 * self.ds, flat);
         let f = |k: f32, o: f32| fbm(x * k + o, z * k - o, 4, 0);
-        let natural = match self.theme {
-            Theme::Coast => {
-                if self.inside(x, z) {
-                    base + smooth(edge + 4., 90., dist) * (4. + 26. * f(0.014, 40.)) + 1.5 * f(0.06, 3.)
+        let inside = self.inside(x, z);
+        let out = (dist - edge).max(0.);
+        let mut natural = match self.def().land {
+            Land::Void => return -60.,
+            Land::Coast { cliffs } => {
+                // Crags crowd the high road; the low road runs between dunes and shallows
+                let high = smooth(cliffs, cliffs * 2., road);
+                if inside {
+                    let hills = smooth(edge + 6., 80., dist) * (3. + 30. * f(0.014, 40.));
+                    let crag = high * smooth(2., 11., out) * (5. + 9. * f(0.035, 13.));
+                    base + hills + crag + 1.2 * f(0.06, 3.) * smooth(0., 9., out)
                 } else {
-                    let out = dist - edge;
-                    let shore = 26. + 34. * f(0.02, 9.);
-                    let island = smooth(0.62, 0.8, fbm(x * 0.006 + 5., z * 0.006, 3, 0)) * 60. * smooth(90., 170., out);
-                    mix(base, -7., smooth(3., shore, out)) + island + (f(0.08, 1.) - 0.5) * 1.2
+                    // Cliffs drop sheer from the headland; beaches shelve gently
+                    // A harbour has a quay wall, with deep water right up to it
+                    let quay = self.paved(i as f32 * self.ds);
+                    let shore = mix(mix(30. + 34. * f(0.02, 9.), 9. + 7. * f(0.05, 9.), high), 12., quay);
+                    let island = smooth(0.62, 0.8, fbm(x * 0.006 + 5., z * 0.006, 3, 0)) * 60. * smooth(95., 175., out);
+                    let lip = high * smooth(1., 4., out) * smooth(9., 5., out) * 2.5 * f(0.09, 4.);
+                    mix(base, -8., smooth(mix(mix(3., 5., high), 9., quay), shore, out)) + island + lip + (f(0.08, 1.) - 0.5) * 1.1
                 }
             }
-            Theme::Canyon => {
-                let raw = f(0.0125, 20.) * 1.5 - 0.42 + if self.inside(x, z) { 0. } else { smooth(60., 150., dist) * 0.35 };
+            Land::Mesas(step) => {
+                let raw = f(0.0125, 20.) * 1.5 - 0.42 + if inside { 0. } else { smooth(60., 150., dist) * 0.35 };
                 let lv = raw.max(0.) * 5.;
                 let terr = lv.floor() + smooth(0.62, 0.95, lv.fract());
                 let rise = smooth(edge + 5., edge + 22., dist);
-                base + rise * terr * 13. + 2.2 * (f(0.05, 7.) - 0.4) * smooth(edge, edge + 10., dist)
+                base + rise * terr * step + 2.2 * (f(0.05, 7.) - 0.4) * smooth(edge, edge + 10., dist)
             }
-            Theme::Neon => -60.,
+            Land::Ridges(high) => {
+                // Ridged peaks that grow with distance from the road
+                let ridge = 1. - (f(0.011, 31.) * 2. - 1.).abs();
+                let far = if inside { 0.45 } else { 1. };
+                base + smooth(edge + 4., 130., dist) * far * ridge * ridge * high + (f(0.05, 12.) - 0.45) * 5. * smooth(edge, edge + 12., dist)
+            }
+            Land::Pools(level) => {
+                // Low hummocks around still pools, with hills on the horizon
+                let bowl = smooth(edge + 6., edge + 26., dist) * smooth(0.42, 0.6, f(0.016, 3.));
+                mix(base + 3.5 * (f(0.045, 5.) - 0.4), level, bowl) + smooth(70., 190., dist) * (if inside { 6. } else { 60. }) * f(0.012, 60.)
+            }
+            Land::Hills(near, far) => {
+                let roll = smooth(edge + 3., 70., dist) * f(0.013, 40.);
+                base + roll * near + smooth(80., 200., dist) * (if inside { 0. } else { far * f(0.009, 70.) }) + 1.4 * (f(0.06, 3.) - 0.4) * smooth(0., 9., out)
+            }
+            Land::Dunes(high) => {
+                // Crests with a gentle side and a steep one
+                let q = x * 0.021 + z * 0.009 + 2.2 * fbm(x * 0.008, z * 0.008, 3, 0);
+                let u = q.rem_euclid(1.);
+                let crest = if u < 0.74 { smooth(0., 1., u / 0.74) } else { smooth(1., 0., (u - 0.74) / 0.26) };
+                base + smooth(edge + 3., 60., dist) * crest * high * (0.4 + f(0.012, 8.)) + smooth(120., 230., dist) * 26. * f(0.01, 2.)
+            }
+            Land::Islands(bed) => {
+                let shore = 5. + 20. * f(0.028, 9.);
+                let isle = smooth(0.60, 0.74, fbm(x * 0.012 + 5., z * 0.012, 3, 0)) * smooth(26., 60., out) * (bed.abs() + 16.);
+                mix(base + 2.5 * f(0.05, 3.) * smooth(0., 6., out), bed, smooth(2., shore, out)) + isle
+            }
+            Land::Craters(rim) => {
+                // One bowl to each cell of a jittered grid
+                let mut pit = 0f32;
+                for (size, deep) in [(46f32, 7f32), (19., 2.6)] {
+                    let (cx, cz) = ((x / size).floor(), (z / size).floor());
+                    for (dx, dz) in (-1..=1).flat_map(|a| (-1..=1).map(move |b| (a as f32, b as f32))) {
+                        let (gx, gz) = (cx + dx, cz + dz);
+                        let h = |k: i32| hash2(gx as i32 * 7 + k, gz as i32 * 13 + k * 3);
+                        let c = Vec2::new((gx + 0.2 + 0.6 * h(1)) * size, (gz + 0.2 + 0.6 * h(2)) * size);
+                        let r = size * (0.16 + 0.26 * h(3));
+                        let q = Vec2::new(x, z).distance(c) / r;
+                        pit += deep * (0.35 * smooth(1.6, 1., q) * smooth(0.6, 1., q) - smooth(1., 0.25, q)) * r / size * 2.4;
+                    }
+                }
+                base + pit * smooth(edge + 2., edge + 16., dist) + smooth(70., 210., dist) * (if inside { 0.15 } else { 1. }) * rim * f(0.012, 20.)
+            }
+            Land::Gorge(high) => {
+                let wall = smooth(edge + 2.5 + 5. * f(0.05, 1.), edge + 15. + 8. * f(0.03, 6.), dist);
+                base + wall * high * (0.35 + 1.1 * f(0.03, 11.)) + smooth(40., 150., dist) * high * f(0.012, 33.) + 1.2 * f(0.09, 2.) * smooth(0., 5., out)
+            }
+            Land::Flat => base + 0.4 * (f(0.05, 3.) - 0.5) * smooth(0., 9., out) + smooth(170., 260., dist) * (if inside { 0. } else { 8. }),
         };
+        if self.bridge.iter().any(|b| *b > 0.) {
+            // Carve the ravine that a deck crosses
+            let (bd, k) = self.nearest_of(x, z, |i| self.bridge[i] > 0.);
+            let n = self.n;
+            let along = (1..12).take_while(|j| self.bridge[(k + j) % n] > 0. && self.bridge[(k + n - j) % n] > 0.).count() as f32;
+            let floor = self.pos[k].y - self.bridge[k] + 1.6 * f(0.09, 2.);
+            let t = smooth(58., 16., bd) * smooth(0., 6., along) * smooth(edge + 2., edge + 9., dist);
+            natural = mix(natural, natural.min(floor), t);
+        }
         // Tuck beneath the verge strip, which provides the visible surface there.
         let t = smooth(edge + 0.5, edge + 5., dist);
         mix(base - 1.6, natural, t)
@@ -433,6 +1100,41 @@ mod tests {
     }
 
     #[test]
+    fn features_leave_room_to_race() {
+        let mut bad = vec![];
+        for i in 0..TRACKS.len() {
+            let t = Track::new(i);
+            let name = t.def().name;
+            for (s, d) in &t.blocks {
+                if t.frame(*s).hw - d.abs() - BLOCK_R <= 2.5 {
+                    bad.push(format!("{name}: no way past the block at {s}"));
+                }
+                if let Some(r) = t.ramps.iter().find(|r| t.delta(r.s, *s).abs() <= 30.) {
+                    bad.push(format!("{name}: the block at {s} is too near the ramp at {}", r.s));
+                }
+            }
+            for g in (0..t.n).filter(|g| t.gap[*g] && !t.gap[g - 1]) {
+                let s = (g as f32 + 0.1) * t.ds;
+                let r = t.ramps.iter().find(|r| (0. ..4.).contains(&t.delta(r.s + r.len, s)));
+                assert!(r.is_some_and(|r| r.half >= t.frame(s).hw + t.shoulder - 0.3), "{name}: gap at {s} has no full-width ramp");
+                assert!(!t.gap[t.at(t.past_gap(s).unwrap())]);
+            }
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+
+    #[test]
+    fn nearest_matches_brute_force() {
+        let t = Track::new(4);
+        let mut r = Rng::new(8);
+        for _ in 0..3000 {
+            let (x, z) = (r.range(-400., 400.), r.range(-400., 400.));
+            let slow = t.pos.iter().map(|p| Vec2::new(p.x - x, p.z - z).length()).fold(f32::MAX, f32::min);
+            assert!((t.nearest(x, z).0 - slow).abs() < 1e-3);
+        }
+    }
+
+    #[test]
     fn locate_round_trips() {
         for i in 0..TRACKS.len() {
             let t = Track::new(i);
@@ -442,6 +1144,56 @@ mod tests {
                 let (s2, d2) = t.locate(t.point(s, d), s + 5.);
                 assert!(t.delta(s, s2).abs() < 0.4 && (d - d2).abs() < 0.2, "{i} {s} {d} -> {s2} {d2}");
                 assert!(t.normal(s, d).y > 0.8);
+            }
+        }
+    }
+
+    #[test]
+    fn the_tide_takes_the_low_road() {
+        let t = Track::new(0);
+        assert!(t.sea(0.9, 3.) < t.sea(1.6, 3.) && t.sea(1.6, 3.) < t.sea(2.6, 3.));
+        for w in &t.tidal {
+            let s = (w.from + w.to) / 2. * t.len;
+            let hw = t.frame(s).hw;
+            let (low, high) = (t.ground(s, hw - 2.).unwrap(), t.ground(s, if w.kind == Low::Right { -5. } else { 0. }).unwrap());
+            assert!(t.sea(0., 3.) < low, "dry at first");
+            assert!((0.05..0.5).contains(&(t.sea(1.5, 3.) - low)), "a splash in the middle: {}", t.sea(1.5, 3.) - low);
+            assert!(t.sea(2.5, 3.) - low > 0.8 && t.sea(2.5, 3.) < high - 0.2, "deep at the end, with a way past");
+        }
+        // Nothing else gets wet
+        for i in 0..t.n {
+            let s = i as f32 * t.ds;
+            if t.tidal(s).is_none() {
+                for d in [-1., 0., 1.] {
+                    let Some(y) = t.ground(s, d * (t.hw[i] + t.shoulder)) else { continue };
+                    assert!(y > t.sea(3., 3.) + 0.1, "{} floods: {y}", i as f32 / t.n as f32);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn nothing_solid_stands_in_the_way_of_a_flight() {
+        for i in 0..TRACKS.len() {
+            let t = Track::new(i);
+            for &(a, l) in &t.glides {
+                let mut worst = (f32::MAX, 0., 0.);
+                for k in 0..(l / 2.) as usize {
+                    let s = a + 2. * k as f32;
+                    let w = t.airspace(s);
+                    for j in -8..=8 {
+                        let d = w * j as f32 / 8.;
+                        let p = t.point(s, d);
+                        // The lowest that a diving kart gets
+                        let low = t.pos[t.at(s)].y + (t.cruise(s) - 4.4 * smooth(4., 35., s - a) * smooth(10., 55., a + l - s)).max(0.);
+                        let room = low - t.terrain(p.x, p.z);
+                        if room < worst.0 {
+                            worst = (room, (s - a) / l, d);
+                        }
+                    }
+                }
+                println!("{:14} least room {:.1} m at {:.2} of the flight, {:.1} m across", t.def().name, worst.0, worst.1, worst.2);
+                assert!(worst.0 > 0.5, "{}", t.def().name);
             }
         }
     }
