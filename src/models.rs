@@ -10,7 +10,7 @@ macro_rules! packs {
 }
 static PACKS: &[(&str, &[u8])] = packs!(
     "ferris", "tux", "gopher", "konqi", "zero", "godette", "gnu", "wilber", "duke", "suzanne", "fennick", "cog", "zib", "lottie", "finley", "trixie",
-    "karts", "items", "common", "coast", "canyon", "neon", "frost", "jungle"
+    "karts", "items", "common", "rocks", "machines", "coast", "canyon", "neon", "frost", "jungle"
 );
 
 /// Finish codes shared with the shader.

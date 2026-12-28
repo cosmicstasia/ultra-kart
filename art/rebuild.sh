@@ -10,6 +10,6 @@ run="blender -b -t 4 --factory-startup --python-exit-code 1"
     echo "$run -P characters.py -- $n \$PWD/../assets/portraits/$n.png 64"
   done
   echo "$run -P karts.py --"
-  for n in common coast canyon neon frost jungle items; do echo "$run -P props.py -- $n"; done
+  for n in common rocks machines coast canyon neon frost jungle items; do echo "$run -P props.py -- $n"; done
 } | xargs -P 6 -d '\n' -I{} sh -c '{} > /dev/null'
 ./export.sh

@@ -32,6 +32,18 @@ pub fn hazards(t: &Track, k: &Kart, clock: f32, loose: &[(f32, f32)]) -> Vec<(f3
             out.push((p.0, p.1, MOVER_R));
         }
     }
+    for m in &t.machines {
+        let ahead = t.delta(k.s, m.s);
+        if !(-1. ..34.).contains(&ahead) || m.act == Act::Vent || m.act == Act::Spring {
+            continue;
+        }
+        let then = clock + ahead.max(0.) / k.speed.max(10.);
+        // Allow for being a little early or late
+        let risky = [-0.45f32, 0., 0.35].map(|d| t.beat(m, then + d)).into_iter().find(|b| b.live || (b.on > 0.3 && m.act != Act::Cross));
+        if let Some(b) = risky {
+            out.push((m.s, b.lat, Track::reach(m) + 0.4));
+        }
+    }
     out.extend(loose.iter().map(|g| (g.0, g.1, 0.8)));
     out
 }

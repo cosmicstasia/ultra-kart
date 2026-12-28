@@ -301,7 +301,6 @@ pub fn load_track(
     mut mats: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
     mut skies: ResMut<Assets<SkyMaterial>>,
-    mut waters: ResMut<Assets<WaterMaterial>>,
     art: Res<ItemArt>,
     kit: Res<Kit>,
     (mut grounds, mut seas): (ResMut<Assets<GroundMaterial>>, ResMut<Assets<SeaMaterial>>),
@@ -314,7 +313,7 @@ pub fn load_track(
     }
     let t0 = std::time::Instant::now();
     let track = Track::new(loaded.want);
-    let mood = world::build(&mut c, &mut meshes, &mut mats, &mut images, &mut skies, &mut waters, &kit, &art, &track, &mut grounds, &mut seas);
+    let mood = world::build(&mut c, &mut meshes, &mut mats, &mut images, &mut skies, &kit, &art, &track, &mut grounds, &mut seas);
     info!("built {} in {:.0} ms", track.def().name, t0.elapsed().as_secs_f32() * 1000.);
     c.insert_resource(track);
     c.insert_resource(mood);
@@ -444,7 +443,7 @@ pub fn simulate(
     let lead = q.iter().map(|k| k.1.progress).fold(0., f32::max) / t.len;
     race.tide = t.sea(lead, set.laps as f32);
     let surge = (lead / set.laps as f32 * 3.).clamp(0., 2.) as u8;
-    if !t.def().tidal.is_empty() && surge > race.surge {
+    if t.tides() && surge > race.surge {
         race.surge = surge;
         sfx.play(Sfx::Wind, 0.9);
         race.me.iter_mut().for_each(|m| m.cheer = Some((Cheer::Tide(surge), 2.6)));
@@ -494,7 +493,8 @@ pub fn simulate(
                 k.boost(0.8);
             }
         }
-        k.wade = if t.def().tidal.is_empty() { 0. } else { (race.tide - k.pos.y).max(0.) };
+        k.clock = before.max(0.);
+        k.wade = if !t.tides() { 0. } else { (race.tide - k.pos.y).max(0.) };
         let n = (dt / (1. / 120.)).ceil() as u32;
         for _ in 0..n {
             k.step(&t, dt / n as f32);

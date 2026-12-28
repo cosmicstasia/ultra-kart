@@ -48,6 +48,10 @@ pub struct Events {
     pub wing: bool,
     /// Flew through a hoop.
     pub hoop: bool,
+    /// Thrown into the air by a vent or spring.
+    pub launch: bool,
+    /// Flattened by something heavy.
+    pub squash: bool,
 }
 
 #[derive(Component, Clone)]
@@ -126,6 +130,10 @@ pub struct Kart {
     pub pace: f32,
     pub finish: Option<f32>,
     pub rank: usize,
+    /// Race time, which the track's machines keep to.
+    pub clock: f32,
+    /// Flattened for this long.
+    pub squash_t: f32,
 }
 
 /// Charge needed for each spark colour, and the boost each one is worth.
@@ -197,6 +205,8 @@ impl Kart {
             pace: 1.,
             finish: None,
             rank: slot + 1,
+            clock: 0.,
+            squash_t: 0.,
         }
     }
 
@@ -249,6 +259,70 @@ impl Kart {
     pub fn banking(&self) -> f32 {
         if self.glide { self.steer * 0.5 } else { 0. }
     }
+    /// Whatever the track's machines are doing to a kart here.
+    fn machines(&mut self, track: &Track) {
+        for m in &track.machines {
+            let x = track.delta(m.s, self.s);
+            if x.abs() > 9. || self.ghost_t > 0. || self.respawn_t > 0. {
+                continue;
+            }
+            let b = track.beat(m, self.clock);
+            let floor = track.point(m.s, m.d).y;
+            let (off, up) = (self.lat - b.lat, self.pos.y - floor);
+            let near = x.hypot(off) < Track::reach(m) + 0.5 && up < 1.2;
+            match m.act {
+                Act::Stomp(w) => {
+                    const DEEP: f32 = 2.;
+                    let (ox, oy) = (DEEP + RADIUS - x.abs(), w + RADIUS * 0.8 - off.abs());
+                    if b.on < 0.6 || ox <= 0. || oy <= 0. || up > 3. {
+                        continue;
+                    }
+                    if b.live && off.abs() < w && x.abs() < DEEP {
+                        if self.hit() {
+                            self.squash_t = 1.6;
+                            self.ev.squash = true;
+                        }
+                        self.speed = 0.;
+                    }
+                    // Down, it is as good as a wall
+                    let f = track.frame(m.s);
+                    let n = if ox < oy { f.tan * x.signum() } else { f.right * off.signum() };
+                    self.pos += n * ox.min(oy);
+                    (self.s, self.lat) = track.locate(self.pos, self.s);
+                    let into = -(heading(self.travel) * self.speed + self.knock).dot(n);
+                    if into > 0. {
+                        self.ev.bump = self.ev.bump.max(into);
+                        self.speed *= 1. - (into / 40.).min(0.6);
+                        self.knock = n * (into * 0.55).min(11.);
+                        self.spoil();
+                    }
+                }
+                Act::Vent if b.live && near && self.vy < 6. => self.throw(13.),
+                Act::Spring if near && self.vy <= 1. => {
+                    self.throw(11.5);
+                    self.boost(0.45);
+                }
+                Act::Flame | Act::Bolt if b.live && x.hypot(off) < Track::reach(m) + 0.3 && up < 3.2 => {
+                    self.hit();
+                }
+                Act::Cross if b.live && x.abs() < CROSS.1 + 0.7 && off.abs() < CROSS.0 && up < 2.6 => {
+                    if self.hit() {
+                        self.knock = track.frame(m.s).right * 13.;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    /// Straight up, with time for a trick.
+    fn throw(&mut self, v: f32) {
+        self.vy = v;
+        self.pos.y += 0.35;
+        self.air = 0.;
+        self.grounded = false;
+        self.from_ramp = true;
+        self.ev.launch = true;
+    }
     /// Returns true if the hit landed.
     pub fn hit(&mut self) -> bool {
         if self.over_t > 0. || self.ghost_t > 0. || self.safe_t > 0. || self.spin_t > 0. || self.respawn_t > 0. {
@@ -285,10 +359,12 @@ impl Kart {
             &mut self.ghost_t,
             &mut self.blades_t,
             &mut self.tow_t,
+            &mut self.squash_t,
         ] {
             *t = (*t - dt).max(0.);
         }
         self.throw_t += dt;
+        self.clock += dt;
         self.hop = (self.hop - dt * 4.).max(0.);
         if self.blades_t <= 0. {
             self.blades = 0;
@@ -324,6 +400,10 @@ impl Kart {
         top *= 1. - 0.06 * smooth(0.05, 0.3, wet) - 0.42 * smooth(0.35, 0.95, wet);
         if self.slow_t > 0. {
             top *= 0.62;
+        }
+        let (carry, blow, bog) = if self.over_t > 0. { (0., 0., 1.) } else { track.zone(self.s, self.lat, self.clock) };
+        if self.grounded && !self.boosting() {
+            top *= bog;
         }
         if self.over_t > 0. {
             top *= 1.22;
@@ -467,6 +547,8 @@ impl Kart {
 
         // --- Move ---
         self.pos += (heading(self.travel) * self.speed + self.knock) * dt;
+        // Belts carry karts along, and wind pushes hardest on those in the air
+        self.pos += (road.tan * if self.grounded { carry } else { 0. } + road.right * blow * if self.grounded { 1. } else { 1.5 }) * dt;
         self.knock *= (-5. * dt).exp();
         let (s, d) = track.locate(self.pos, self.s);
         let was = self.s;
@@ -566,6 +648,7 @@ impl Kart {
                 }
             }
         }
+        self.machines(track);
         self.offroad = self.lat.abs() > f.hw + 0.5;
 
         // --- Vertical ---
@@ -605,7 +688,7 @@ impl Kart {
                     };
                     self.vy = damp(self.vy, want, 4., dt);
                 } else {
-                    self.vy -= GRAVITY * dt;
+                    self.vy -= GRAVITY * track.gravity * dt;
                 }
                 self.pos.y += self.vy * dt;
                 if let Some(g) = g
@@ -712,6 +795,7 @@ mod tests {
                     k.ev = default();
                     let was = k.drift_dir;
                     k.input = ai::drive(&mut brain, &k, &t, &ai::hazards(&t, &k, time, &[]), &[], tide, 1. / 60.);
+                    k.clock = time;
                     k.wade = (tide - k.pos.y).max(0.);
                     soaked += (k.wade > 0.5) as i32;
                     k.step(&t, 1. / 120.);

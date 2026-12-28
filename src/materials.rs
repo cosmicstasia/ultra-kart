@@ -36,29 +36,6 @@ impl Material for SkyMaterial {
     }
 }
 
-#[derive(Asset, TypePath, AsBindGroup, Clone)]
-pub struct Water {
-    #[texture(100)]
-    #[sampler(101)]
-    pub normals: Handle<Image>,
-    #[uniform(102)]
-    pub deep: Vec4,
-    #[uniform(103)]
-    pub reef: Vec4,
-}
-impl MaterialExtension for Water {
-    fn fragment_shader() -> ShaderRef {
-        "embedded://ultra_kart/shaders/water.wesl".into()
-    }
-    fn enable_prepass() -> bool {
-        false
-    }
-    fn enable_shadows() -> bool {
-        false
-    }
-}
-pub type WaterMaterial = ExtendedMaterial<StandardMaterial, Water>;
-
 /// Land and roads: four surfaces blended by vertex colour.
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
 pub struct Ground {
@@ -80,10 +57,18 @@ pub struct GroundLook {
     pub tint: [Vec4; 4],
     /// Colour it varies towards, and metres per repeat.
     pub tint2: [Vec4; 4],
-    /// Sea level, whether there is a sea, whether this is road.
+    /// Light from each surface, and how dark its joints are.
+    pub glow: Vec4,
+    pub joint: Vec4,
+    /// Paint: side lines, and dashes.
+    pub line: Vec4,
+    pub dash: Vec4,
+    /// Sea level, whether there is water, whether this is road, how much blows onto it.
     pub tide: Vec4,
     /// Corner and 1 / size of the area map.
     pub area: Vec4,
+    /// Bands in the rock, brightness of lit lanes, share of roughness, metal.
+    pub extra: Vec4,
 }
 impl MaterialExtension for Ground {
     fn fragment_shader() -> ShaderRef {
@@ -108,6 +93,7 @@ pub struct Sea {
 }
 #[derive(ShaderType, Clone, Copy)]
 pub struct SeaLook {
+    /// Colour, and what kind of liquid it is.
     pub deep: Vec4,
     pub reef: Vec4,
     pub area: Vec4,
@@ -125,23 +111,26 @@ impl MaterialExtension for Sea {
 }
 pub type SeaMaterial = ExtendedMaterial<StandardMaterial, Sea>;
 
-/// Surfaces packed by `art/textures.py`. The order is what `GroundLook::tint` refers to.
+/// Surfaces packed by `art/textures.py`, with a number for each.
 macro_rules! surfaces {
-    ($($n:literal),*) => { &[$([include_bytes!(concat!("../assets/textures/", $n, "_c.jpg")), include_bytes!(concat!("../assets/textures/", $n, "_n.jpg"))]),*] };
+    ($($id:ident $n:literal),* $(,)?) => {
+        static SURFACES: &[[&[u8]; 2]] = &[$([include_bytes!(concat!("../assets/textures/", $n, "_c.jpg")), include_bytes!(concat!("../assets/textures/", $n, "_n.jpg"))]),*];
+        #[allow(non_camel_case_types, clippy::upper_case_acronyms)]
+        enum Number { $($id),* }
+        $(pub const $id: usize = Number::$id as usize;)*
+    };
 }
-static SURFACES: &[[&[u8]; 2]] = surfaces!("sand", "grass", "rock", "asphalt", "planks", "stone");
-pub const SAND: f32 = 0.;
-pub const GRASS: f32 = 1.;
-pub const ROCK: f32 = 2.;
-pub const ASPHALT: f32 = 3.;
-pub const PLANKS: f32 = 4.;
-pub const STONE: f32 = 5.;
+surfaces!(
+    SAND "sand", GRASS "grass", ROCK "rock", ASPHALT "asphalt", PLANKS "planks", STONE "stone", SNOW "snow", DIRT "dirt",
+    METAL "metal", LAVA "lava", TILES "tiles", MOSS "moss", LEAVES "leaves", BRICK "brick", SLATE "slate", CONCRETE "concrete",
+    CIRCUIT "circuit", WAFER "wafer",
+);
 
-/// Stack the colour (0) or bump (1) pictures into one texture array.
-fn stack(which: usize) -> Image {
-    let layers = par(SURFACES.len(), |i| {
+/// Stack the colour (0) or bump (1) pictures of some surfaces into one texture array.
+pub fn stack(which: usize, layers: &[usize]) -> Image {
+    let layers = par(layers.len(), |i| {
         let img = Image::from_buffer(
-            SURFACES[i][which],
+            SURFACES[layers[i]][which],
             bevy::image::ImageType::Extension("jpg"),
             bevy::image::CompressedImageFormats::NONE,
             false,
@@ -230,13 +219,10 @@ pub struct Kit {
     pub leafy: Handle<ModelMaterial>,
     /// See-through, for phantoms.
     pub ghost: Handle<ModelMaterial>,
-    /// Colours and bumps of every ground surface.
-    pub surfaces: [Handle<Image>; 2],
 }
-pub fn setup(mut c: Commands, mut m: ResMut<Assets<ModelMaterial>>, mut im: ResMut<Assets<Image>>) {
+pub fn setup(mut c: Commands, mut m: ResMut<Assets<ModelMaterial>>) {
     let base = StandardMaterial { reflectance: 0.45, ..default() };
     c.insert_resource(Kit {
-        surfaces: [im.add(stack(0)), im.add(stack(1))],
         solid: m.add(ModelMaterial { base: base.clone(), extension: default() }),
         leafy: m.add(ModelMaterial { base: StandardMaterial { double_sided: true, cull_mode: None, reflectance: 0.25, ..default() }, extension: default() }),
         ghost: m.add(ModelMaterial { base: StandardMaterial { base_color: Color::srgba(0.7, 0.9, 1., 0.38), alpha_mode: AlphaMode::Blend, ..base }, extension: default() }),
@@ -245,14 +231,12 @@ pub fn setup(mut c: Commands, mut m: ResMut<Assets<ModelMaterial>>, mut im: ResM
 
 pub fn plugin(app: &mut App) {
     embedded_asset!(app, "shaders/sky.wesl");
-    embedded_asset!(app, "shaders/water.wesl");
     embedded_asset!(app, "shaders/ground.wesl");
     embedded_asset!(app, "shaders/sea.wesl");
     embedded_asset!(app, "shaders/sway.wesl");
     embedded_asset!(app, "shaders/model.wesl");
     app.add_plugins((
         MaterialPlugin::<SkyMaterial>::default(),
-        MaterialPlugin::<WaterMaterial>::default(),
         MaterialPlugin::<ModelMaterial>::default(),
         MaterialPlugin::<GroundMaterial>::default(),
         MaterialPlugin::<SeaMaterial>::default(),

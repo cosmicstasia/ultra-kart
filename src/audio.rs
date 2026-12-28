@@ -37,12 +37,16 @@ pub enum Sfx {
     Wind,
     Swarm,
     Warn,
+    Slam,
+    Steam,
+    Zap,
+    Boing,
 }
-const ALL: [Sfx; 27] = {
+const ALL: [Sfx; 31] = {
     use Sfx::*;
     [
         Beep, Go, Boost, Hop, Tier, Bump, Hit, Boom, Pickup, Ready, Shoot, Splat, Shield, Clink, Pulse, Overdrive, Trick, Lap,
-        Win, Lose, Fall, Move, Select, Phantom, Wind, Swarm, Warn,
+        Win, Lose, Fall, Move, Select, Phantom, Wind, Swarm, Warn, Slam, Steam, Zap, Boing,
     ]
 };
 
@@ -210,6 +214,19 @@ fn synth(s: Sfx) -> Vec<f32> {
             ph += f / SR;
             (saw(ph) * 0.5 + saw(ph * 1.5) * 0.3) * 0.2 * (0.6 + 0.4 * sin(t * 31.)) * (-t * 2.6).exp()
         }),
+        Sfx::Slam => tone(0.6, |t, r| {
+            lp += (r.range(-1., 1.) - lp) * (0.03 + 0.4 * (-t * 30.).exp());
+            (sin(t * (75. - 40. * t)) * 0.8 + lp * 1.1 + sin(t * 410.) * 0.12 * (-t * 25.).exp()) * (-t * 9.).exp()
+        }),
+        Sfx::Steam => tone(0.9, |t, r| {
+            lp += (r.range(-1., 1.) - lp) * 0.55;
+            (r.range(-1., 1.) - lp) * 0.32 * (t * 20.).min(1.) * (-t * 3.2).exp() + lp * 0.12 * (-t * 5.).exp()
+        }),
+        Sfx::Zap => tone(0.9, |t, r| {
+            lp += (r.range(-1., 1.) - lp) * (0.05 + 0.75 * (-t * 11.).exp());
+            lp * 0.9 * (-t * 4.).exp() + sq(t * (90. + 60. * sin(t * 57.))) * 0.14 * (-t * 15.).exp()
+        }),
+        Sfx::Boing => tone(0.45, |t, _| sin(t * (190. + 70. * sin(t * 9.) + 330. * t)) * 0.45 * (-t * 7.).exp()),
         Sfx::Warn => tone(0.34, |t, _| (sq(t * 990.) * 0.12 + sin(t * 990.) * 0.25) * if (t * 9.).fract() < 0.55 { 1. } else { 0. }),
     }
 }
@@ -271,15 +288,65 @@ fn skid() -> Vec<f32> {
     (0..n).map(|i| if i < 4000 { mix(raw[n + i], raw[i], i as f32 / 4000.) } else { raw[i] }).collect()
 }
 
-/// A small step sequencer. Each track has its own key, tempo, chords and groove.
-pub fn compose(track: usize) -> (Vec<f32>, Vec<f32>) {
-    let (bpm, root, minor, chords, seed): (f32, f32, bool, [f32; 8], u32) = match track {
-        0 => (146., 60., false, [0., 7., 9., 5., 0., 7., 5., 7.], 21),
-        1 => (132., 57., true, [0., 0., 10., 8., 0., 3., 10., 7.], 64),
-        2 => (154., 54., true, [0., 8., 3., 10., 0., 8., 5., 7.], 90),
-        3 => (138., 62., false, [0., 5., 9., 7., 0., 5., 2., 7.], 33),
-        _ => (126., 55., true, [0., 3., 5., 3., 0., 10., 8., 10.], 118),
-    };
+/// The voice that carries the melody.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Lead {
+    Pulse,
+    Twang,
+    Saws,
+    Bells,
+    Flute,
+    Organ,
+    MusicBox,
+    Koto,
+    Brass,
+    Chip,
+}
+/// Extra percussion.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Perc {
+    None,
+    Sleigh,
+    Hands,
+    Clank,
+    Shaker,
+    Wood,
+}
+/// What sets one track's music apart: key, tempo, chords and groove. The rest follows from `seed`.
+#[derive(Clone, Copy)]
+pub struct Tune {
+    pub bpm: f32,
+    pub root: f32,
+    pub minor: bool,
+    /// Semitones above the root, one for each bar.
+    pub chords: [f32; 8],
+    pub seed: u32,
+    /// Which of the sixteen steps of a bar are played.
+    pub kick: &'static [usize],
+    pub bass: &'static [usize],
+    /// Arpeggio from the very start.
+    pub busy: bool,
+    pub lead: Lead,
+    pub perc: Perc,
+}
+pub const BASE_TUNE: Tune = Tune {
+    bpm: 146.,
+    root: 60.,
+    minor: false,
+    chords: [0., 7., 9., 5., 0., 7., 5., 7.],
+    seed: 21,
+    kick: &[0, 7, 8],
+    bass: &[0, 2, 4, 6, 8, 10, 12, 14],
+    busy: false,
+    lead: Lead::Pulse,
+    perc: Perc::None,
+};
+pub const FOUR: &[usize] = &[0, 4, 8, 12];
+pub const OFFBEAT: &[usize] = &[1, 2, 3, 5, 6, 7, 9, 10, 11, 13, 14, 15];
+
+/// A small step sequencer.
+pub fn compose(tune: &Tune) -> (Vec<f32>, Vec<f32>) {
+    let Tune { bpm, root, minor, chords, seed, .. } = *tune;
     let scale: [f32; 5] = if minor { [0., 3., 5., 7., 10.] } else { [0., 2., 4., 7., 9.] };
     let step = 60. / bpm / 4.;
     let bars = 32usize;
@@ -323,14 +390,7 @@ pub fn compose(track: usize) -> (Vec<f32>, Vec<f32>) {
         for s in 0..16 {
             let at = (bar * 16 + s) * sps;
             // Drums
-            let kick = match track {
-                1 => [0, 6, 10].contains(&s),
-                2 => s % 4 == 0,
-                3 => [0, 8, 11].contains(&s),
-                4 => [0, 3, 8, 11, 14].contains(&s),
-                _ => [0, 7, 8].contains(&s),
-            };
-            if kick {
+            if tune.kick.contains(&s) {
                 let mut ph = 0.;
                 add(at, 0.22, 0., 0.62, &mut |t| {
                     ph += (48. + 130. * (-t * 32.).exp()) / SR;
@@ -354,17 +414,25 @@ pub fn compose(track: usize) -> (Vec<f32>, Vec<f32>) {
                     h * (-t * if open { 28. } else { 75. }).exp()
                 });
             }
-            // Sleigh bells for the snow, hand drums for the jungle
-            if track == 3 && s % 2 == 0 {
-                add(at, 0.12, -0.4, 0.05, &mut |t| (sin(t * 5400.) + sin(t * 7130.) + sin(t * 8890.)) * (-t * 34.).exp());
-            }
-            if track == 4 && [0, 3, 6, 7, 10, 12, 13].contains(&s) {
-                let f = if s % 3 == 0 { 210. } else { 320. };
-                add(at, 0.18, if s % 2 == 0 { -0.45 } else { 0.45 }, 0.2, &mut |t| sin(t * f * (1. + 0.5 * (-t * 40.).exp())) * (-t * 22.).exp());
+            match tune.perc {
+                Perc::Sleigh if s % 2 == 0 => add(at, 0.12, -0.4, 0.05, &mut |t| (sin(t * 5400.) + sin(t * 7130.) + sin(t * 8890.)) * (-t * 34.).exp()),
+                Perc::Hands if [0, 3, 6, 7, 10, 12, 13].contains(&s) => {
+                    let f = if s % 3 == 0 { 210. } else { 320. };
+                    add(at, 0.18, if s % 2 == 0 { -0.45 } else { 0.45 }, 0.2, &mut |t| sin(t * f * (1. + 0.5 * (-t * 40.).exp())) * (-t * 22.).exp())
+                }
+                Perc::Clank if [2, 6, 7, 12].contains(&s) => {
+                    let f = if s == 7 { 830. } else { 610. };
+                    add(at, 0.25, 0.4, 0.07, &mut |t| (sin(t * f) + sin(t * f * 2.76) * 0.8 + sin(t * f * 5.4) * 0.5) * (-t * 17.).exp())
+                }
+                Perc::Shaker => {
+                    let v = if s % 4 == 2 { 0.1 } else { 0.05 };
+                    add(at, 0.06, -0.35, v, &mut |t| noise.range(-1., 1.) * (t * 90.).min(1.) * (-t * 48.).exp())
+                }
+                Perc::Wood if [0, 3, 6, 10, 12].contains(&s) => add(at, 0.09, -0.3, 0.13, &mut |t| sin(t * if s == 0 { 760. } else { 1020. }) * (-t * 60.).exp()),
+                _ => {}
             }
             // Bass
-            let hit = if track == 2 { s % 4 != 0 } else if track == 1 { [0, 3, 6, 8, 11, 14].contains(&s) } else { s % 2 == 0 };
-            if hit {
+            if tune.bass.contains(&s) {
                 let up = if s % 4 == 2 { 12. } else if s == 14 { 7. } else { 0. };
                 let f = note(root - 24. + chord + up - if chord > 7. { 12. } else { 0. });
                 let mut lp = 0.;
@@ -374,7 +442,7 @@ pub fn compose(track: usize) -> (Vec<f32>, Vec<f32>) {
                 });
             }
             // Arpeggio
-            if section != 0 || track == 2 {
+            if section != 0 || tune.busy {
                 let a = [0., third, 7., 12., 7., third, 12., 7.][s % 8];
                 let f = note(root + 12. + chord + a - if chord > 7. { 12. } else { 0. });
                 add(at, step * 2.2, if s % 2 == 0 { -0.55 } else { 0.55 }, 0.05, &mut |t| {
@@ -412,12 +480,18 @@ pub fn compose(track: usize) -> (Vec<f32>, Vec<f32>) {
                 for (d, v, pan) in [(0usize, 0.12, 0.1), (3, 0.04, -0.6), (6, 0.022, 0.6)] {
                     add(at + d * sps, len, pan, v, &mut |t| {
                         let vib = 1. + 0.004 * sin(t * 5.5) * (t * 4.).min(1.);
-                        let w = match track {
-                            0 => sq(t * f * vib) * 0.55 + sin(t * f) * 0.6,
-                            3 => (sin(t * f * 2.) * 0.6 + sin(t * f * 5.4) * 0.35 * (-t * 9.).exp() + sin(t * f) * 0.4) * (0.3 + 0.7 * (-t * 5.).exp()),
-                            4 => sin(t * f * vib) * 0.75 + sin(t * f * 2. * vib) * 0.22 + sin(t * f * 3.) * 0.08,
-                            1 => (saw(t * f * vib) * 0.5 + sin(t * f * 2.) * 0.4) * (0.45 + 0.55 * (-t * 7.).exp()),
-                            _ => (saw(t * f * vib) + saw(t * f * 1.008)) * 0.5,
+                        let p = t * f;
+                        let w = match tune.lead {
+                            Lead::Pulse => sq(p * vib) * 0.55 + sin(p) * 0.6,
+                            Lead::Bells => (sin(p * 2.) * 0.6 + sin(p * 5.4) * 0.35 * (-t * 9.).exp() + sin(p) * 0.4) * (0.3 + 0.7 * (-t * 5.).exp()),
+                            Lead::Flute => sin(p * vib) * 0.75 + sin(p * 2. * vib) * 0.22 + sin(p * 3.) * 0.08,
+                            Lead::Twang => (saw(p * vib) * 0.5 + sin(p * 2.) * 0.4) * (0.45 + 0.55 * (-t * 7.).exp()),
+                            Lead::Saws => (saw(p * vib) + saw(p * 1.008)) * 0.5,
+                            Lead::Organ => (sin(p) + sin(p * 2.) * 0.6 + sin(p * 3.) * 0.35 + sin(p * 4.) * 0.3 + sin(p * 6.) * 0.15) * 0.5,
+                            Lead::MusicBox => (sin(p * 2.) + sin(p * 4.) * 0.4 * (-t * 6.).exp() + sin(p * 11.) * 0.12 * (-t * 25.).exp()) * (-t * 3.5).exp() * 1.3,
+                            Lead::Koto => (saw(p) * 0.35 + sin(p) * 0.6 + sin(p * 3.) * 0.3 * (-t * 14.).exp()) * (0.12 + 0.88 * (-t * 8.).exp()) * 1.3,
+                            Lead::Brass => (saw(p * vib) * 0.55 + sin(p) * 0.4) * (t * 16.).min(1.),
+                            Lead::Chip => (sq(p * vib) * 0.5 + sq(p * 2.) * 0.18) * (0.5 + 0.5 * (-t * 9.).exp()),
                         };
                         w * (0.5 + 0.5 * (-t * 5.).exp())
                     });
@@ -485,7 +559,7 @@ pub fn music(
         bank.asked[i] = true;
         let p = bank.pending.clone();
         std::thread::spawn(move || {
-            let (l, r) = compose(i);
+            let (l, r) = compose(&TRACKS[i].tune);
             let w = wav(&l, Some(&r));
             if let Ok(mut p) = p.lock() {
                 p.push((i, w));
@@ -607,7 +681,7 @@ mod tests {
             let peak = w.iter().fold(0f32, |a, v| a.max(v.abs()));
             assert!(w.iter().all(|v| v.is_finite()) && peak > 0.03 && peak < 3., "{s:?} {peak}");
         }
-        for (i, (l, _)) in par(TRACKS.len().max(32), |i| if i < TRACKS.len() { compose(i) } else { default() }).into_iter().enumerate().take(TRACKS.len()) {
+        for (i, (l, _)) in par(TRACKS.len().max(32), |i| if i < TRACKS.len() { compose(&TRACKS[i].tune) } else { default() }).into_iter().enumerate().take(TRACKS.len()) {
             let rms = (l.iter().map(|v| v * v).sum::<f32>() / l.len() as f32).sqrt();
             assert!((0.04..0.5).contains(&rms), "track {i} rms {rms}");
         }

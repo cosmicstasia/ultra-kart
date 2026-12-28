@@ -165,6 +165,112 @@ def common():
     G('stand', parts, far=0.25, ao=1.5)
 
 
+# ---- rocks and machines that every track shares ------------------------------
+
+def rocks():
+    """Bare stone, coloured by whatever ground it stands on."""
+    rm, fol = M('rock', 0xFFFFFF, 0.92), M('foliage', 0xFFFFFF, 0.85)
+    for k in range(3):
+        G(f'rock{k}', [cliff_stone(rock((0, 0.35, 0), (1.3, 1.0 + 0.3 * k, 1.1), rm, k * 2.3 + 1, 26), 0.6)], far=0.35)
+    # A leaning tooth of rock
+    for k in range(2):
+        R.seed(80 + k)
+        obs = [ell((0.5 * y * (0.3 - 0.2 * k) + rr(-0.4, 0.4), y, rr(-0.4, 0.4)), ((3.4 - 0.27 * y) * rr(0.85, 1.1), 1.9, (2.8 - 0.22 * y) * rr(0.85, 1.1)), rm, None, 12) for y in range(0, 11 + 3 * k, 2)]
+        obs += [ell((rr(-3.4, 3.4), rr(0, 1.8), rr(-3, 3)), rr(1.2, 2.2), rm, None, 10) for _ in range(5)]
+        o = fuse(obs, rm, 0.42, 3)
+        rough(o, 0.6, 0.45)
+        mod(o, 'DECIMATE', ratio=min(1, 3600 / max(1, sum(len(p.vertices) - 2 for p in o.data.polygons)))); bake(o); angle_shade(o, 38)
+        G(f'crag{k}', [cliff_stone(o, 1.5)], far=0.3, ao=3)
+    # Natural arches for the caves. The road passes along Z, between x = +-13
+    for k in range(3):
+        R.seed(40 + k)
+        obs = []
+        for j in range(27):
+            u = j / 26
+            a = math.pi * u
+            x, y = 16.6 * math.cos(a), 11.2 * math.sin(a) ** 0.72
+            if k == 2 and x > 11 and 1.5 < y < 8.5:
+                continue
+            for z in (-2.6, 0, 2.6):
+                obs.append(ell((x + rr(-0.5, 0.5), y + rr(-0.4, 0.5), z + rr(-0.4, 0.4)), (rr(2.9, 3.6), rr(2.2, 2.9), rr(2.0, 2.7)), rm, None, 12))
+        for s in (-1, 1):
+            obs += [ell((s * 18.3, y, rr(-1, 1)), (4.2, 3.2, 4.2), rm, None, 12) for y in ((-1.5, 2, 5, 8) if not (k == 2 and s > 0) else (-1.5, 10.5))]
+        if k == 2:
+            obs += [tube([(16.5, -2, 1.5), (15.9, 4, 1.2), (16.8, 10, 1.5)], [2.1, 1.35, 2.2], rm, 12, 4)]
+        o = fuse(obs, rm, 0.55, 5)
+        rough(o, 0.62, 0.33)
+        mod(o, 'DECIMATE', ratio=min(1, 7000 / max(1, sum(len(p.vertices) - 2 for p in o.data.polygons)))); bake(o); angle_shade(o, 42)
+        cliff_stone(o, 9)
+        parts = [o]
+        G(f'cave{k}', parts, far=0.25, ao=6)
+        # Ivy hanging from the roof, a model of its own so it keeps its colours
+        parts = []
+        for j in range(22):
+            x = rr(-12, 12)
+            y = 11.2 * max(0.1, 1 - (x / 16.6) ** 2) ** 0.36 - 1.2
+            L, z = rr(0.8, 2.6), rr(-4.2, 4.2)
+            parts.append(tint(tube([(x, y + 0.9, z), (x + rr(-0.1, 0.1), y - L * 0.5, z), (x + rr(-0.2, 0.2), y - L, z)], [0.07, 0.05, 0.02], fol, 5, 2), lambda p, n, c: lin(0x35762F)))
+            for i in range(int(L * 6)):
+                u, a, g = (i + 0.5) / int(L * 6), i * 2.4 + j, rr(0.75, 1.15)
+                r = 0.26 * (1.1 - 0.6 * u)
+                parts.append(tint(ell((x + r * math.cos(a), y - L * u, z + r * math.sin(a)), (0.21 * (1.2 - 0.5 * u), 0.05, 0.16), fol, rot(35 * math.sin(a), math.degrees(-a), -35), 6), lambda p, n, c: tuple(v * g for v in lin(0x5DAA3F))))
+        G(f'vines{k}', parts, far=0.3, ao=0.5)
+    # Sea stacks
+    for k in range(2):
+        R.seed(60 + k)
+        obs = [ell((rr(-0.8, 0.8), y, rr(-0.8, 0.8)), (rr(3.6, 4.6) * (1.15 - 0.045 * y), 2.2, rr(3.4, 4.4) * (1.15 - 0.045 * y)), rm, None, 14) for y in (0, 2.4, 4.8, 7.2, 9.4, 11.4)[:6 - k]]
+        if k:
+            obs += [ell((5.6, y, 0.5), (2.4, 2.0, 2.4), rm, None, 12) for y in (0, 2.2, 4.4)]
+        o = fuse(obs, rm, 0.5, 4)
+        rough(o, 0.7, 0.36)
+        mod(o, 'DECIMATE', ratio=min(1, 5000 / max(1, sum(len(p.vertices) - 2 for p in o.data.polygons)))); bake(o); angle_shade(o, 42)
+        cliff_stone(o, 7)
+        top = 13.0 - 2.2 * k
+        parts = [o] + [blob((rr(-2, 2), top - 0.6, rr(-2, 2)), rr(0.7, 1.2), fol, j, 0x2E7E3A, 0x86C650, 10) for j in range(5)]
+        G(f'stack{k}', parts, far=0.3, ao=4)
+
+
+def machines():
+    """What a track's machines look like unless its own set says otherwise. Each acts at the origin."""
+    st, dk, ylw, wd = M('machine steel', 0x8E97A6, 0.4, 0.7), dark(), M('machine yellow', 0xFFC21A, 0.4), white()
+    hot = lamp_glow('machine hot', 0xFF7A2A, 5)
+    G('mast', [tube([(0, -1.5, 0), (0, 7.0, 0)], [0.11, 0.07], wd, 10), ell((0, 7.1, 0), 0.15, M('gold', 0xF7C948, 0.2, 1.0), None, 12)], far=0.4)
+    # Lantern on a bracket, front towards -Z
+    parts = [box((0, 0.35, 0.1), (0.1, 0.35, 0.06), dark(), 0.02), tube([(0, 0.6, 0.05), (0, 0.72, -0.35), (0, 0.55, -0.55)], 0.035, dark(), 7, 4), lathe([(0.001, 0.52), (0.1, 0.47), (0.24, 0.34), (0.2, 0.33), (0.2, -0.05), (0.24, -0.07), (0.12, -0.14), (0.001, -0.14)], dark(), 'y', 6, (0, 0, -0.55)), ell((0, 0.13, -0.55), (0.215, 0.2, 0.215), lamp_glow('lantern', 0xFFB75E, 7), None, 12)]
+    G('lantern', parts, ao=0.4)
+    # A slamming block, three metres either way, with a worried face
+    p = [box((0, 1.9, 0), (2.95, 1.75, 1.95), st, 0.28, None, 3), box((0, 0.28, 0), (3.0, 0.28, 2.0), dk, 0.1), tube([(0, 3.6, 0), (0, 12, 0)], [0.55, 0.5], chrome(), 18, 1)]
+    p += [plate([(-0.5, -0.5), (0.0, -0.5), (0.5, 0.5), (0.0, 0.5)], 0.06, ylw if k % 2 else dk, None, (-2.4 + 0.53 * k, 0.72, z), 0.01) for k in range(10) for z in (-1.99, 1.99)]
+    p += [x for z, q in ((-1.98, 1), (1.98, -1)) for s in (-1, 1) for x in (ell((0.95 * s, 2.45, z), (0.52, 0.56, 0.16), wd, None, 20), ell((0.82 * s, 2.35, z - 0.12 * q), (0.24, 0.3, 0.1), black(), None, 16), box((1.0 * s, 3.05, z - 0.1 * q), (0.55, 0.11, 0.1), dk, 0.05, rot(0, 0, -16 * s)))]
+    p += [tube([(-0.7, 1.45, z), (0, 1.62, z), (0.7, 1.45, z)], 0.07, dk, 8) for z in (-2.0, 2.0)]
+    p += [ell((x, y, z), 0.13, chrome(), None, 10) for x in (-2.6, 2.6) for y in (1.3, 3.3) for z in (-1.95, 1.95)]
+    G('stomp', p, far=0.35, ao=1.2)
+    # The gate it hangs from, over a road 13 metres either way
+    p = [box((0, 13.6, 0), (14.6, 0.55, 0.9), ylw, 0.12)] + [box((x, 12.9, 0), (0.12, 0.25, 0.95), dk, 0.02) for x in range(-13, 14, 2)]
+    for s in (-1, 1):
+        for z in (-0.9, 0.9):
+            p.append(tube([(14 * s, -2, z * 1.6), (14 * s, 13.4, z * 0.6)], 0.24, st, 10, 1))
+        p += [tube([(14 * s, 1.5 + 2.4 * k, z * (1.45 - 0.17 * k)), (14 * s, 3.6 + 2.4 * k, -z * (1.3 - 0.17 * k))], 0.09, st, 6, 1) for k in range(5) for z in (-0.9, 0.9)]
+        p += [box((14 * s, 0, 0), (0.9, 0.35, 2.1), dk, 0.1), ell((14 * s, 14.45, 0), 0.32, lamp_glow('beacon', 0xFF5A2A, 7), None, 12)]
+    G('stomp.frame', p, far=0.35, ao=1.5)
+    # Steam vent and burner sit flush with the road
+    p = [lathe([(2.2, -0.2), (2.2, 0.05), (1.95, 0.10), (1.8, 0.10), (1.75, 0.03), (1.75, -0.2)], st, 'y', 36)] + [box((0, 0.02, -1.5 + 0.43 * k), (1.7 * math.sqrt(max(0.05, 1 - ((-1.5 + 0.43 * k) / 1.75) ** 2)), 0.05, 0.09), dk, 0.02) for k in range(8)] + [ell((2.0 * math.cos(a), 0.1, 2.0 * math.sin(a)), 0.09, chrome(), None, 8) for a in [TAU * k / 10 for k in range(10)]] + [ell((0, -0.12, 0), (1.7, 0.02, 1.7), lamp_glow('vent glow', 0x6FD8FF, 2), None, 24)]
+    G('vent', p, ao=0.5)
+    p = [lathe([(1.5, -0.2), (1.5, 0.04), (1.2, 0.12), (0.95, 0.12), (0.8, 0.02), (0.8, -0.2)], dk, 'y', 30), ell((0, -0.1, 0), (0.85, 0.05, 0.85), hot, None, 20)] + [box((1.1 * math.cos(a), 0.11, 1.1 * math.sin(a)), (0.16, 0.04, 0.1), ylw, 0.02, rot(0, -math.degrees(a), 0)) for a in [TAU * k / 8 for k in range(8)]]
+    G('flame', p, ao=0.5)
+    # Bouncy pad
+    rd = M('spring red', 0xFF3D5A, 0.3)
+    p = [lathe([(1.9, -0.2), (1.9, 0.15), (1.75, 0.22), (1.6, 0.15), (1.6, -0.2)], st, 'y', 36), lathe([(0.001, 0.52), (0.7, 0.5), (1.3, 0.38), (1.62, 0.12)], rd, 'y', 36), torus((0, 0.44, 0), 0.75, 0.07, wd, None, 32, 6), torus((0, 0.29, 0), 1.35, 0.06, wd, None, 36, 6)] + [plate([(-0.32, -0.25), (0, 0.15), (0.32, -0.25), (0.32, 0.05), (0, 0.45), (-0.32, 0.05)], 0.05, wd, rot(-90, 0, 0), (0, 0.55, 0), 0.01)]
+    G('spring', p, ao=0.4)
+    # Windsock, blowing towards -Z
+    p = [torus((0, 0, 0), 0.62, 0.05, st, rot(90, 0, 0), 24, 6)]
+    for k in range(5):
+        a, b = 0.62 - 0.09 * k, 0.62 - 0.09 * (k + 1)
+        o = lathe([(a, -0.75 * k), (b, -0.75 * (k + 1))], M('sock red', 0xFF4A2E, 0.8) if k % 2 == 0 else M('sock white', 0xFFFFFF, 0.8), 'z', 20)
+        p.append(sway(o, lambda q: 0.02 - 0.05 * q.z))
+    G('windsock', p, ao=0)
+
+
 # ---- coast -------------------------------------------------------------------
 
 def coast():
@@ -192,9 +298,6 @@ def coast():
         c = V((0, 0.5, 0)) + V((d.x * 1.15, d.y * 0.78, d.z * 0.85))
         parts += [ell(c + V((0.07 * math.cos(j * 1.256), 0, 0.07 * math.sin(j * 1.256))), (0.075, 0.03, 0.075), M('hibiscus', 0xFF4F7B, 0.6), None, 6) for j in range(5)] + [ell(c + V((0, 0.03, 0)), 0.035, M('pollen', 0xFFC21A, 0.6), None, 6)]
     G('bush', parts, far=0.3)
-    rm = M('rock', 0xFFFFFF, 0.92)
-    for k in range(3):
-        G(f'rock{k}', [cliff_stone(rock((0, 0.35, 0), (1.3, 1.0 + 0.3 * k, 1.1), rm, k * 2.3 + 1, 26), 0.6)], far=0.35)
     for k, col in enumerate((0xE94F37, 0x2B9EB3, 0xFCAB10)):
         cn = M(f'canvas{k}', col, 0.8)
         wh = M('canvas white', 0xFFFAF0, 0.8)
@@ -369,7 +472,6 @@ def harbour():
     parts = [lathe([(0.34, -0.6), (0.34, 0.12), (0.2, 0.3), (0.11, 0.55), (0.075, 1.2), (0.065, 4.2), (0.1, 4.3), (0.001, 4.35)], iron, 'y', 16), tube([(0, 4.2, 0), (0, 4.75, -0.2), (0, 4.75, -0.75), (0, 4.5, -0.9)], 0.045, iron, 8, 5)]
     parts += [lathe([(0.05, 4.52), (0.3, 4.36), (0.34, 4.28), (0.001, 4.3)], iron, 'y', 18, (0, 0, -0.9)), ell((0, 4.16, -0.9), (0.2, 0.22, 0.2), lamp_glow('lamp', 0xFFE2A8, 4), None, 14), box((0, 3.3, 0.45), (0.02, 0.62, 0.32), M('banner', 0x1E9BC4, 0.8), 0.005), box((0, 3.3, 0.45), (0.025, 0.12, 0.2), tr_, 0.005), tube([(0, 3.95, 0), (0, 3.95, 0.8)], 0.025, iron, 6)]
     G('lamp', parts, far=0.35, ao=0.6)
-    G('mast', [tube([(0, -1.5, 0), (0, 7.0, 0)], [0.11, 0.07], tr_, 10), ell((0, 7.1, 0), 0.15, M('gold', 0xF7C948, 0.2, 1.0), None, 12)], far=0.4)
     # Market stalls
     for k, (a, goods) in enumerate(((0xE94F37, (0xFF9F1C, 0xE8372C, 0x8AC926)), (0x2B9EB3, (0xFFD93D, 0xB5179E, 0xFF7B54)))):
         cl, wh = M(f'awning{k}', a, 0.8), M('canvas white', 0xFFFAF0, 0.8)
@@ -446,56 +548,6 @@ def rough(o, amp, k):
 def seaside():
     wood, tr_, rm = M('trunk', 0x7A5636, 0.9), M('house trim', 0xFFF8EC, 0.6), M('rock', 0xFFFFFF, 0.92)
     fol = M('foliage', 0xFFFFFF, 0.85)
-    # Natural arches for the caves. The road passes along Z, between x = +-13
-    for k in range(3):
-        R.seed(40 + k)
-        obs = []
-        for j in range(27):
-            u = j / 26
-            a = math.pi * u
-            x, y = 16.6 * math.cos(a), 11.2 * math.sin(a) ** 0.72
-            if k == 2 and x > 11 and 1.5 < y < 8.5:
-                continue
-            for z in (-2.6, 0, 2.6):
-                obs.append(ell((x + rr(-0.5, 0.5), y + rr(-0.4, 0.5), z + rr(-0.4, 0.4)), (rr(2.9, 3.6), rr(2.2, 2.9), rr(2.0, 2.7)), rm, None, 12))
-        for s in (-1, 1):
-            obs += [ell((s * 18.3, y, rr(-1, 1)), (4.2, 3.2, 4.2), rm, None, 12) for y in ((-1.5, 2, 5, 8) if not (k == 2 and s > 0) else (-1.5, 10.5))]
-        if k == 2:
-            obs += [tube([(16.5, -2, 1.5), (15.9, 4, 1.2), (16.8, 10, 1.5)], [2.1, 1.35, 2.2], rm, 12, 4)]
-        o = fuse(obs, rm, 0.55, 5)
-        rough(o, 0.62, 0.33)
-        mod(o, 'DECIMATE', ratio=min(1, 7000 / max(1, sum(len(p.vertices) - 2 for p in o.data.polygons)))); bake(o); angle_shade(o, 42)
-        cliff_stone(o, 9)
-        parts = [o]
-        G(f'arch{k}', parts, far=0.25, ao=6)
-        # Ivy hanging from the roof, a model of its own so it keeps its colours
-        parts = []
-        for j in range(22):
-            x = rr(-12, 12)
-            y = 11.2 * max(0.1, 1 - (x / 16.6) ** 2) ** 0.36 - 1.2
-            L, z = rr(0.8, 2.6), rr(-4.2, 4.2)
-            parts.append(tint(tube([(x, y + 0.9, z), (x + rr(-0.1, 0.1), y - L * 0.5, z), (x + rr(-0.2, 0.2), y - L, z)], [0.07, 0.05, 0.02], fol, 5, 2), lambda p, n, c: lin(0x35762F)))
-            for i in range(int(L * 6)):
-                u, a, g = (i + 0.5) / int(L * 6), i * 2.4 + j, rr(0.75, 1.15)
-                r = 0.26 * (1.1 - 0.6 * u)
-                parts.append(tint(ell((x + r * math.cos(a), y - L * u, z + r * math.sin(a)), (0.21 * (1.2 - 0.5 * u), 0.05, 0.16), fol, rot(35 * math.sin(a), math.degrees(-a), -35), 6), lambda p, n, c: tuple(v * g for v in lin(0x5DAA3F))))
-        G(f'vines{k}', parts, far=0.3, ao=0.5)
-    # Sea stacks
-    for k in range(2):
-        R.seed(60 + k)
-        obs = [ell((rr(-0.8, 0.8), y, rr(-0.8, 0.8)), (rr(3.6, 4.6) * (1.15 - 0.045 * y), 2.2, rr(3.4, 4.4) * (1.15 - 0.045 * y)), rm, None, 14) for y in (0, 2.4, 4.8, 7.2, 9.4, 11.4)[:6 - k]]
-        if k:
-            obs += [ell((5.6, y, 0.5), (2.4, 2.0, 2.4), rm, None, 12) for y in (0, 2.2, 4.4)]
-        o = fuse(obs, rm, 0.5, 4)
-        rough(o, 0.7, 0.36)
-        mod(o, 'DECIMATE', ratio=min(1, 5000 / max(1, sum(len(p.vertices) - 2 for p in o.data.polygons)))); bake(o); angle_shade(o, 42)
-        cliff_stone(o, 7)
-        top = 13.0 - 2.2 * k
-        parts = [o] + [blob((rr(-2, 2), top - 0.6, rr(-2, 2)), rr(0.7, 1.2), fol, j, 0x2E7E3A, 0x86C650, 10) for j in range(5)]
-        G(f'stack{k}', parts, far=0.3, ao=4)
-    # Lantern on a bracket, front towards -Z
-    parts = [box((0, 0.35, 0.1), (0.1, 0.35, 0.06), dark(), 0.02), tube([(0, 0.6, 0.05), (0, 0.72, -0.35), (0, 0.55, -0.55)], 0.035, dark(), 7, 4), lathe([(0.001, 0.52), (0.1, 0.47), (0.24, 0.34), (0.2, 0.33), (0.2, -0.05), (0.24, -0.07), (0.12, -0.14), (0.001, -0.14)], dark(), 'y', 6, (0, 0, -0.55)), ell((0, 0.13, -0.55), (0.215, 0.2, 0.215), lamp_glow('lantern', 0xFFB75E, 7), None, 12)]
-    G('lantern', parts, ao=0.4)
     # Coral, kelp and what the tide leaves behind
     for k, (lo, hi) in enumerate(((0xE2476B, 0xFFA7A0), (0xF08A2E, 0xFFD98A), (0x8E4FD0, 0xE0B0FF))):
         R.seed(80 + k)
@@ -664,8 +716,6 @@ def canyon():
             parts.append(flute(tube([(0.2 * d, y, 0.2 * z), (0.85 * d, y + 0.1, 0.85 * z if v == 2 and z == 1 else 0), (1.02 * d, y + 0.5, 0.95 * z if v == 2 and z == 1 else 0), (1.05 * d, y + l, 0.98 * z if v == 2 and z == 1 else 0)], [0.2, 0.25, 0.26, 0.22], cg, 20, 4), 0))
         parts += [ell((0.14 * math.cos(k * 1.256), h + 0.34, 0.14 * math.sin(k * 1.256)), (0.13, 0.07, 0.13), M('cactus bloom', 0xF25C8A, 0.6), None, 8) for k in range(5)]
         G(f'cactus{v}', parts, far=0.3)
-    for k in range(3):
-        G(f'rock{k}', [shade_rock(rock((0, 0.35, 0), (1.4, 1.1, 1.2), rm, k * 1.7 + 0.4, 22), 0x9E4A2B, 0xCB7040, 0xEDB886)], far=0.35)
     for v in range(2):
         h = 13 + 4 * v
         prof = [(1.9, -1.5)] + [((1.7 - 0.055 * i + 0.5 * noise.noise(V((i * 0.9, v * 9, 0))) + (0.75 if i in (11, 12) else 0)), i * h / 14) for i in range(14)] + [(0.7, h), (0.001, h + 0.25)]
@@ -845,12 +895,6 @@ def frost():
         p = [tube([(0, -0.6, 0), (0, h * 0.8, 0)], [0.32, 0.08], bark, 8)]
         p += [tier(0.9 + (h - 1.8) * (k / n) ** 0.93, (2.5 - 0.1 * v) * (1 - k / (n + 0.6)) ** 0.9, h / n * 1.45, k * 1.3 + v, 9) for k in range(n)]
         G(f'pine{v}', p, far=0.3, ao=1.4)
-    rm = M('rock', 0xFFFFFF, 0.92)
-    for k in range(3):
-        o = rock((0, 0.35, 0), (1.4, 1.1, 1.2), rm, k * 1.9 + 0.7, 24)
-        a, b, w = lin(0x4A5468), lin(0x7D8AA3), lin(0xF7FAFF)
-        tint(o, lambda p, n, c: mixc(mixc(a, b, fbm(p, 1.2)), w, smooth(0.35, 0.62, n.y + 0.3 * noise.noise(p * 2))))
-        G(f'rock{k}', [o], far=0.35)
     ic = M('ice', 0x9FE0FF, 0.08)
     for k in range(2):
         p = []
@@ -953,8 +997,6 @@ def jungle():
             p.append(ell(V((0, 0.55, 0)) + q @ V((l * 0.55, 0, 0)), (l * 0.55, 0.035, l * 0.26), M(f'lotus{ring}', (0xFF5FB8, 0xFF8FD0, 0xFFC4E8)[ring], 0.4, 0, (0.7, 1.0, 1.5)[ring]), q, 10))
     p += [ell((0, 0.66, 0), 0.14, lamp_glow('lotus heart', 0xFFE27A, 6), None, 10), tube([(0, -0.2, 0), (0, 0.55, 0)], 0.05, M('vine', 0x4F7D31, 0.8), 6)] + [ell((0.8 * math.cos(a), 0.06, 0.8 * math.sin(a)), (0.5, 0.03, 0.42), M('lily', 0x2E8B4A, 0.45), rot(0, -math.degrees(a), 0), 14) for a in (0.3, 2.4, 4.4)]
     G('lotus', p, far=0.4, ao=0)
-    for k in range(3):
-        G(f'rock{k}', [mossy(rock((0, 0.35, 0), (1.4, 1.1, 1.2), M('rock', 0xFFFFFF, 0.92), k * 2.1 + 0.9, 22), 0x6B685C, 0x9A9584)], far=0.35)
     def carved(c, h, m=st, b=0.06): return mossy(box(c, h, m, b, None, 2))
     # Stepped pyramid with a glowing doorway
     p = []

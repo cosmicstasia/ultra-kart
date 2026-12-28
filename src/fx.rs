@@ -1,5 +1,5 @@
 //! Particles and skid marks, each drawn as one dynamic mesh.
-use crate::{geom::*, kart::*, materials::dot_image, race::MAX_PLAYERS, track::*, util::*, view::{Eye, layer}};
+use crate::{audio::*, geom::*, kart::*, look::Fluid, materials::dot_image, race::*, track::*, util::*, view::{Eye, layer}};
 use bevy::{camera::visibility::{NoFrustumCulling, RenderLayers}, light::NotShadowCaster, prelude::*};
 
 #[derive(Clone)]
@@ -143,13 +143,7 @@ pub fn emit(time: Res<Time>, t: Res<Track>, mut fx: ResMut<Particles>, mut m: Re
     if dt <= 0. {
         return;
     }
-    let dust = match t.theme {
-        Theme::Coast => [0.75, 0.66, 0.45],
-        Theme::Canyon => [0.62, 0.33, 0.18],
-        Theme::Neon => [0.3, 0.5, 0.9],
-        Theme::Frost => [0.88, 0.92, 1.],
-        Theme::Jungle => [0.34, 0.25, 0.13],
-    };
+    let dust = t.def().look.dust;
     for k in &q {
         let (f, up) = (heading(k.yaw), t.normal(k.s, k.lat));
         let r = f.cross(Vec3::Y);
@@ -422,24 +416,110 @@ pub fn weather(time: Res<Time>, t: Res<Track>, mut fx: ResMut<Particles>, cams: 
         let (last, due) = (&mut last[*n], &mut due[*n]);
         let vel = ((cam.translation - *last) / dt.max(1e-3)).clamp_length_max(45.);
         *last = cam.translation;
-        let rate = match t.theme {
-            Theme::Frost => 130.,
-            Theme::Jungle => 26.,
-            Theme::Canyon => 14.,
-            _ => return,
-        };
-        *due += rate * dt / (cams.iter().len() as f32).sqrt();
+        let w = &t.def().look.weather;
+        if w.rate == 0. {
+            return;
+        }
+        *due += w.rate * dt / (cams.iter().len() as f32).sqrt();
         while *due >= 1. {
             *due -= 1.;
             // Ahead of the camera, where it is about to be
             let j = fx.rng.dir() * fx.rng.range(5., 20.);
             let at = cam.translation + *cam.forward() * 11. + vel * 0.5 + j;
             let drift = fx.rng.dir();
-            match t.theme {
-                Theme::Frost => fx.add(P { pos: at + Vec3::Y * 3., vel: drift * 1.2 - Vec3::Y * 2.6 + Vec3::X * 1.5, size: 0.055, grow: 0., col: [1., 1., 1., 0.85], life: 2.2, max: 2.2, drag: 0., grav: 0., add: false, streak: 0. }),
-                Theme::Jungle => fx.add(P { pos: at, vel: drift * 0.8, size: 0.06, grow: -0.3, col: [1.8, 2., 0.5, 0.7], life: 2.4, max: 2.4, drag: 0., grav: 0., add: true, streak: 0. }),
-                _ => fx.add(P { pos: at, vel: drift + Vec3::X * 4., size: 0.05, grow: 0., col: [0.8, 0.5, 0.3, 0.5], life: 1.8, max: 1.8, drag: 0., grav: 0., add: false, streak: 0. }),
+            // Whatever falls starts higher, and whatever rises lower
+            let pos = at - Vec3::Y * w.vel.y * w.life * 0.5;
+            let life = w.life * fx.rng.range(0.7, 1.1);
+            fx.add(P { pos, vel: w.vel + drift * w.stir, size: w.size, grow: 0., col: w.col, life, max: life, drag: 0., grav: 0., add: w.lit, streak: w.streak });
+        }
+    }
+}
+
+/// Steam, fire, dust and sparks from the track's machines, with their sounds.
+pub fn machines(time: Res<Time>, t: Res<Track>, race: Res<Race>, mut fx: ResMut<Particles>, mut sfx: ResMut<SfxQueue>, cams: Query<&Transform, With<Eye>>, q: Query<(&Kart, Option<&Player>)>) {
+    let dt = time.delta_secs().min(0.05);
+    let ears = Ears::new(cams.iter().map(|c| c.translation));
+    let fluid = t.def().look.liquid.map(|l| l.kind);
+    for m in &t.machines {
+        let p = t.point(m.s, m.d);
+        if ears.near(p) > 150. {
+            continue;
+        }
+        let (was, b) = (t.beat(m, race.clock - dt), t.beat(m, race.clock));
+        let starts = b.live && !was.live;
+        let v = ears.volume(p);
+        let mut some = |rate: f32| {
+            let n = rate * dt;
+            n as usize + (fx.rng.f() < n.fract()) as usize
+        };
+        match m.act {
+            Act::Vent | Act::Flame => {
+                let fire = m.act == Act::Flame;
+                let (n, wisps) = (some(90. * b.on), some(14. * b.warn));
+                for _ in 0..n {
+                    let side = fx.rng.dir().with_y(0.) * 0.5;
+                    let pos = p + side + Vec3::Y * 0.2;
+                    let up = fx.rng.range(9., 15.);
+                    if fire {
+                        fx.add(P { pos, vel: side * 2.5 + Vec3::Y * up, size: 0.5, grow: 0.9, col: [4.5, 1.5, 0.25, 0.75], life: 0.5, max: 0.5, drag: 1.5, grav: 0., add: true, streak: 0. });
+                    } else {
+                        let c = if fluid == Some(Fluid::Lava) { [0.45, 0.4, 0.4, 0.4] } else { [0.95, 0.97, 1., 0.42] };
+                        fx.add(P { pos, vel: side * 3. + Vec3::Y * up, size: 0.45, grow: 2.2, col: c, life: 0.8, max: 0.8, drag: 1.6, grav: 0., add: false, streak: 0. });
+                    }
+                }
+                for _ in 0..wisps {
+                    let d = fx.rng.dir() * 0.6;
+                    fx.smoke(p + d.with_y(0.1), Vec3::Y * 2. + d, if fire { [0.25, 0.2, 0.18] } else { [0.9, 0.93, 0.96] }, 0.3, 0.3, 0.7);
+                }
+                if starts {
+                    sfx.play(Sfx::Steam, 0.8 * v);
+                }
             }
+            Act::Stomp(w) if starts => {
+                sfx.play(Sfx::Slam, 0.95 * v);
+                let f = t.frame(m.s);
+                let dust = t.def().look.dust;
+                for k in 0..26 {
+                    let a = k as f32 / 26. * std::f32::consts::TAU;
+                    let out = f.right * a.cos() + f.tan * a.sin();
+                    fx.smoke(p + f.right * a.cos() * w + f.tan * a.sin() * 2. + Vec3::Y * 0.2, out * 7. + Vec3::Y, dust, 0.5, 0.45, 0.8);
+                }
+            }
+            Act::Bolt if starts => {
+                sfx.play(Sfx::Zap, 1. * v);
+                fx.burst(p + Vec3::Y * 0.3, 30, [4., 6., 12.], 14., 0.22, 0.5);
+                fx.ring(p + Vec3::Y * 0.3, [1.5, 2.5, 5.]);
+            }
+            Act::Cross if starts => sfx.play(Sfx::Warn, 0.7 * v),
+            _ => {}
+        }
+    }
+    // Wind shows as streaks across the road
+    for z in &t.zones {
+        let Does::Wind(v) = z.does else { continue };
+        let v = v * crate::track::gust(race.clock);
+        let len = t.delta(z.from, z.to);
+        let n = 0.03 * len * v.abs() * dt * 3.;
+        for _ in 0..n as usize + (fx.rng.f() < n.fract()) as usize {
+            let s = z.from + len * fx.rng.f();
+            let f = t.frame(s);
+            let p = t.point(s, -v.signum() * f.hw * fx.rng.range(0., 1.4)) + Vec3::Y * fx.rng.range(0.4, 5.);
+            if ears.near(p) < 70. {
+                fx.add(P { pos: p, vel: f.right * v.signum() * 26., size: 0.05, grow: 0., col: [0.95, 0.98, 1., 0.35], life: 0.55, max: 0.55, drag: 0., grav: 0., add: false, streak: 0.09 });
+            }
+        }
+    }
+    for (k, me) in &q {
+        let v = if me.is_some() { 0.9 } else { 0.6 * ears.volume(k.pos) };
+        if k.ev.launch {
+            sfx.play(Sfx::Boing, v);
+            for i in 0..14 {
+                let a = i as f32 / 14. * std::f32::consts::TAU;
+                fx.smoke(k.pos, Vec3::new(a.cos(), 0.3, a.sin()) * 5., [0.95, 0.97, 1.], 0.4, 0.35, 0.5);
+            }
+        }
+        if k.ev.squash {
+            sfx.play(Sfx::Splat, v);
         }
     }
 }

@@ -1,11 +1,13 @@
-"""python3 art/textures.py
+"""blender -b --factory-startup -P art/textures.py -- [NAME...]
+
 
 Fetch CC0 surfaces from Poly Haven and pack them for the ground shader. Each becomes two pictures:
   NAME_c.jpg  colour divided by its own average, so the game's palette decides the hue
   NAME_n.jpg  normal x, normal y, roughness
-Needs ImageMagick. Downloads are kept in art/.cache.
+Run by Blender for its numpy. Needs ImageMagick. Downloads are kept in art/.cache.
 """
 import json, os, subprocess, sys, urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CACHE, OUT = f'{HERE}/.cache', f'{HERE}/../assets/textures'
@@ -17,7 +19,19 @@ SURFACES = {
     'asphalt': ('asphalt_track', 0.8, 0.0),
     'planks': ('weathered_planks', 0.95, 0.6),
     'stone': ('cobblestone_pavement', 0.95, 0.5),
+    'snow': ('snow_02', 1.3, 0.1),
+    'dirt': ('dirt', 1.0, 0.35),
+    'metal': ('metal_plate', 0.9, 0.0),
+    'lava': ('mud_cracked_dry_03', 1.0, 0.1),
+    'tiles': ('marble_tiles', 0.9, 0.2),
+    'moss': ('mossy_cobblestone', 0.95, 0.7),
+    'leaves': ('forest_leaves_02', 0.95, 1.0),
+    'brick': ('brick_pavement_02', 0.95, 0.4),
+    'slate': ('slate_floor', 0.95, 0.2),
+    'concrete': ('concrete_floor_worn_001', 1.0, 0.1),
 }
+# Drawn rather than photographed: height and brightness for each point of a 1024 grid
+DRAWN = ('circuit', 'wafer')
 
 
 def get(url, path=None):
@@ -34,7 +48,69 @@ def magick(*a):
 
 os.makedirs(CACHE, exist_ok=True)
 os.makedirs(OUT, exist_ok=True)
-for name, (src, gain, hue) in SURFACES.items():
+
+
+def drawn(name):
+    """Needs numpy. Raised parts are bright, so a surface can glow from them."""
+    import numpy as np
+    n = 1024
+    rng = np.random.default_rng(5)
+    y, x = np.mgrid[0:n, 0:n].astype(float)
+    grain = sum(np.kron(rng.random((n // k, n // k)), np.ones((k, k))) for k in (1, 2, 4)) / 3 - 0.5
+    if name == 'wafer':
+        # A waffle: deep squares between rounded ridges
+        d = np.minimum(np.abs((x / 128) % 1 - 0.5), np.abs((y / 128) % 1 - 0.5)) * 2
+        d = np.minimum(1 - np.abs((x / 128) % 1 * 2 - 1), 1 - np.abs((y / 128) % 1 * 2 - 1))
+        h = 1 - np.clip((d - 0.10) / 0.22, 0, 1) ** 2 * (3 - 2 * np.clip((d - 0.10) / 0.22, 0, 1))
+        c, bump, rough = 0.40 + 0.16 * h + 0.10 * grain, h * 9 + grain * 0.8, 0.62 + 0.1 * grain
+    else:
+        # Copper traces that run square and diagonal between round pads, and wrap at the edges
+        h = np.zeros((n, n))
+        def dot(px, py, r, v=1.0):
+            r = int(r)
+            a = np.arange(-r, r + 1)
+            yy, xx = np.meshgrid(a, a, indexing='ij')
+            m = yy * yy + xx * xx <= r * r
+            h[(int(py) + yy[m]) % n, (int(px) + xx[m]) % n] = v
+        free = np.zeros((32, 32), bool)
+        for _ in range(900):
+            gx, gy = rng.integers(0, 32, 2)
+            if free[gy, gx]:
+                continue
+            d = rng.integers(0, 8)
+            path = [(gx, gy)]
+            for _ in range(rng.integers(3, 15)):
+                if rng.random() < 0.22:
+                    d = (d + rng.choice([-1, 1])) % 8
+                a, b = path[-1]
+                q = (a + (1, 1, 0, -1, -1, -1, 0, 1)[d], b + (0, 1, 1, 1, 0, -1, -1, -1)[d])
+                if free[q[1] % 32, q[0] % 32] or (q[0] % 32, q[1] % 32) in [(u % 32, v % 32) for u, v in path]:
+                    break
+                path.append(q)
+            if len(path) < 3:
+                continue
+            for a, b in path:
+                free[b % 32, a % 32] = True
+            for (a, b), (c_, d_) in zip(path, path[1:]):
+                for t in np.linspace(0, 1, 34):
+                    dot((a + (c_ - a) * t + 0.5) * 32, (b + (d_ - b) * t + 0.5) * 32, 4)
+            for a, b in (path[0], path[-1]):
+                dot((a + 0.5) * 32, (b + 0.5) * 32, 11)
+                dot((a + 0.5) * 32, (b + 0.5) * 32, 4, 0.0)
+        c, bump, rough = 0.36 + 0.5 * h + 0.05 * grain, h * 2.5 + grain * 0.5, 0.42 - 0.2 * h + 0.05 * grain
+    gx = (np.roll(bump, -1, 1) - np.roll(bump, 1, 1)) / 2
+    gy = (np.roll(bump, -1, 0) - np.roll(bump, 1, 0)) / 2
+    l = np.sqrt(gx * gx + gy * gy + 1)
+    byte = lambda v: np.clip(v * 255, 0, 255).astype(np.uint8)
+    c = byte(np.stack([c] * 3, 2))
+    m = byte(np.stack([0.5 - gx / l / 2, 0.5 + gy / l / 2, rough], 2))
+    for part, a in (('c', c), ('n', m)):
+        subprocess.run(['magick', '-size', f'{n}x{n}', '-depth', '8', 'rgb:-', '-set', 'colorspace', 'sRGB', '-quality', '92', '-sampling-factor', '4:4:4', f'{OUT}/{name}_{part}.jpg'], input=a.tobytes(), check=True)
+
+
+for name in DRAWN:
+    drawn(name)
+def pack(name, src, gain, hue):
     f = {k: f'{CACHE}/{src}_{k}.jpg' for k in ('Diffuse', 'nor_gl', 'Rough')}
     if not all(os.path.exists(p) for p in f.values()):
         files = json.loads(get(f'https://api.polyhaven.com/files/{src}'))
@@ -49,3 +125,10 @@ for name, (src, gain, hue) in SURFACES.items():
     magick(f['nor_gl'], '(', f['Rough'], '-colorspace', 'Gray', ')', '(', '-clone', 0, '-channel', 'R', '-separate', ')', '(', '-clone', 0, '-channel', 'G', '-separate', ')',
            '-delete', 0, '-swap', '0,1', '-swap', '1,2', '-set', 'colorspace', 'sRGB', '-combine', '-quality', 90, '-sampling-factor', '4:4:4', f'{OUT}/{name}_n.jpg')
     print(name, 'from', src)
+
+
+
+args = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
+wanted = args or SURFACES
+with ThreadPoolExecutor(6) as pool:
+    list(pool.map(lambda n: pack(n, *SURFACES[n]), wanted))
