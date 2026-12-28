@@ -134,6 +134,14 @@ To take screenshots without opening a window:
 
 Settings, karts and best laps are saved in `~/.local/share/ultra-kart/save.txt`.
 
+### Releases
+
+GitHub tests and builds every push. To publish a release, set the new `version` in `Cargo.toml`,
+commit it, then push a matching tag:
+
+    git tag v0.3.0
+    git push origin v0.3.0
+
 ## Licence
 
 Ultra Kart is free software under the [GNU General Public License](LICENSE), version 3 or later.
