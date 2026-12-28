@@ -164,6 +164,7 @@ impl Raw {
         i.item |= j.item;
         i.item_held |= j.item_held;
         i.look_back |= j.look_back;
+        i.aim = if i.aim == 0 { j.aim } else { i.aim };
         let (m, n) = (&mut self.m, o.m);
         m.menu = (m.menu + n.menu).signum();
         m.ok |= n.ok;
@@ -261,6 +262,8 @@ fn read_keys(keys: &ButtonInput<KeyCode>, left: bool, right: bool) -> Raw {
             item: kj(&[KeyE], item_r, &[]),
             item_held: k(&[KeyE], item_r, &[]),
             look_back: k(&[KeyQ], &[ControlRight], &[]),
+            // There is no spare key for aiming, so looking back flips the throw
+            aim: 0,
             // Forward is held all race long on a keyboard, so drift dives instead
             lift: f(down) - f(!down && k(drift_l, drift_r, &[])),
         },
@@ -296,6 +299,7 @@ fn read_pad(p: &Gamepad) -> Raw {
             item: p.just_pressed(LeftTrigger) || p.just_pressed(West),
             item_held: p.pressed(LeftTrigger) || p.pressed(West),
             look_back: p.pressed(North),
+            aim: if y > 0.55 || p.pressed(DPadUp) { 1 } else if y < -0.55 || p.pressed(DPadDown) { -1 } else { 0 },
             lift: (air(-y) + f(p.pressed(DPadDown)) - f(p.pressed(DPadUp))).clamp(-1., 1.),
         },
         m: Menu {

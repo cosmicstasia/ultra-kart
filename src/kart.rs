@@ -18,6 +18,8 @@ pub struct Input {
     pub item: bool,
     pub item_held: bool,
     pub look_back: bool,
+    /// Where to throw: 1 ahead, -1 behind, 0 wherever the item usually goes.
+    pub aim: i8,
     /// In the air: 1 pulls up, -1 dives.
     pub lift: f32,
 }

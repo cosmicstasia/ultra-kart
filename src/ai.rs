@@ -8,6 +8,8 @@ pub struct Brain {
     lane: f32,
     lane_t: f32,
     item_t: f32,
+    /// Where the item about to be thrown should go.
+    pub aim: i8,
     drifting: bool,
     stuck: f32,
 }
@@ -15,7 +17,7 @@ pub struct Brain {
 impl Brain {
     pub fn new(seed: u32) -> Self {
         let mut rng = Rng::new(seed + 7);
-        Self { lane: rng.range(-2.5, 2.5), lane_t: rng.range(1., 4.), item_t: 2., drifting: false, stuck: 0., rng }
+        Self { lane: rng.range(-2.5, 2.5), lane_t: rng.range(1., 4.), item_t: 2., aim: 0, drifting: false, stuck: 0., rng }
     }
 }
 
@@ -147,12 +149,19 @@ pub fn use_item(b: &mut Brain, k: &Kart, t: &Track, ahead: f32, behind: f32, dt:
         return (false, k.trail);
     }
     let straight = t.frame(k.s + 15.).curv.abs() < 0.012;
+    // Discs go back at a close pursuer when there is nobody to hit ahead, and traps go over the
+    // bonnet at someone just in front
+    b.aim = match item {
+        Item::Disc if ahead > 35. && behind < 16. => -1,
+        Item::Goo | Item::Decoy if (9. ..30.).contains(&ahead) && behind > 14. => 1,
+        _ => 0,
+    };
     let go = match item {
         Item::Turbo | Item::TripleTurbo => straight && k.boost_t <= 0.,
-        Item::Disc => straight && ahead < 35. && b.item_t < -1.5,
+        Item::Disc => straight && (ahead < 35. || b.aim < 0) && b.item_t < -1.5,
         Item::Seeker | Item::Swarm => ahead < 90.,
         // Worth more as a guard, until someone is close enough to drive into it
-        Item::Goo | Item::Decoy => behind < 14. && b.item_t < -2.5,
+        Item::Goo | Item::Decoy => (behind < 14. || b.aim > 0) && b.item_t < -2.5,
         Item::Shield | Item::Blades => behind < 30. || ahead < 12. || b.item_t < -6.,
         Item::Pulse => k.rank > 2,
         Item::Hook => straight && (8. ..60.).contains(&ahead),

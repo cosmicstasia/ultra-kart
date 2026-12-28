@@ -46,6 +46,15 @@ impl Item {
     pub fn trails(self) -> bool {
         matches!(self, Disc | Seeker | Goo | Decoy)
     }
+    /// Which way it goes when thrown: 1 ahead, -1 behind.
+    pub fn throw_dir(self, input: &Input) -> f32 {
+        let usual = if matches!(self, Goo | Decoy) { -1. } else { 1. };
+        match input.aim {
+            0 if input.look_back => -usual,
+            0 => usual,
+            a => a as f32,
+        }
+    }
     pub fn uses(self) -> u8 {
         if self == TripleTurbo { 3 } else { 1 }
     }
@@ -237,7 +246,25 @@ pub fn fire(
                 }
             }
         }
-        let Some(it) = k.item.filter(|_| race.clock > 0. && k.spin_t <= 0. && k.respawn_t <= 0.) else {
+        let able = race.clock > 0. && k.spin_t <= 0. && k.respawn_t <= 0.;
+        // Empty-handed, the button flings an orbiting blade instead
+        if able && k.item.is_none() && k.blades > 0 && k.input.item {
+            k.blades -= 1;
+            k.throw_t = 0.;
+            let dir = heading(k.yaw) * Disc.throw_dir(&k.input);
+            let p = k.pos + dir * 2.2;
+            let (s, d) = t.locate(p, k.s);
+            c.spawn((
+                RacePart,
+                Shot { kind: Disc, owner: k.slot, target: None, s, d, vel: dir * (k.speed.max(0.) * 0.3 + 42.), life: 7., age: 0. },
+                art.get("disc"),
+                MeshMaterial3d(kit.solid.clone()),
+                Transform::from_translation(p + Vec3::Y * 0.6),
+            ));
+            sfx.play(Sfx::Shoot, ears.volume(k.pos));
+            continue;
+        }
+        let Some(it) = k.item.filter(|_| able) else {
             k.trail = false;
             continue;
         };
@@ -305,6 +332,19 @@ pub fn fire(
                 c.spawn((RacePart, Tether { slot, blade: None }, art.get("hook"), MeshMaterial3d(kit.solid.clone()), Transform::from_translation(k.pos)));
                 sfx.play(Sfx::Shoot, vol);
             }
+            // Lobbed ahead, to land and lie in wait
+            Goo | Decoy if it.throw_dir(&k.input) > 0. => {
+                let p = k.pos + f * 1.4 + Vec3::Y * 1.3;
+                c.spawn((
+                    RacePart,
+                    Shot { kind: it, owner: slot, target: None, s: k.s, d: k.lat, vel: heading(k.travel) * (k.speed.max(0.) + 17.) + Vec3::Y * (8.5 + k.vy.clamp(-4., 4.)), life: 4., age: 0. },
+                    art.get(if it == Goo { "goo" } else { "decoy" }),
+                    MeshMaterial3d(kit.solid.clone()),
+                    Transform::from_translation(p).with_scale(Vec3::splat(0.6)),
+                    NotShadowCaster,
+                ));
+                sfx.play(Sfx::Shoot, vol * 0.8);
+            }
             Goo | Decoy => {
                 let (s, d) = t.locate(k.pos - f * 2.6, k.s);
                 let up = Quat::from_rotation_arc(Vec3::Y, t.normal(s, d));
@@ -320,7 +360,7 @@ pub fn fire(
                 sfx.play(Sfx::Splat, vol);
             }
             Disc | Seeker | Twister => {
-                let dir = if it == Disc && k.input.look_back { -f } else { f };
+                let dir = if it == Disc { f * it.throw_dir(&k.input) } else { f };
                 let p = k.pos + dir * 2.2;
                 let (s, d) = t.locate(p, k.s);
                 let target = ahead(k.rank, 1).filter(|_| it == Seeker).map(|o| o.0);
@@ -462,6 +502,18 @@ pub fn shots(
                 let j = fx.rng.dir();
                 fx.smoke(p + j.with_y(0.1) * 1.2, j.cross(Vec3::Y) * 5. + Vec3::Y * 3., [0.6, 0.62, 0.66], 0.25, 0.5, 0.6);
             }
+            Goo | Decoy => {
+                s.vel.y -= 24. * dt;
+                p += s.vel * dt;
+                // Keep it on the road, so that it lands where it can be hit
+                let lim = t.frame(s.s).hw - 0.8;
+                if s.d.abs() > lim {
+                    p -= t.frame(s.s).right * (s.d - s.d.signum() * lim);
+                }
+                tr.rotation = Quat::from_rotation_y(s.age * 9.) * Quat::from_rotation_x((s.age * 7.).sin() * 0.5);
+                tr.scale = Vec3::splat(mix(0.6, 1., smooth(0., 0.5, s.age)));
+                fx.trail(old, if s.kind == Goo { [0.3, 1.5, 0.15] } else { [2.6, 0.7, 0.3] }, 0.16, 0.3);
+            }
             _ => {
                 p += s.vel * dt;
                 tr.rotation = Quat::from_rotation_y(s.age * 22.);
@@ -469,6 +521,16 @@ pub fn shots(
             }
         }
         (s.s, s.d) = t.locate(p, s.s);
+        if matches!(s.kind, Goo | Decoy) && s.vel.y < 0. && t.ground(s.s, s.d).is_some_and(|g| p.y < g + 0.15) {
+            let up = if s.kind == Goo { 0. } else { 1.25 };
+            tr.translation = t.point(s.s, s.d) + Vec3::Y * up;
+            tr.rotation = Quat::from_rotation_arc(Vec3::Y, t.normal(s.s, s.d));
+            tr.scale = Vec3::ONE;
+            fx.burst(tr.translation + Vec3::Y * 0.2, 16, if s.kind == Goo { [0.35, 1.3, 0.15] } else { [4., 0.6, 1.2] }, 5., 0.22, 0.45);
+            sfx.play(Sfx::Splat, ears.volume(p));
+            c.entity(e).remove::<Shot>().insert(Trap { s: s.s, d: s.d, kind: s.kind, owner: s.owner, age: 0.3 });
+            continue;
+        }
         if s.kind == Disc {
             let f = t.frame(s.s);
             let lim = f.hw + t.shoulder - 0.5;
@@ -693,6 +755,14 @@ mod tests {
         assert!(of(Goo)[0] > 6000 && of(Goo)[1] == 0, "Goo is a leader's item");
         assert!(of(Swarm)[0] == 0 && of(Decoy)[1] == 0);
         assert!(Item::ALL.iter().enumerate().all(|(i, x)| *x as usize == i));
+    }
+
+    #[test]
+    fn throws_go_where_they_are_aimed() {
+        let i = |aim, look_back| Input { aim, look_back, ..default() };
+        assert!(Disc.throw_dir(&i(0, false)) > 0. && Disc.throw_dir(&i(-1, false)) < 0. && Disc.throw_dir(&i(0, true)) < 0.);
+        assert!(Goo.throw_dir(&i(0, false)) < 0. && Goo.throw_dir(&i(1, false)) > 0. && Goo.throw_dir(&i(0, true)) > 0.);
+        assert!(Disc.throw_dir(&i(1, true)) > 0., "the stick has the last word");
     }
 
     #[test]

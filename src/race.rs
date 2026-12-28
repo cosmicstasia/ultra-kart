@@ -478,6 +478,7 @@ pub fn simulate(
             k.input = ai::drive(&mut b, k, &t, &hazards, good, race.tide, dt);
             if k.finish.is_none() {
                 (k.input.item, k.input.item_held) = ai::use_item(&mut b, k, &t, gap(k.rank.saturating_sub(1), k.progress), gap(k.rank + 1, k.progress), dt);
+                k.input.aim = b.aim;
             }
             // Keep the pack around the player without obvious cheating
             let lead = ((k.progress - mine) / 130.).clamp(-1., 1.);

@@ -64,7 +64,9 @@ F11 toggles full screen.
   It blocks one attack from the rear and spins anyone who drives into it. Let go to use it.
 - **Mind the tide:** on Coral Coast the sea rises as the race goes on. The low roads are quick on lap
   one and under water by lap three.
-- **Look back** while throwing a Bolt Disc to fire it behind you.
+- **Aim:** hold the stick forward or back as you let go of an item. Bolt Discs can be fired behind
+  you, and Goo Traps and Decoy Crystals can be lobbed ahead. On a keyboard, hold look back instead.
+- **Orbit Blades:** press the item button with empty hands to fling them one at a time, either way.
 
 ## Playing together
 
