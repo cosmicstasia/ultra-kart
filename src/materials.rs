@@ -1,0 +1,247 @@
+//! Custom shaders and generated textures.
+use crate::util::*;
+use bevy::{
+    asset::{RenderAssetUsages, embedded_asset},
+    image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
+    pbr::{ExtendedMaterial, MaterialExtension},
+    prelude::*,
+    render::render_resource::*,
+    shader::ShaderRef,
+};
+
+#[derive(Asset, TypePath, AsBindGroup, Clone)]
+pub struct SkyMaterial {
+    #[uniform(0)]
+    pub sky: Sky,
+}
+#[derive(ShaderType, Clone, Copy)]
+pub struct Sky {
+    pub top: Vec4,
+    pub horizon: Vec4,
+    pub ground: Vec4,
+    pub sun: Vec4,
+    pub sun_color: Vec4,
+    pub cloud: Vec4,
+    pub extra: Vec4,
+}
+impl Material for SkyMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://ultra_kart/shaders/sky.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+}
+
+#[derive(Asset, TypePath, AsBindGroup, Clone)]
+pub struct Water {
+    #[texture(100)]
+    #[sampler(101)]
+    pub normals: Handle<Image>,
+}
+impl MaterialExtension for Water {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://ultra_kart/shaders/water.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+}
+pub type WaterMaterial = ExtendedMaterial<StandardMaterial, Water>;
+
+#[derive(Asset, TypePath, AsBindGroup, Clone, Default)]
+pub struct Sway {
+    #[uniform(100)]
+    pub _pad: Vec4,
+}
+impl MaterialExtension for Sway {
+    fn vertex_shader() -> ShaderRef {
+        "embedded://ultra_kart/shaders/sway.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+}
+pub type SwayMaterial = ExtendedMaterial<StandardMaterial, Sway>;
+
+pub fn plugin(app: &mut App) {
+    embedded_asset!(app, "shaders/sky.wesl");
+    embedded_asset!(app, "shaders/water.wesl");
+    embedded_asset!(app, "shaders/sway.wesl");
+    app.add_plugins((
+        MaterialPlugin::<SkyMaterial>::default(),
+        MaterialPlugin::<WaterMaterial>::default(),
+        MaterialPlugin::<SwayMaterial>::default(),
+    ));
+}
+
+/// Build a tiling RGBA8 texture with a full mip chain.
+pub fn texture(w: usize, h: usize, srgb: bool, f: impl Fn(usize, usize) -> [f32; 4]) -> Image {
+    let mut level: Vec<[f32; 4]> = (0..w * h).map(|i| f(i % w, i / w)).collect();
+    let (mut lw, mut lh, mut data, mut mips) = (w, h, Vec::new(), 0);
+    loop {
+        for p in &level {
+            data.extend(p.map(|v| (v.clamp(0., 1.) * 255. + 0.5) as u8));
+        }
+        mips += 1;
+        if lw == 1 && lh == 1 {
+            break;
+        }
+        let (nw, nh) = ((lw / 2).max(1), (lh / 2).max(1));
+        level = (0..nw * nh)
+            .map(|i| {
+                let (x, y) = (i % nw * 2, i / nw * 2);
+                let g = |a: usize, b: usize| level[(y + b).min(lh - 1) * lw + (x + a).min(lw - 1)];
+                let (a, b, c, d) = (g(0, 0), g(1, 0), g(0, 1), g(1, 1));
+                std::array::from_fn(|k| (a[k] + b[k] + c[k] + d[k]) / 4.)
+            })
+            .collect();
+        (lw, lh) = (nw, nh);
+    }
+    let mut img = Image::new_uninit(
+        Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 },
+        TextureDimension::D2,
+        if srgb { TextureFormat::Rgba8UnormSrgb } else { TextureFormat::Rgba8Unorm },
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    img.texture_descriptor.mip_level_count = mips;
+    img.data = Some(data);
+    img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::Repeat,
+        mag_filter: ImageFilterMode::Linear,
+        min_filter: ImageFilterMode::Linear,
+        mipmap_filter: ImageFilterMode::Linear,
+        anisotropy_clamp: 8,
+        ..default()
+    });
+    img
+}
+
+/// Tangent-space normal map from a tiling height function.
+pub fn normal_map(n: usize, strength: f32, h: impl Fn(f32, f32) -> f32) -> Image {
+    let hs: Vec<f32> = (0..n * n).map(|i| h((i % n) as f32 / n as f32, (i / n) as f32 / n as f32)).collect();
+    texture(n, n, false, |x, y| {
+        let g = |x: usize, y: usize| hs[(y % n) * n + x % n];
+        let dx = (g(x + 1, y) - g(x + n - 1, y)) * strength;
+        let dy = (g(x, y + 1) - g(x, y + n - 1)) * strength;
+        let v = Vec3::new(-dx, -dy, 1.).normalize() * 0.5 + 0.5;
+        [v.x, v.y, v.z, 1.]
+    })
+}
+
+pub fn grain(k: f32, oct: u32) -> impl Fn(f32, f32) -> f32 {
+    move |u, v| fbm(u * k, v * k, oct, k as i32)
+}
+
+/// Soft round sprite for particles.
+pub fn dot_image() -> Image {
+    texture(64, 64, true, |x, y| {
+        let d = Vec2::new(x as f32 - 31.5, y as f32 - 31.5).length() / 32.;
+        [1., 1., 1., smooth(1., 0., d).powf(1.4)]
+    })
+}
+
+fn f16_bits(v: f32) -> u16 {
+    let v = v.clamp(0., 60000.);
+    if v < 6.2e-5 {
+        return 0;
+    }
+    let b = v.to_bits();
+    ((((b >> 23) as i32 - 127 + 15) as u16) << 10) | ((b >> 13) & 0x3FF) as u16
+}
+
+fn face_dir(face: usize, x: usize, y: usize, n: usize) -> Vec3 {
+    let a = (x as f32 + 0.5) / n as f32 * 2. - 1.;
+    let b = 1. - (y as f32 + 0.5) / n as f32 * 2.;
+    let d = match face {
+        0 => Vec3::new(1., b, -a),
+        1 => Vec3::new(-1., b, a),
+        2 => Vec3::new(a, 1., -b),
+        3 => Vec3::new(a, -1., b),
+        4 => Vec3::new(a, b, 1.),
+        _ => Vec3::new(-a, b, -1.),
+    }
+    .normalize();
+    // Cubemaps are left-handed
+    Vec3::new(d.x, d.y, -d.z)
+}
+
+fn sky_colour(s: &Sky, d: Vec3) -> Vec3 {
+    let up = d.y.max(0.);
+    let mut c = s.horizon.xyz().lerp(s.top.xyz(), smooth(0., 0.75, up).powf(0.62));
+    let cl = fbm(d.x / (up + 0.2) * 1.4 + 9., d.z / (up + 0.2) * 1.4 + 9., 4, 0);
+    let cov = 1. - s.cloud.w;
+    c = c.lerp(s.cloud.xyz() * 0.8, smooth(cov, cov + 0.2, cl) * smooth(0., 0.2, up) * 0.9);
+    c = c.lerp(s.ground.xyz(), smooth(0.02, -0.1, d.y));
+    let sd = d.dot(s.sun.xyz()).max(0.);
+    c + s.sun_color.xyz() * (sd.powf(60.) * 1.5 + sd.powf(6.) * 0.12)
+}
+
+fn cubemap(n: usize, mips: usize, f: impl Fn(usize, Vec3) -> Vec3) -> Image {
+    let mut data = Vec::new();
+    for face in 0..6 {
+        for m in 0..mips {
+            let k = n >> m;
+            for i in 0..k * k {
+                let c = f(m, face_dir(face, i % k, i / k, k));
+                for v in [c.x, c.y, c.z, 1.] {
+                    data.extend(f16_bits(v).to_le_bytes());
+                }
+            }
+        }
+    }
+    let mut img = Image::new_uninit(
+        Extent3d { width: n as u32, height: n as u32, depth_or_array_layers: 6 },
+        TextureDimension::D2,
+        TextureFormat::Rgba16Float,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    img.texture_descriptor.mip_level_count = mips as u32;
+    img.data = Some(data);
+    img.texture_view_descriptor =
+        Some(TextureViewDescriptor { dimension: Some(TextureViewDimension::Cube), ..default() });
+    img
+}
+
+/// Diffuse and specular environment maps matching the sky shader. Filtered once
+/// here because the engine's own generator repeats the work every frame.
+pub fn environment(s: &Sky) -> (Image, Image) {
+    const N: usize = 12;
+    let src: Vec<(Vec3, Vec3)> = (0..6 * N * N)
+        .map(|i| {
+            let d = face_dir(i / (N * N), i % N, i / N % N, N);
+            // Weight by solid angle: corners of a cube face subtend less
+            let m = d.abs().max_element();
+            (d, sky_colour(s, d) * m * m * m)
+        })
+        .collect();
+    let blur = |d: Vec3, power: f32| {
+        let (mut c, mut w) = (Vec3::ZERO, 0.);
+        for (q, col) in &src {
+            let k = d.dot(*q);
+            if k > 0. {
+                let k = if power == 1. { k } else { k.powf(power) };
+                let m = q.abs().max_element();
+                c += *col * k;
+                w += k * m * m * m;
+            }
+        }
+        c / w.max(1e-6)
+    };
+    let diffuse = cubemap(8, 1, |_, d| blur(d, 1.));
+    let specular = cubemap(64, 7, |m, d| match m {
+        0 | 1 => sky_colour(s, d),
+        _ => {
+            let rough = (m as f32 / 6.).max(0.05);
+            blur(d, (2. / rough.powi(4)).clamp(1.5, 160.))
+        }
+    });
+    (diffuse, specular)
+}

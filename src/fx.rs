@@ -1,0 +1,309 @@
+//! Particles and skid marks, each drawn as one dynamic mesh.
+use crate::{geom::*, kart::*, materials::dot_image, racers::RACERS, track::*, util::*};
+use bevy::{camera::visibility::NoFrustumCulling, light::NotShadowCaster, prelude::*};
+
+#[derive(Clone)]
+pub struct P {
+    pub pos: Vec3,
+    pub vel: Vec3,
+    pub size: f32,
+    pub grow: f32,
+    pub col: [f32; 4],
+    pub life: f32,
+    pub max: f32,
+    pub drag: f32,
+    pub grav: f32,
+    pub add: bool,
+    /// Stretch along velocity, for sparks.
+    pub streak: f32,
+}
+
+#[derive(Resource)]
+pub struct Particles {
+    v: Vec<P>,
+    pub rng: Rng,
+}
+impl Default for Particles {
+    fn default() -> Self {
+        Self { v: vec![], rng: Rng::new(5) }
+    }
+}
+impl Particles {
+    pub fn add(&mut self, p: P) {
+        if self.v.len() < 1800 {
+            self.v.push(p);
+        }
+    }
+    pub fn clear(&mut self) {
+        self.v.clear();
+    }
+    pub fn burst(&mut self, pos: Vec3, n: usize, c: [f32; 3], speed: f32, size: f32, life: f32) {
+        for _ in 0..n {
+            let vel = (self.rng.dir() + Vec3::Y * 0.5) * speed * self.rng.range(0.3, 1.);
+            let life = life * self.rng.range(0.6, 1.2);
+            self.add(P { pos, vel, size, grow: -0.7, col: [c[0], c[1], c[2], 1.], life, max: life, drag: 2.5, grav: 9., add: true, streak: 0.03 });
+        }
+    }
+    pub fn trail(&mut self, pos: Vec3, c: [f32; 3], size: f32, life: f32) {
+        self.add(P { pos, vel: Vec3::ZERO, size, grow: -0.8, col: [c[0], c[1], c[2], 0.8], life, max: life, drag: 0., grav: 0., add: true, streak: 0. });
+    }
+    pub fn smoke(&mut self, pos: Vec3, vel: Vec3, c: [f32; 3], a: f32, size: f32, life: f32) {
+        self.add(P { pos, vel, size, grow: 2.2, col: [c[0], c[1], c[2], a], life, max: life, drag: 2., grav: -1.2, add: false, streak: 0. });
+    }
+    pub fn explode(&mut self, p: Vec3) {
+        self.burst(p, 34, [5., 2.2, 0.5], 13., 0.3, 0.6);
+        self.add(P { pos: p, vel: Vec3::ZERO, size: 1.6, grow: 2.5, col: [6., 3.4, 1.2, 1.], life: 0.16, max: 0.16, drag: 0., grav: 0., add: true, streak: 0. });
+        for _ in 0..12 {
+            let d = self.rng.dir() * 3.;
+            self.smoke(p, d, [0.16, 0.15, 0.16], 0.6, 0.6, 0.9);
+        }
+    }
+    pub fn ring(&mut self, p: Vec3, c: [f32; 3]) {
+        for k in 0..48 {
+            let a = k as f32 / 48. * std::f32::consts::TAU;
+            self.add(P { pos: p, vel: Vec3::new(a.cos(), 0., a.sin()) * 26., size: 0.4, grow: 0.5, col: [c[0], c[1], c[2], 1.], life: 0.7, max: 0.7, drag: 1.2, grav: 0., add: true, streak: 0.04 });
+        }
+    }
+}
+
+const SKIDS: usize = 900;
+#[derive(Resource)]
+pub struct FxMeshes {
+    add: Handle<Mesh>,
+    blend: Handle<Mesh>,
+    skid: Handle<Mesh>,
+    quads: Vec<[Vec3; 4]>,
+    alpha: Vec<f32>,
+    head: usize,
+    last: Vec<Option<[Vec3; 4]>>,
+}
+
+pub fn setup(mut c: Commands, mut me: ResMut<Assets<Mesh>>, mut ma: ResMut<Assets<StandardMaterial>>, mut im: ResMut<Assets<Image>>) {
+    let dot = im.add(dot_image());
+    let mut mk = |tex: Option<Handle<Image>>, mode, bias| {
+        let mut b = Mb::new();
+        b.quad([Vec3::ZERO; 4], [[0.; 2]; 4], [0.; 4]);
+        let m = me.add(b.mesh());
+        let mat = ma.add(StandardMaterial {
+            base_color_texture: tex,
+            unlit: true,
+            alpha_mode: mode,
+            cull_mode: None,
+            depth_bias: bias,
+            fog_enabled: false,
+            ..default()
+        });
+        c.spawn((Mesh3d(m.clone()), MeshMaterial3d(mat), Transform::IDENTITY, NoFrustumCulling, NotShadowCaster));
+        m
+    };
+    let r = FxMeshes {
+        blend: mk(Some(dot.clone()), AlphaMode::Blend, 0.),
+        add: mk(Some(dot), AlphaMode::Add, 5.),
+        skid: mk(None, AlphaMode::Blend, 50.),
+        quads: vec![[Vec3::ZERO; 4]; SKIDS],
+        alpha: vec![0.; SKIDS],
+        head: 0,
+        last: vec![None; 8],
+    };
+    c.insert_resource(r);
+    c.init_resource::<Particles>();
+}
+
+pub fn reset(p: &mut Particles, m: &mut FxMeshes) {
+    p.clear();
+    m.alpha.fill(0.);
+    m.last.fill(None);
+}
+
+/// Spark colours for drift charge tiers.
+pub const TIER_COL: [[f32; 3]; 4] = [[1.4, 1.3, 1.1], [0.2, 3.8, 2.6], [5., 2.6, 0.3], [5., 0.5, 3.6]];
+
+/// Per-kart effects: dust, sparks, flames, skid marks.
+pub fn emit(time: Res<Time>, t: Res<Track>, mut fx: ResMut<Particles>, mut m: ResMut<FxMeshes>, q: Query<&Kart>) {
+    let dt = time.delta_secs();
+    if dt <= 0. {
+        return;
+    }
+    let dust = match t.theme {
+        Theme::Coast => [0.75, 0.66, 0.45],
+        Theme::Canyon => [0.62, 0.33, 0.18],
+        Theme::Neon => [0.3, 0.5, 0.9],
+    };
+    for (i, k) in q.iter().enumerate() {
+        let (f, up) = (heading(k.yaw), t.normal(k.s, k.lat));
+        let r = f.cross(Vec3::Y);
+        let wheel = |s: f32| k.pos - f * 0.75 + r * s * 0.8 + up * 0.06;
+        let v = heading(k.travel) * k.speed;
+        let chance = |fx: &mut Particles, per_sec: f32| fx.rng.f() < per_sec * dt;
+        if k.respawn_t > 0. {
+            m.last[i % 8] = None;
+            continue;
+        }
+        let sliding = k.grounded && (k.drift_dir != 0. || k.spin_t > 0.3) && k.speed > 5.;
+        if sliding {
+            for s in [-1f32, 1.] {
+                if chance(&mut fx, 34.) {
+                    let j = fx.rng.dir();
+                    fx.smoke(wheel(s), v * 0.25 + j * 0.8 + Vec3::Y * 0.8, [0.8, 0.8, 0.84], 0.22, 0.34, 0.55);
+                }
+            }
+            let tier = k.tier();
+            if k.drift_dir != 0. {
+                let n = 40. + tier as f32 * 55.;
+                for s in [-1f32, 1.] {
+                    for _ in 0..3 {
+                        if chance(&mut fx, n / 2.) {
+                            let c = TIER_COL[tier];
+                            let j = fx.rng.dir();
+                            let life = fx.rng.range(0.16, 0.38);
+                            fx.add(P {
+                                pos: wheel(s),
+                                vel: v * 0.55 - f * 4. - r * k.drift_dir * 4. + j * 2.8 + Vec3::Y * 2.6,
+                                size: 0.10 + 0.03 * tier as f32,
+                                grow: -0.6,
+                                col: [c[0], c[1], c[2], 1.],
+                                life,
+                                max: life,
+                                drag: 1.,
+                                grav: 15.,
+                                add: true,
+                                streak: 0.022,
+                            });
+                        }
+                    }
+                    if tier > 0 {
+                        let c = TIER_COL[tier].map(|v| v * 0.5);
+                        fx.trail(wheel(s) + Vec3::Y * 0.1, c, 0.34 + 0.07 * tier as f32, 0.07);
+                    }
+                }
+            }
+        }
+        if k.offroad && k.grounded && k.speed > 6. && chance(&mut fx, 50.) {
+            let s = if fx.rng.f() < 0.5 { -1. } else { 1. };
+            let j = fx.rng.dir();
+            fx.smoke(wheel(s), v * 0.3 + j + Vec3::Y * 1.6, dust, 0.4, 0.4, 0.75);
+        }
+        if k.boosting() {
+            for s in [-1f32, 1.] {
+                let p = k.pos - f * 1.3 + r * s * 0.34 + up * 0.66;
+                for _ in 0..2 {
+                    if chance(&mut fx, 60.) {
+                        let j = fx.rng.dir();
+                        let back = fx.rng.f();
+                        fx.add(P { pos: p + v * dt * back, vel: v * 0.62 + j * 0.8, size: 0.26, grow: -0.4, col: [5., 1.7, 0.3, 0.9], life: 0.22, max: 0.22, drag: 1., grav: 0., add: true, streak: 0. });
+                    }
+                }
+            }
+        }
+        if k.over_t > 0. && chance(&mut fx, 60.) {
+            let h = LinearRgba::from(Color::hsl(fx.rng.range(0., 360.), 1., 0.6));
+            let j = fx.rng.dir();
+            fx.add(P { pos: k.pos + Vec3::Y * 0.7 + j * 0.9, vel: v * 0.7 + j * 2., size: 0.2, grow: -0.5, col: [h.red * 4., h.green * 4., h.blue * 4., 1.], life: 0.5, max: 0.5, drag: 1., grav: -2., add: true, streak: 0. });
+        }
+        if k.slow_t > 0. && chance(&mut fx, 30.) {
+            let j = fx.rng.dir();
+            fx.trail(k.pos + Vec3::Y * 0.7 + j * 0.9, [1.8, 0.6, 5.], 0.2, 0.18);
+        }
+        if k.ev.boost {
+            fx.burst(k.pos - f * 1.2 + Vec3::Y * 0.5, 20, [5., 2.4, 0.4], 8., 0.2, 0.4);
+        }
+        if k.ev.trick {
+            let p = RACERS[k.racer].accent;
+            let c = hex(p);
+            fx.burst(k.pos + Vec3::Y * 0.6, 26, [c[0] * 4., c[1] * 4., c[2] * 4.], 8., 0.2, 0.5);
+        }
+        if k.ev.shield_pop {
+            fx.burst(k.pos + Vec3::Y * 0.7, 40, [0.6, 2.6, 4.], 9., 0.2, 0.5);
+        }
+        if k.ev.hit {
+            fx.burst(k.pos + Vec3::Y * 0.7, 24, [5., 4., 0.8], 9., 0.24, 0.6);
+        }
+        if k.ev.bump > 5. {
+            let side = k.lat.signum();
+            fx.burst(k.pos + t.frame(k.s).right * side * 0.9 + Vec3::Y * 0.5, 10, [5., 3.4, 1.2], 7., 0.12, 0.35);
+        }
+        if k.ev.land > 5. {
+            for _ in 0..10 {
+                let j = fx.rng.dir().with_y(0.15) * 4.;
+                fx.smoke(k.pos + Vec3::Y * 0.1, v * 0.4 + j, dust, 0.35, 0.45, 0.6);
+            }
+        }
+        // Skid marks: a strip per rear wheel
+        let mark = |s: f32| {
+            let c = k.pos - f * 0.72 + r * s * 0.76 + up * 0.03;
+            [c - r * 0.14, c + r * 0.14]
+        };
+        let (a, b) = (mark(-1.), mark(1.));
+        let now = [a[0], a[1], b[0], b[1]];
+        if sliding && !k.offroad {
+            match m.last[i % 8] {
+                Some(l) if l[0].distance_squared(now[0]) < 0.36 => {}
+                Some(l) if l[0].distance_squared(now[0]) < 9. => {
+                    for w in [0, 2] {
+                        let h = m.head;
+                        m.quads[h] = [l[w], l[w + 1], now[w + 1], now[w]];
+                        m.alpha[h] = 1.;
+                        m.head = (h + 1) % SKIDS;
+                    }
+                    m.last[i % 8] = Some(now);
+                }
+                _ => m.last[i % 8] = Some(now),
+            }
+        } else {
+            m.last[i % 8] = None;
+        }
+    }
+}
+
+pub fn draw(
+    time: Res<Time>,
+    mut fx: ResMut<Particles>,
+    mut m: ResMut<FxMeshes>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    cam: Query<&Transform, With<Camera3d>>,
+) {
+    let dt = time.delta_secs();
+    let Ok(cam) = cam.single() else { return };
+    let (right, up, eye) = (*cam.right(), *cam.up(), cam.translation);
+    fx.v.retain_mut(|p| {
+        p.life -= dt;
+        p.vel *= (-p.drag * dt).exp();
+        p.vel.y -= p.grav * dt;
+        p.pos += p.vel * dt;
+        p.life > 0.
+    });
+    let (mut a, mut b) = (Mb::new(), Mb::new());
+    for p in &fx.v {
+        let age = 1. - p.life / p.max;
+        let s = (p.size * (1. + p.grow * age)).max(0.01);
+        let mut c = p.col;
+        let fade = (1. - age) * smooth(0., 0.08, age + 0.04) * smooth(0.8, 2.5, p.pos.distance(eye));
+        c[3] *= fade;
+        let (x, y) = if p.streak > 0. {
+            let view = (p.pos - eye).normalize_or(Vec3::Z);
+            let l = p.vel * p.streak;
+            let l = l - view * l.dot(view);
+            let d = l.normalize_or(up);
+            (d * (s + l.length()), view.cross(d) * s)
+        } else {
+            (right * s, up * s)
+        };
+        let o = if p.add { &mut a } else { &mut b };
+        // Pull smoke towards the eye so the road does not slice through it
+        let q = if p.add { p.pos } else { p.pos + (eye - p.pos).normalize_or(up) * s * 1.5 };
+        o.quad([q - x - y, q + x - y, q + x + y, q - x + y], [[0., 1.], [1., 1.], [1., 0.], [0., 0.]], c);
+    }
+    let mut sk = Mb::new();
+    for i in 0..SKIDS {
+        if m.alpha[i] > 0.02 {
+            m.alpha[i] -= dt * 0.09;
+            sk.quad(m.quads[i], [[0.; 2]; 4], [0.012, 0.012, 0.016, (m.alpha[i] * 1.2).min(0.42)]);
+        }
+    }
+    for (h, mut mb) in [(&m.add, a), (&m.blend, b), (&m.skid, sk)] {
+        if mb.len() == 0 {
+            mb.quad([Vec3::ZERO; 4], [[0.; 2]; 4], [0.; 4]);
+        }
+        let _ = meshes.insert(h, mb.mesh());
+    }
+}

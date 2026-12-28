@@ -1,0 +1,478 @@
+//! Every sound is synthesised at startup, music included, so nothing is sampled.
+use crate::{kart::*, race::*, track::TRACKS, util::*};
+use bevy::{audio::Volume, prelude::*};
+use std::{
+    f32::consts::TAU,
+    sync::{Arc, Mutex},
+};
+
+const SR: f32 = 44100.;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Sfx {
+    Beep,
+    Go,
+    Boost,
+    Hop,
+    Tier,
+    Bump,
+    Hit,
+    Boom,
+    Pickup,
+    Ready,
+    Shoot,
+    Splat,
+    Shield,
+    Clink,
+    Pulse,
+    Overdrive,
+    Trick,
+    Lap,
+    Win,
+    Lose,
+    Fall,
+    Move,
+    Select,
+}
+const ALL: [Sfx; 23] = {
+    use Sfx::*;
+    [
+        Beep, Go, Boost, Hop, Tier, Bump, Hit, Boom, Pickup, Ready, Shoot, Splat, Shield, Clink, Pulse, Overdrive, Trick, Lap,
+        Win, Lose, Fall, Move, Select,
+    ]
+};
+
+#[derive(Resource, Default)]
+pub struct SfxQueue(Vec<(Sfx, f32)>);
+impl SfxQueue {
+    pub fn play(&mut self, s: Sfx, v: f32) {
+        if v < 0.02 {
+            return;
+        }
+        // Merge duplicates in a frame rather than stacking them
+        match self.0.iter_mut().find(|q| q.0 == s) {
+            Some(q) => q.1 = q.1.max(v),
+            None => self.0.push((s, v)),
+        }
+    }
+}
+pub fn falloff(p: Vec3, ear: Vec3) -> f32 {
+    (1. - p.distance(ear) / 55.).clamp(0., 1.).powi(2)
+}
+
+fn wav(left: &[f32], right: Option<&[f32]>) -> AudioSource {
+    let ch = if right.is_some() { 2u16 } else { 1 };
+    let bytes = left.len() as u32 * 2 * ch as u32;
+    let mut b = Vec::with_capacity(44 + bytes as usize);
+    b.extend(b"RIFF");
+    b.extend((36 + bytes).to_le_bytes());
+    b.extend(b"WAVEfmt ");
+    b.extend(16u32.to_le_bytes());
+    b.extend(1u16.to_le_bytes());
+    b.extend(ch.to_le_bytes());
+    b.extend((SR as u32).to_le_bytes());
+    b.extend((SR as u32 * 2 * ch as u32).to_le_bytes());
+    b.extend((2 * ch).to_le_bytes());
+    b.extend(16u16.to_le_bytes());
+    b.extend(b"data");
+    b.extend(bytes.to_le_bytes());
+    let q = |v: f32| ((v.tanh() * 32000.) as i16).to_le_bytes();
+    for i in 0..left.len() {
+        b.extend(q(left[i]));
+        if let Some(r) = right {
+            b.extend(q(r[i]));
+        }
+    }
+    AudioSource { bytes: b.into() }
+}
+
+fn tone(len: f32, mut f: impl FnMut(f32, &mut Rng) -> f32) -> Vec<f32> {
+    let mut r = Rng::new(9);
+    let n = (len * SR) as usize;
+    (0..n)
+        .map(|i| {
+            let fade = ((n - i) as f32 / 300.).min(1.) * (i as f32 / 40.).min(1.);
+            f(i as f32 / SR, &mut r) * fade
+        })
+        .collect()
+}
+fn sin(p: f32) -> f32 {
+    (p * TAU).sin()
+}
+fn saw(p: f32) -> f32 {
+    2. * (p - p.floor()) - 1.
+}
+fn sq(p: f32) -> f32 {
+    if p - p.floor() < 0.5 { 1. } else { -1. }
+}
+fn note(n: f32) -> f32 {
+    440. * ((n - 69.) / 12.).exp2()
+}
+/// Notes played one after another.
+fn jingle(notes: &[f32], step: f32, tail: f32) -> Vec<f32> {
+    tone(notes.len() as f32 * step + tail, |t, _| {
+        notes
+            .iter()
+            .enumerate()
+            .map(|(i, n)| {
+                let u = t - i as f32 * step;
+                if u < 0. { 0. } else { (sq(u * note(*n)) * 0.10 + sin(u * note(*n)) * 0.22 + sin(u * note(*n + 12.)) * 0.08) * (-u * 6.).exp() }
+            })
+            .sum()
+    })
+}
+
+fn synth(s: Sfx) -> Vec<f32> {
+    let mut lp = 0.;
+    let mut ph = 0.;
+    match s {
+        Sfx::Beep => tone(0.25, |t, _| (sq(t * 440.) * 0.18 + sin(t * 440.) * 0.3) * (-t * 7.).exp()),
+        Sfx::Go => tone(0.8, |t, _| (sq(t * 880.) * 0.14 + sin(t * 880.) * 0.3 + sin(t * 1318.5) * 0.18) * (-t * 3.5).exp()),
+        Sfx::Boost => tone(0.7, |t, r| {
+            let c = 0.05 + 0.45 * (-t * 4.).exp();
+            lp += (r.range(-1., 1.) - lp) * c;
+            ph += (90. + 260. * (-t * 5.).exp()) / SR;
+            (lp * 0.8 + saw(ph) * 0.16) * (-t * 4.).exp()
+        }),
+        Sfx::Hop => tone(0.13, |t, _| sin(t * (240. + 1500. * t)) * 0.4 * (-t * 14.).exp()),
+        Sfx::Tier => tone(0.22, |t, _| (sin(t * 1320.) + sin(t * 1980.) * 0.6) * 0.2 * (-t * 14.).exp()),
+        Sfx::Bump => tone(0.25, |t, r| {
+            lp += (r.range(-1., 1.) - lp) * 0.16;
+            (sin(t * (120. - 180. * t)) * 0.6 + lp * 0.7) * (-t * 19.).exp()
+        }),
+        Sfx::Hit => tone(0.8, |t, r| {
+            ph += (700. - 620. * t + 90. * sin(t * 18.)) / SR;
+            sq(ph) * 0.16 * (-t * 3.).exp() + r.range(-1., 1.) * 0.35 * (-t * 16.).exp()
+        }),
+        Sfx::Boom => tone(0.9, |t, r| {
+            lp += (r.range(-1., 1.) - lp) * (0.02 + 0.22 * (-t * 7.).exp());
+            (lp * 1.6 + sin(t * (90. - 40. * t)) * 0.5) * (-t * 5.).exp()
+        }),
+        Sfx::Pickup => tone(1.25, |t, _| {
+            let k = (t * 15.).floor();
+            let n = [72., 76., 79., 84., 81., 77.][k as usize % 6];
+            sq(t * note(n)) * 0.09 * (-(t * 15.).fract() * 2.5).exp()
+        }),
+        Sfx::Ready => jingle(&[79., 84., 91.], 0.06, 0.3),
+        Sfx::Shoot => tone(0.4, |t, r| {
+            ph += (1500. * (-t * 9.).exp() + 160.) / SR;
+            saw(ph) * 0.24 * (-t * 7.).exp() + r.range(-1., 1.) * 0.12 * (-t * 25.).exp()
+        }),
+        Sfx::Splat => tone(0.4, |t, r| {
+            lp += (r.range(-1., 1.) - lp) * (0.1 + 0.08 * sin(t * 26.));
+            (lp * 1.2 + sin(t * (260. - 420. * t)) * 0.3) * (-t * 10.).exp()
+        }),
+        Sfx::Shield => tone(0.7, |t, _| (sin(t * (520. + 320. * t)) + sin(t * (780. + 480. * t)) * 0.6) * 0.22 * (-t * 4.).exp()),
+        Sfx::Clink => tone(0.4, |t, _| (sin(t * 2093.) + sin(t * 3217.) * 0.6 + sin(t * 4470.) * 0.3) * 0.2 * (-t * 13.).exp()),
+        Sfx::Pulse => tone(1.1, |t, _| {
+            ph += (1100. * (-t * 3.5).exp() + 45.) / SR;
+            (sin(ph) * 0.5 + sq(ph * 0.5) * 0.16) * (0.6 + 0.4 * sin(t * 24.)) * (-t * 2.4).exp()
+        }),
+        Sfx::Overdrive => jingle(&[64., 68., 71., 76., 80., 83., 88.], 0.055, 0.5),
+        Sfx::Trick => jingle(&[84., 88., 95.], 0.045, 0.25),
+        Sfx::Lap => jingle(&[76., 76., 83.], 0.1, 0.4),
+        Sfx::Win => jingle(&[72., 76., 79., 84., 79., 84., 88.], 0.13, 0.9),
+        Sfx::Lose => jingle(&[67., 66., 65., 60.], 0.2, 0.8),
+        Sfx::Fall => tone(0.9, |t, _| {
+            ph += (900. * (-t * 2.4).exp() + 80.) / SR;
+            sin(ph) * 0.35 * (1. - t / 0.9)
+        }),
+        Sfx::Move => tone(0.07, |t, _| sin(t * 900.) * 0.25 * (-t * 40.).exp()),
+        Sfx::Select => jingle(&[79., 86.], 0.06, 0.2),
+    }
+}
+
+fn engine() -> Vec<f32> {
+    // Whole number of cycles, so the loop is seamless
+    let f = 80.;
+    let n = (SR / f * 40.).round() as usize;
+    let mut r = Rng::new(3);
+    let jitter: Vec<f32> = (0..80).map(|_| r.range(0.8, 1.1)).collect();
+    let mut lp = 0.;
+    let mut out = vec![0.; n];
+    for pass in 0..2 {
+        for (i, o) in out.iter_mut().enumerate() {
+            let p = i as f32 / n as f32 * 40.;
+            let fire = (p * 2.).fract();
+            let k = jitter[(p * 2.) as usize % 80];
+            let x = (1. - fire).powi(3) * k * 1.5 - 0.5 + 0.35 * saw(p) + 0.2 * sin(p * 0.5);
+            lp += (x - lp) * 0.13;
+            if pass == 1 {
+                *o = lp * 0.55;
+            }
+        }
+    }
+    out
+}
+fn skid() -> Vec<f32> {
+    let n = SR as usize;
+    let mut r = Rng::new(4);
+    let (mut a, mut b) = (0., 0.);
+    let raw: Vec<f32> = (0..n + 4000)
+        .map(|i| {
+            let x = r.range(-1., 1.);
+            a += (x - a) * 0.24;
+            b += (a - b) * 0.07;
+            let t = i as f32 / SR;
+            (a - b) * 0.6 + sin(t * 760. + 0.3 * sin(t * 9.)) * 0.05
+        })
+        .collect();
+    // Cross-fade the end into the start
+    (0..n).map(|i| if i < 4000 { mix(raw[n + i], raw[i], i as f32 / 4000.) } else { raw[i] }).collect()
+}
+
+/// A small step sequencer. Each track has its own key, tempo, chords and groove.
+pub fn compose(track: usize) -> (Vec<f32>, Vec<f32>) {
+    let (bpm, root, minor, chords, seed): (f32, f32, bool, [f32; 8], u32) = match track {
+        0 => (146., 60., false, [0., 7., 9., 5., 0., 7., 5., 7.], 21),
+        1 => (132., 57., true, [0., 0., 10., 8., 0., 3., 10., 7.], 64),
+        _ => (154., 54., true, [0., 8., 3., 10., 0., 8., 5., 7.], 90),
+    };
+    let scale: [f32; 5] = if minor { [0., 3., 5., 7., 10.] } else { [0., 2., 4., 7., 9.] };
+    let step = 60. / bpm / 4.;
+    let bars = 32usize;
+    let sps = (step * SR) as usize;
+    let n = sps * 16 * bars;
+    let (mut l, mut r) = (vec![0f32; n], vec![0f32; n]);
+    let mut rng = Rng::new(seed);
+    let mut add = |at: usize, len: f32, pan: f32, vol: f32, f: &mut dyn FnMut(f32) -> f32| {
+        let m = (len * SR) as usize;
+        for i in 0..m {
+            let k = (at + i) % n;
+            let v = f(i as f32 / SR) * vol * ((m - i) as f32 / 200.).min(1.) * (i as f32 / 60.).min(1.);
+            l[k] += v * (1. - pan).min(1.);
+            r[k] += v * (1. + pan).min(1.);
+        }
+    };
+    // Two motifs, reused so there is a tune to remember
+    let mut motif = |busy: f32| -> Vec<Option<i32>> {
+        let mut p = 5i32;
+        (0..32)
+            .map(|i| {
+                let strong = i % 4 == 0;
+                if rng.f() < if strong { 0.85 } else if i % 2 == 0 { busy } else { busy * 0.22 } {
+                    p = (p + [-2, -1, -1, 1, 1, 2, 3][rng.index(7)]).clamp(2, 11);
+                    Some(p)
+                } else {
+                    None
+                }
+            })
+            .collect()
+    };
+    let (ma, mb) = (motif(0.5), motif(0.65));
+    let mut noise = Rng::new(77);
+    for bar in 0..bars {
+        let section = bar / 8; // A, A+, B, A++
+        let chord = chords[bar % 8];
+        // Third is minor for some degrees so chords stay in key
+        let third = if minor {
+            if [0., 5., 7.].contains(&chord) { 3. } else { 4. }
+        } else if chord == 9. { 3. } else { 4. };
+        for s in 0..16 {
+            let at = (bar * 16 + s) * sps;
+            // Drums
+            let kick = if track == 1 { [0, 6, 10].contains(&s) } else if track == 2 { s % 4 == 0 } else { [0, 7, 8].contains(&s) };
+            if kick {
+                let mut ph = 0.;
+                add(at, 0.22, 0., 0.62, &mut |t| {
+                    ph += (48. + 130. * (-t * 32.).exp()) / SR;
+                    sin(ph) * (-t * 13.).exp()
+                });
+            }
+            if s % 8 == 4 || (bar % 8 == 7 && s > 11) {
+                let mut lp = 0.;
+                add(at, 0.2, 0., 0.3, &mut |t| {
+                    lp += (noise.range(-1., 1.) - lp) * 0.6;
+                    (lp + sin(t * 190.) * 0.5) * (-t * 20.).exp()
+                });
+            }
+            if s % 2 == 0 || section > 0 {
+                let open = s % 4 == 2;
+                let mut last = 0.;
+                add(at, 0.07, 0.25, if s % 2 == 0 { 0.13 } else { 0.06 }, &mut |t| {
+                    let x = noise.range(-1., 1.);
+                    let h = x - last;
+                    last = x;
+                    h * (-t * if open { 28. } else { 75. }).exp()
+                });
+            }
+            // Bass
+            let hit = if track == 2 { s % 4 != 0 } else if track == 1 { [0, 3, 6, 8, 11, 14].contains(&s) } else { s % 2 == 0 };
+            if hit {
+                let up = if s % 4 == 2 { 12. } else if s == 14 { 7. } else { 0. };
+                let f = note(root - 24. + chord + up - if chord > 7. { 12. } else { 0. });
+                let mut lp = 0.;
+                add(at, step * 1.7, 0., 0.3, &mut |t| {
+                    lp += (saw(t * f) + 0.6 * sq(t * f * 0.5) - lp) * (0.05 + 0.17 * (-t * 12.).exp());
+                    lp * (-t * 4.5).exp()
+                });
+            }
+            // Arpeggio
+            if section != 0 || track == 2 {
+                let a = [0., third, 7., 12., 7., third, 12., 7.][s % 8];
+                let f = note(root + 12. + chord + a - if chord > 7. { 12. } else { 0. });
+                add(at, step * 2.2, if s % 2 == 0 { -0.55 } else { 0.55 }, 0.05, &mut |t| {
+                    (sq(t * f) * 0.7 + saw(t * f * 1.005)) * (-t * 13.).exp()
+                });
+            }
+        }
+        // Pad
+        for (k, iv) in [0., third, 7.].into_iter().enumerate() {
+            let f = note(root + chord + iv - if chord > 7. { 12. } else { 0. });
+            let mut lp = 0.;
+            let len = step * 16.;
+            add(bar * 16 * sps, len, [-0.5, 0.1, 0.5][k], 0.06, &mut |t| {
+                lp += (saw(t * f * 0.997) + saw(t * f * 1.004) - lp) * 0.08;
+                lp * (t * 6.).min(1.) * ((len - t) * 6.).min(1.)
+            });
+        }
+        // Lead
+        let m = if section == 2 { &mb } else { &ma };
+        for s in 0..16 {
+            let i = (bar % 2) * 16 + s;
+            if let Some(p) = m[i] {
+                let mut hold = 1;
+                while hold < 6 && i + hold < 32 && m[i + hold].is_none() {
+                    hold += 1;
+                }
+                let deg = p + if bar % 8 >= 6 { 1 } else { 0 };
+                let nn = root + 7. + scale[deg as usize % 5] + 12. * (deg / 5) as f32 - 5.;
+                let nn = (nn - root).rem_euclid(12.);
+                // Snap to the pentatonic of the key
+                let near = scale.iter().copied().min_by(|a, b| (a - nn).abs().total_cmp(&(b - nn).abs())).unwrap();
+                let f = note(root + 12. + near + 12. * (deg / 5) as f32);
+                let at = (bar * 16 + s) * sps;
+                let len = step * hold as f32 * 0.95 + 0.05;
+                for (d, v, pan) in [(0usize, 0.12, 0.1), (3, 0.04, -0.6), (6, 0.022, 0.6)] {
+                    add(at + d * sps, len, pan, v, &mut |t| {
+                        let vib = 1. + 0.004 * sin(t * 5.5) * (t * 4.).min(1.);
+                        let w = match track {
+                            0 => sq(t * f * vib) * 0.55 + sin(t * f) * 0.6,
+                            1 => (saw(t * f * vib) * 0.5 + sin(t * f * 2.) * 0.4) * (0.45 + 0.55 * (-t * 7.).exp()),
+                            _ => (saw(t * f * vib) + saw(t * f * 1.008)) * 0.5,
+                        };
+                        w * (0.5 + 0.5 * (-t * 5.).exp())
+                    });
+                }
+            }
+        }
+    }
+    (l, r)
+}
+
+#[derive(Resource)]
+pub struct Bank {
+    sfx: Vec<Handle<AudioSource>>,
+    pending: Arc<Mutex<Vec<(usize, AudioSource)>>>,
+    music: [Option<Handle<AudioSource>>; 3],
+    playing: Option<usize>,
+}
+#[derive(Component)]
+pub struct Music;
+#[derive(Component)]
+pub struct EngineLoop;
+#[derive(Component)]
+pub struct SkidLoop;
+
+pub fn setup(mut c: Commands, mut a: ResMut<Assets<AudioSource>>) {
+    let sfx = ALL.iter().map(|s| a.add(wav(&synth(*s), None))).collect();
+    let pending = Arc::new(Mutex::new(vec![]));
+    for i in 0..TRACKS.len() {
+        let p = pending.clone();
+        std::thread::spawn(move || {
+            let (l, r) = compose(i);
+            let w = wav(&l, Some(&r));
+            if let Ok(mut p) = p.lock() {
+                p.push((i, w));
+            }
+        });
+    }
+    let mute = PlaybackSettings::LOOP.with_volume(Volume::Linear(0.));
+    c.spawn((EngineLoop, AudioPlayer(a.add(wav(&engine(), None))), mute));
+    c.spawn((SkidLoop, AudioPlayer(a.add(wav(&skid(), None))), mute));
+    c.insert_resource(Bank { sfx, pending, music: [None, None, None], playing: None });
+}
+
+pub fn play(mut c: Commands, bank: Res<Bank>, mut q: ResMut<SfxQueue>) {
+    for (s, v) in q.0.drain(..) {
+        let i = ALL.iter().position(|x| *x == s).unwrap();
+        c.spawn((AudioPlayer(bank.sfx[i].clone()), PlaybackSettings::DESPAWN.with_volume(Volume::Linear(v * 0.6))));
+    }
+}
+
+pub fn music(
+    mut c: Commands,
+    mut bank: ResMut<Bank>,
+    set: Res<Settings>,
+    mut a: ResMut<Assets<AudioSource>>,
+    race: Res<Race>,
+    screen: Res<State<Screen>>,
+    old: Query<Entity, With<Music>>,
+    mut sink: Query<&mut AudioSink, With<Music>>,
+) {
+    let ready: Vec<_> = bank.pending.lock().map(|mut p| p.drain(..).collect()).unwrap_or_default();
+    for (i, w) in ready {
+        bank.music[i] = Some(a.add(w));
+    }
+    if bank.playing != Some(set.track)
+        && let Some(h) = bank.music[set.track].clone()
+    {
+        for e in &old {
+            c.entity(e).despawn();
+        }
+        c.spawn((Music, AudioPlayer(h), PlaybackSettings::LOOP.with_volume(Volume::Linear(0.))));
+        bank.playing = Some(set.track);
+    }
+    let duck = if race.paused { 0.35 } else if *screen.get() == Screen::Race { 1. } else { 0.7 };
+    for mut s in &mut sink {
+        s.set_volume(Volume::Linear(set.music as f32 / 10. * 0.55 * duck));
+    }
+}
+
+pub fn loops(
+    screen: Res<State<Screen>>,
+    race: Res<Race>,
+    time: Res<Time<Real>>,
+    q: Query<&Kart, With<Player>>,
+    mut e: Query<&mut AudioSink, (With<EngineLoop>, Without<SkidLoop>)>,
+    mut s: Query<&mut AudioSink, (With<SkidLoop>, Without<EngineLoop>)>,
+    mut rev: Local<(f32, f32)>,
+) {
+    let Ok(k) = q.single() else { return };
+    let dt = time.delta_secs();
+    let on = *screen.get() == Screen::Race && !race.paused;
+    let v = (k.speed.abs() / BASE_SPEED).min(1.5);
+    let mut want = 0.55 + 1.35 * v + if k.boost_t > 0. { 0.3 } else { 0. } + if k.grounded { 0. } else { 0.2 };
+    if race.clock < 0. {
+        want = 0.55 + 0.9 * k.input.gas;
+    }
+    rev.0 = damp(rev.0, want, 7., dt);
+    let slide = on && k.grounded && (k.drift_dir != 0. || k.spin_t > 0.2);
+    rev.1 = damp(rev.1, if slide { 0.17 } else { 0. }, 14., dt);
+    for mut x in &mut e {
+        x.set_speed(rev.0.max(0.2));
+        x.set_volume(Volume::Linear(if on { 0.13 + 0.09 * k.input.gas } else { 0. }));
+    }
+    for mut x in &mut s {
+        x.set_volume(Volume::Linear(rev.1));
+        x.set_speed(0.9 + 0.12 * k.tier() as f32);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn audio_is_finite_and_audible() {
+        for s in ALL {
+            let w = synth(s);
+            let peak = w.iter().fold(0f32, |a, v| a.max(v.abs()));
+            assert!(w.iter().all(|v| v.is_finite()) && peak > 0.03 && peak < 3., "{s:?} {peak}");
+        }
+        for i in 0..3 {
+            let (l, _) = compose(i);
+            let rms = (l.iter().map(|v| v * v).sum::<f32>() / l.len() as f32).sqrt();
+            assert!((0.04..0.5).contains(&rms), "track {i} rms {rms}");
+        }
+    }
+}

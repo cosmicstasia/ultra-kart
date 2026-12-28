@@ -1,0 +1,207 @@
+//! Development harness: plays the game with no window and saves screenshots.
+//!
+//! `ultra-kart --shots OUT_DIR --at 0.5,6,12 [--menu] [--track N] [--racer N] [--quality N] [--laps N]`
+use crate::race::*;
+use bevy::{
+    app::ScheduleRunnerPlugin,
+    prelude::*,
+    render::{
+        render_resource::{TextureFormat, TextureUsages},
+        view::screenshot::{Screenshot, save_to_disk},
+    },
+    time::TimeUpdateStrategy,
+    window::ExitCondition,
+    winit::WinitPlugin,
+};
+use std::time::{Duration, Instant};
+
+#[derive(Resource, Clone)]
+pub struct Plan {
+    pub settings: Settings,
+    pub target: Option<Handle<Image>>,
+    dir: String,
+    at: Vec<f32>,
+    menu: bool,
+    give: Option<usize>,
+    /// Also capture the first frame of each named moment.
+    moments: Vec<String>,
+    frame: u32,
+    warm: u32,
+    tail: u32,
+    t0: Option<Instant>,
+    tally: [u32; 5],
+    /// Scripted key presses, as `time:Key`.
+    keys: Vec<(f32, KeyCode)>,
+}
+
+impl Plan {
+    pub fn from_args() -> Option<Self> {
+        let a: Vec<String> = std::env::args().collect();
+        let get = |k: &str| a.iter().position(|x| x == k).and_then(|i| a.get(i + 1)).cloned();
+        let num = |k: &str, d: usize| get(k).and_then(|v| v.parse().ok()).unwrap_or(d);
+        let dir = get("--shots")?;
+        let s = Settings {
+            track: num("--track", 0).min(2),
+            racer: num("--racer", 0).min(7),
+            quality: num("--quality", 1).min(2),
+            laps: num("--laps", 3),
+            ..default()
+        };
+        let mut at: Vec<f32> = get("--at").unwrap_or("1".into()).split(',').filter_map(|v| v.parse().ok()).collect();
+        at.sort_by(f32::total_cmp);
+        Some(Self {
+            settings: s,
+            target: None,
+            dir,
+            at,
+            menu: a.iter().any(|x| x == "--menu"),
+            give: get("--give").and_then(|v| v.parse().ok()),
+            moments: get("--moments").map(|m| m.split(',').map(String::from).collect()).unwrap_or_default(),
+            frame: 0,
+            warm: 90,
+            tail: 0,
+            t0: None,
+            tally: [0; 5],
+            keys: get("--keys")
+                .map(|k| {
+                    k.split(',')
+                        .filter_map(|e| {
+                            let (t, k) = e.split_once(':')?;
+                            let key = match k {
+                                "Up" => KeyCode::ArrowUp,
+                                "Down" => KeyCode::ArrowDown,
+                                "Left" => KeyCode::ArrowLeft,
+                                "Right" => KeyCode::ArrowRight,
+                                "Esc" => KeyCode::Escape,
+                                _ => KeyCode::Enter,
+                            };
+                            Some((t.parse().ok()?, key))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+        })
+    }
+}
+
+pub fn headless(app: &mut App, plan: &Plan) {
+    app.add_plugins(
+        DefaultPlugins
+            .set(WindowPlugin { primary_window: None, exit_condition: ExitCondition::DontExit, ..default() })
+            .disable::<WinitPlugin>(),
+    )
+    .add_plugins(ScheduleRunnerPlugin::run_loop(Duration::ZERO))
+    .add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin)
+    .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1. / 60.)));
+    let mut img = Image::new_target_texture(1280, 800, TextureFormat::Rgba8UnormSrgb, None);
+    img.texture_descriptor.usage |= TextureUsages::COPY_SRC;
+    let h = app.world_mut().resource_mut::<Assets<Image>>().add(img);
+    app.insert_resource(Plan { target: Some(h), ..plan.clone() });
+    let _ = std::fs::create_dir_all(&plan.dir);
+}
+
+pub fn drive(
+    mut c: Commands,
+    mut p: ResMut<Plan>,
+    mut race: ResMut<Race>,
+    screen: Res<State<Screen>>,
+    mut next: ResMut<NextState<Screen>>,
+    mut exit: MessageWriter<AppExit>,
+    mut input: ResMut<ButtonInput<KeyCode>>,
+    mut meter: Local<Option<Screen>>,
+    diag: Res<bevy::diagnostic::DiagnosticsStore>,
+    mut karts: Query<(&mut crate::kart::Kart, Has<Player>)>,
+) {
+    race.autopilot = true;
+    p.frame += 1;
+    if p.frame < 4 {
+        return;
+    }
+    if !p.menu && *screen.get() == Screen::Menu {
+        next.set(Screen::Race);
+        return;
+    }
+    // Hold the clock while shaders compile
+    if p.warm > 0 {
+        p.warm -= 1;
+        if !p.menu {
+            race.clock = -4.19;
+        }
+        p.frame = 4;
+        std::thread::sleep(Duration::from_millis(20));
+        return;
+    }
+    let t0 = *p.t0.get_or_insert_with(Instant::now);
+    let t = (p.frame - 4) as f32 / 60.;
+    input.release_all();
+    while p.keys.first().is_some_and(|k| k.0 <= t) {
+        let k = p.keys.remove(0).1;
+        input.press(k);
+        info!("shot key {k:?} at {t:.2} paused={} clock={:.2}", race.paused, race.clock);
+    }
+    if *meter != Some(*screen.get()) {
+        *meter = Some(*screen.get());
+        info!("shot screen {:?} at {t:.2} with {} karts", screen.get(), karts.iter().count());
+    }
+    if let Some(g) = p.give {
+        for (mut k, me) in &mut karts {
+            if me && k.item.is_none() && p.frame % 180 == 0 {
+                k.item = Some(crate::items::Item::ALL[g % 8]);
+                k.item_n = 1;
+            }
+        }
+    }
+    for (k, _) in &karts {
+        let e = k.ev;
+        for (n, on) in [e.hit, e.shield_pop, e.boost, e.trick, e.fell].into_iter().enumerate() {
+            p.tally[n] += on as u32;
+        }
+    }
+    if let Some((k, _)) = karts.iter().find(|k| k.1) {
+        let hit = |m: &str| match m {
+            "drift" => k.drift_dir != 0. && k.tier() >= 1 && k.drift_charge > 1.,
+            "air" => k.air > 0.25,
+            "hit" => k.spin_t > 0. && k.spin_t < 0.9,
+            "slow" => k.slow_t > 0. && k.slow_t < 3.3,
+            "shield" => k.shield_t > 0. && k.shield_t < 8.,
+            "over" => k.over_t > 0. && k.over_t < 6.,
+            "fell" => k.respawn_t > 0. && k.respawn_t < 0.8,
+            _ => false,
+        };
+        if let Some(i) = p.moments.iter().position(|m| hit(m)) {
+            let m = p.moments.remove(i);
+            info!("shot moment {m} at {t:.1}");
+            let path = format!("{}/{m}.png", p.dir);
+            c.spawn(Screenshot::image(p.target.clone().unwrap())).observe(save_to_disk(path));
+        }
+    }
+    if p.at.first().is_some_and(|a| *a <= t) {
+        let a = p.at.remove(0);
+        let path = format!("{}/{:06.2}.png", p.dir, a);
+        c.spawn(Screenshot::image(p.target.clone().unwrap())).observe(save_to_disk(path));
+        for (k, me) in &karts {
+            if me {
+                info!("shot {a}: s={:.0} lat={:.1} v={:.1} rank={} prog={:.0} clock={:.1} item={:?} screen={:?}", k.s, k.lat, k.speed, k.rank, k.progress, race.clock, k.item, screen.get());
+            }
+        }
+    }
+    if p.at.is_empty() {
+        p.tail += 1;
+        if p.tail == 1 {
+            info!("{:.0} frames per second over {:.1}s of play", p.frame as f32 / t0.elapsed().as_secs_f32(), t);
+        }
+        // Real time, so pending screenshots reach the disk
+        std::thread::sleep(Duration::from_millis(15));
+        if p.tail > 60 {
+            let sum: f64 = diag.iter().filter(|d| d.path().as_str().ends_with("elapsed_gpu")).filter_map(|d| d.average()).sum();
+            info!("shot tally: hits, shield pops, boosts, tricks, falls = {:?}", p.tally);
+            info!("gpu total {sum:.3} ms");
+            for d in diag.iter().filter(|d| d.path().as_str().ends_with("elapsed_gpu")) {
+                if let Some(v) = d.average().filter(|v| *v > 0.04) {
+                    info!("gpu {:>7.3} ms  {}", v, d.path());
+                }
+            }
+            exit.write(AppExit::Success);
+        }
+    }
+}

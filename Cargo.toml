@@ -1,0 +1,22 @@
+[package]
+name = "ultra-kart"
+version = "0.1.0"
+edition = "2024"
+description = "An original arcade kart racer for Steam Deck and Linux"
+
+[dependencies]
+bevy = { version = "0.20.1", features = ["wav"] }
+
+[features]
+# Faster incremental builds: cargo run --features dev
+dev = ["bevy/dynamic_linking"]
+
+[profile.dev]
+opt-level = 1
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true
