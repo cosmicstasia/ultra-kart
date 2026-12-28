@@ -50,7 +50,7 @@ pub struct Settings {
     pub best: [f32; TRACKS.len()],
 }
 pub const DIFFICULTY: [(&str, f32); 3] = [("Chill", 0.90), ("Spicy", 0.965), ("Ultra", 1.015)];
-pub const QUALITY: [&str; 3] = ["Battery Saver", "Steam Deck", "High"];
+pub const QUALITY: [&str; 4] = ["Battery Saver", "Steam Deck", "High", "Ray Traced"];
 pub const FIELD: usize = 8;
 
 impl Default for Settings {
@@ -129,9 +129,9 @@ impl Settings {
                 "assist" => s.assist = i > 0,
                 "stacked" => s.stacked = i > 0,
                 "track" => s.track = i.min(TRACKS.len() - 1),
-                "difficulty" => s.difficulty = i.min(2),
+                "difficulty" => s.difficulty = i.min(DIFFICULTY.len() - 1),
                 "laps" => s.laps = i.clamp(1, 9),
-                "quality" => s.quality = i.min(2),
+                "quality" => s.quality = i.min(3),
                 "res" => s.res = i.min(crate::view::STEPS.len()),
                 "music" => s.music = i.min(10),
                 "labels" => s.labels = i.min(STYLES.len() - 1),
@@ -824,9 +824,24 @@ mod tests {
         let r = Settings::parse(&s.text());
         assert_eq!(r.text(), s.text());
         // Files from version 0.1, and damaged ones
-        let r = Settings::parse("racer=99\ntrack=2\nbest1=40.5\nbest77=1\nbuild.fennick=9,9\nbuild.nobody=1\nlaps=NaN\nres=80\n=\n");
+        let r = Settings::parse("racer=99\ntrack=2\nbest1=40.5\nbest77=1\nbuild.fennick=9,9\nbuild.nobody=1\ndifficulty=3\nlaps=NaN\nres=80\n=\n");
         assert_eq!((r.racers[0], r.track, r.best[1], r.laps), (0, 2, 40.5, 1));
         assert_eq!(r.builds[10], RACERS[10].build);
+        assert!(r.difficulty < DIFFICULTY.len());
+        // Every track and cup has its own place in the file
+        let mut s = Settings::default();
+        s.best = std::array::from_fn(|i| 30.5 + i as f32);
+        for (i, c) in s.trophies.iter_mut().enumerate() {
+            c.fill(1 + (i % FIELD) as u8);
+        }
+        let r = Settings::parse(&s.text());
+        assert_eq!((r.best, r.trophies), (s.best, s.trophies));
+    }
+    #[test]
+    fn every_track_is_in_one_cup() {
+        let mut all: Vec<usize> = CUPS.iter().flat_map(|c| c.tracks).collect();
+        all.sort_unstable();
+        assert_eq!(all, (0..TRACKS.len()).collect::<Vec<_>>());
     }
     #[test]
     fn a_cup_adds_up() {

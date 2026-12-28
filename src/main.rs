@@ -14,6 +14,7 @@ mod pad;
 mod places;
 mod race;
 mod racers;
+mod rays;
 mod road;
 mod shots;
 mod track;
@@ -52,7 +53,8 @@ fn main() {
     }
     let settings = shots.as_ref().map_or_else(race::Settings::load, |p| p.settings.clone());
     let settings_track = settings.track;
-    app.add_plugins(materials::plugin)
+    let wanted = settings.quality == 3;
+    app.add_plugins((materials::plugin, rays::RaysPlugin { wanted }))
         .init_state::<Screen>()
         .insert_resource(ClearColor(Color::BLACK))
         .insert_resource(GlobalAmbientLight::NONE)

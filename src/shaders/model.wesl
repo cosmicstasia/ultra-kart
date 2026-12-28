@@ -61,6 +61,15 @@ fn pattern(kind: i32, p: vec3<f32>, w: f32) -> f32 {
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
+    // Karts right up against the camera dissolve, so they never block the view
+    @if(MAY_DISCARD)
+    {
+        let near = distance(in.world_position.xyz, view.world_position);
+        let speck = fract(52.9829189 * fract(dot(floor(in.position.xy), vec2(0.06711056, 0.00583715))));
+        if near < 3.0 && smoothstep(1.7, 3.0, near) < speck + 0.02 {
+            discard;
+        }
+    }
     var pbr = pbr_input_from_standard_material(in, is_front);
     var out: FragmentOutput;
     let code = in.uv.y;

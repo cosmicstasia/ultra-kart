@@ -1,5 +1,5 @@
 //! Cameras, graphics quality, and keeping the frame rate up.
-use crate::{kart::*, pad::*, race::*, track::*, ui::MenuSel, ui::Page, util::*, world};
+use crate::{kart::*, pad::*, race::*, rays::Rays, track::*, ui::MenuSel, ui::Page, util::*, world};
 use bevy::{
     anti_alias::{fxaa::Fxaa, smaa::Smaa},
     camera::{ClearColorConfig, RenderTarget, visibility::RenderLayers},
@@ -7,7 +7,7 @@ use bevy::{
     light::DirectionalLightShadowMap,
     post_process::bloom::Bloom,
     prelude::*,
-    render::{render_resource::TextureFormat, view::ColorGrading},
+    render::{render_resource::{TextureFormat, TextureUsages}, view::ColorGrading},
 };
 
 /// The camera following one player.
@@ -120,7 +120,7 @@ pub fn setup(mut c: Commands, plan: Option<Res<crate::shots::Plan>>) {
     }
 }
 fn eye(i: usize) -> impl Bundle {
-    (Eye(i), Camera3d::default(), Camera { order: i as isize, ..default() }, Msaa::Off, Tonemapping::TonyMcMapface, RenderLayers::from_layers(&[0, layer(i)]))
+    (Eye(i), Camera3d { depth_texture_usages: (TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING).into(), ..default() }, Camera { order: i as isize, ..default() }, Msaa::Off, Tonemapping::TonyMcMapface, RenderLayers::from_layers(&[0, layer(i)]))
 }
 
 /// Where finished frames go: the window, or an image when running headless.
@@ -399,6 +399,7 @@ pub fn apply_look(
     mut sun: Query<&mut bevy::light::CascadeShadowConfig, With<world::Sun>>,
     mut last: Local<Option<(usize, usize)>>,
     mut map: ResMut<DirectionalLightShadowMap>,
+    rays: Res<Rays>,
 ) {
     let Some(m) = mood else { return };
     let n = cams.iter().len();
@@ -416,7 +417,8 @@ pub fn apply_look(
             DistanceFog {
                 color: m.fog,
                 directional_light_color: m.fog_sun,
-                directional_light_exponent: 14.,
+                // The ground's shader reads 15 as a sign that rays are traced
+                directional_light_exponent: if *rays == Rays::On && set.quality == 3 { 15. } else { 14. },
                 falloff: FogFalloff::from_visibility_squared(m.fog_far),
             },
             bevy::light::EnvironmentMapLight {
@@ -430,7 +432,7 @@ pub fn apply_look(
             bevy::camera::Hdr,
         ));
         cam.remove::<(Fxaa, Smaa, Bloom)>();
-        let bloom = Bloom { intensity: m.bloom, max_mip_dimension: if set.quality == 2 { 512 } else { 256 }, ..Bloom::NATURAL };
+        let bloom = Bloom { intensity: m.bloom, max_mip_dimension: if set.quality >= 2 { 512 } else { 256 }, ..Bloom::NATURAL };
         shadow = match set.quality {
             0 => {
                 cam.insert(Fxaa::default());

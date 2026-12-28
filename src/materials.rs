@@ -215,6 +215,8 @@ pub type ModelMaterial = ExtendedMaterial<StandardMaterial, Model>;
 #[derive(Resource)]
 pub struct Kit {
     pub solid: Handle<ModelMaterial>,
+    /// Karts and hazards, which dissolve close to the camera.
+    pub kart: Handle<ModelMaterial>,
     /// Two-sided, for leaves and grass.
     pub leafy: Handle<ModelMaterial>,
     /// See-through, for phantoms.
@@ -224,6 +226,7 @@ pub fn setup(mut c: Commands, mut m: ResMut<Assets<ModelMaterial>>) {
     let base = StandardMaterial { reflectance: 0.45, ..default() };
     c.insert_resource(Kit {
         solid: m.add(ModelMaterial { base: base.clone(), extension: default() }),
+        kart: m.add(ModelMaterial { base: StandardMaterial { alpha_mode: AlphaMode::Mask(0.5), ..base.clone() }, extension: default() }),
         leafy: m.add(ModelMaterial { base: StandardMaterial { double_sided: true, cull_mode: None, reflectance: 0.25, ..default() }, extension: default() }),
         ghost: m.add(ModelMaterial { base: StandardMaterial { base_color: Color::srgba(0.7, 0.9, 1., 0.38), alpha_mode: AlphaMode::Blend, ..base }, extension: default() }),
     });

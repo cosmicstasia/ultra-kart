@@ -62,7 +62,7 @@ impl Plan {
             humans: num("--players", 1).clamp(1, 4),
             stacked: !a.iter().any(|x| x == "--side"),
             assist: a.iter().any(|x| x == "--assist"),
-            quality: num("--quality", 1).min(2),
+            quality: num("--quality", 1).min(3),
             res: num("--res", 1).min(crate::view::STEPS.len()),
             laps: num("--laps", 3),
             labels: num("--labels", 0).min(4),
@@ -152,6 +152,7 @@ pub fn drive(
     mut karts: Query<(&mut crate::kart::Kart, Has<Player>)>,
     mut roots: Query<&mut Visibility, With<crate::ui::ScreenRoot>>,
     mut cup: ResMut<Cup>,
+    track: Option<Res<crate::track::Track>>,
 ) {
     race.autopilot = !p.live;
     if p.short && set.laps != 1 {
@@ -230,8 +231,10 @@ pub fn drive(
             "float" => k.wade > 0.9,
             "shield" => k.shield_t > 0. && k.shield_t < 8.,
             "over" => k.over_t > 0. && k.over_t < 6.,
+            "squash" => k.squash_t > 0. && k.squash_t < 1.4,
             "fell" => k.respawn_t > 0. && k.respawn_t < 0.8,
-            _ => false,
+            // `m3`: coming up to the fourth machine
+            _ => track.as_ref().is_some_and(|t| m.strip_prefix('m').and_then(|n| n.parse::<usize>().ok()).and_then(|n| t.machines.get(n)).is_some_and(|m| (8. ..12.).contains(&t.delta(k.s, m.s)))),
         };
         if let Some(i) = p.moments.iter().position(|m| hit(m)) {
             let m = p.moments.remove(i);

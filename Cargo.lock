@@ -4954,6 +4954,7 @@ name = "ultra-kart"
 version = "0.2.0"
 dependencies = [
  "bevy",
+ "bytemuck",
  "miniz_oxide 0.8.9",
 ]
 

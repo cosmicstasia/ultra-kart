@@ -764,7 +764,7 @@ pub fn collide(a: &mut Kart, b: &mut Kart) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ai, track::TRACKS};
+    use crate::{ai, track::{Does, TRACKS}};
 
     /// A lone AI kart must lap every track quickly and without getting stuck.
     #[test]
@@ -936,6 +936,60 @@ mod tests {
             assert!((k.pos - t.point(s, d)).with_y(0.).length() > BLOCK_R);
         }
         assert!(hit > 10.);
+    }
+
+    /// Every machine must do its job to a kart waiting under it, and leave a fair chance to pass.
+    #[test]
+    fn machines_work_and_can_be_passed() {
+        let mut bad = vec![];
+        for i in 0..TRACKS.len() {
+            let t = Track::new(i);
+            for (n, m) in t.machines.iter().enumerate() {
+                let who = format!("{} machine {n} {:?}", TRACKS[i].name, m.act);
+                let mut k = Kart::new(0, RACERS[0].build, &t, 0);
+                let (mut got, mut live, mut ticks) = (false, 0, 0);
+                while (ticks as f32) < m.every * 120. {
+                    k.clock = ticks as f32 / 120.;
+                    if !got {
+                        (k.s, k.lat, k.pos, k.speed, k.vy, k.grounded) = (m.s, m.d, t.point(m.s, m.d), 0., 0., true);
+                        k.ev = default();
+                        k.step(&t, 1. / 120.);
+                        got = match m.act {
+                            Act::Stomp(_) => k.ev.squash && k.ev.hit,
+                            Act::Vent | Act::Spring => k.ev.launch && k.vy > 5.,
+                            Act::Flame | Act::Bolt | Act::Cross => k.ev.hit,
+                        };
+                    }
+                    let b = t.beat(m, k.clock);
+                    // What has crossed the road is out of the way
+                    live += ((b.live || b.on > 0.6) && b.lat.abs() < CROSS.0 + t.hw[t.at(m.s)]) as i32;
+                    ticks += 1;
+                }
+                let share = live as f32 / ticks as f32;
+                if !got || (m.act != Act::Spring && share > 0.75) || !t.rail[t.at(m.s)] && matches!(m.act, Act::Cross) {
+                    bad.push(format!("{who}: worked {got}, in the way {share:.2}"));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+
+    #[test]
+    fn zones_push_and_drag() {
+        for i in 0..TRACKS.len() {
+            let t = Track::new(i);
+            for z in &t.zones {
+                let (s, lat) = (z.from + t.delta(z.from, z.to) / 2., (z.lat.0 + z.lat.1) / 2.);
+                // Wind comes in gusts, so look over a while
+                let felt = (0..600).map(|c| t.zone(s, lat, c as f32 / 20.)).fold((0f32, 0f32, 1f32), |a, b| (a.0.max(b.0.abs()), a.1.max(b.1.abs()), a.2.min(b.2)));
+                let ok = match z.does {
+                    Does::Belt(_) => felt.0 > 1.,
+                    Does::Wind(_) => felt.1 > 1.,
+                    Does::Bog(k) => felt.2 <= k,
+                };
+                assert!(ok, "{} {:?} {felt:?}", TRACKS[i].name, z.does);
+            }
+        }
     }
 
     #[test]

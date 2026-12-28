@@ -220,5 +220,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     out.color = apply_pbr_lighting(pbr);
     out.color = vec4(out.color.rgb + lit, out.color.a);
     out.color = main_pass_post_lighting_processing(pbr, out.color);
+    // `view::apply_look` marks frames whose reflections are traced: tell that pass how strong they are here
+    @if(DISTANCE_FOG)
+    if bevy_pbr::render::mesh_view_bindings::fog.directional_light_exponent > 14.5 {
+        let smooth_ = pow(clamp(1.12 - pbr.material.perceptual_roughness * 1.3, 0.0, 1.0), 2.0);
+        let f0 = mix(0.045, 0.55, pbr.material.metallic);
+        let edge = pow(1.0 - clamp(dot(N, pbr.V), 0.0, 1.0), 5.0);
+        out.color.a = -smooth_ * (f0 + (1.0 - f0) * edge) * smoothstep(0.55, 0.9, N.y);
+    }
     return out;
 }

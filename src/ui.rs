@@ -1,5 +1,5 @@
 //! Menus, HUD, pause sheet and results. Laid out for 1280x800 and scaled from there.
-use crate::{audio::*, items::Item, kart::*, materials::texture, pad::*, race::*, racers::*, track::*, tracks::{CUPS, slot}, util::*, view::{SCENES, STEPS, region}};
+use crate::{audio::*, items::Item, kart::*, materials::texture, pad::*, race::*, racers::*, rays::Rays, track::*, tracks::{CUPS, slot}, util::*, view::{SCENES, STEPS, region}};
 use bevy::{
     asset::RenderAssetUsages,
     image::{CompressedImageFormats, ImageSampler, ImageType},
@@ -852,6 +852,7 @@ pub fn menu_show(
     mut texts: Query<(&Txt, &mut Text)>,
     mut stats_q: Query<(&Stat, &mut Node)>,
     mut shown: Query<(&View, &mut ImageNode)>,
+    rays: Res<Rays>,
     a: Res<UiArt>,
 ) {
     for (v, mut im) in &mut shown {
@@ -860,6 +861,11 @@ pub fn menu_show(
             im.image = want.clone();
         }
     }
+    let traced = match *rays {
+        Rays::On => "Real reflections in water, ice and polished roads",
+        Rays::Unable => "This graphics card cannot trace rays, so this looks the same as High",
+        Rays::Off => "Real reflections. Restart the game to switch them on",
+    };
     let (page, row) = (sel.page, sel.row);
     let pulse = 0.5 + 0.5 * (time.elapsed_secs() * 4.).sin();
     for (r, mut bg) in &mut rows {
@@ -952,7 +958,7 @@ pub fn menu_show(
             (Txt::Blurb, Page::Options) => set_text(
                 &mut s,
                 match row {
-                    0 => ["Longest battery life: no glow, short shadows", "Made for 60 frames a second on Steam Deck", "Sharper shadows and more detail, for a gaming PC"][set.quality],
+                    0 => ["Longest battery life: no glow, short shadows", "Made for 60 frames a second on Steam Deck", "Sharper shadows and more detail, for a gaming PC", traced][set.quality],
                     1 => if set.res == 0 { "Draws a smaller picture only when frames run late" } else { "Lower is faster" },
                     5 => "Steers drifts along with the road, for newer players",
                     3 => if set.labels == 0 { "Follows whatever you last touched" } else { "Always shows these button names" },

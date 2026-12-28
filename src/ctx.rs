@@ -102,6 +102,10 @@ impl Ctx<'_, '_, '_> {
     /// Place a model that moves.
     pub fn moving(&mut self, name: &str, tr: Transform, m: Motion) -> Entity {
         let e = self.place(name, tr);
+        // Crabs, trains and the like dissolve when they get in the camera's way
+        if matches!(m, Motion::Hazard { .. } | Motion::Machine { .. }) {
+            self.c.entity(e).insert(MeshMaterial3d(self.kit.kart.clone()));
+        }
         self.c.entity(e).insert(m);
         e
     }

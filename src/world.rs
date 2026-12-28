@@ -310,7 +310,7 @@ pub fn detail(
     t: Res<Track>,
 ) {
     let eyes: Vec<Vec3> = cams.iter().map(|c| c.translation).collect();
-    let k = [0.7, 1., 1.7][set.quality] * [1., 1., 0.75, 0.6, 0.6][eyes.len().min(4)];
+    let k = [0.7, 1., 1.7, 1.7][set.quality] * [1., 1., 0.75, 0.6, 0.6][eyes.len().min(4)];
     *tick = (*tick + 1) % 8;
     let all = t.is_changed();
     for (n, (mut l, tr, mut mesh, mut vis)) in q.iter_mut().enumerate() {

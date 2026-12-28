@@ -121,7 +121,7 @@ pub fn paint(kit: &Kit, mats: &mut Assets<ModelMaterial>, k: &Kart) {
     let b = &k.build;
     let v = |h: u32| Vec4::from_array(hex(h));
     let livery = Livery { paint: v(b.paint()), trim: v(b.trim()), style: Vec4::new(b.0[PATTERN] as f32, b.0[FINISH] as f32, 0., 0.) };
-    for h in [&kit.solid, &kit.ghost] {
+    for h in [&kit.kart, &kit.ghost] {
         if let Some(mut m) = mats.get_mut(h) {
             m.extension.liveries[k.slot] = livery;
         }
@@ -136,7 +136,7 @@ pub fn dress(c: &mut Commands, art: &KartArt, kit: &Kit, mats: &mut Assets<Model
     let mut pieces = vec![];
     let mut put = |c: &mut Commands, name: &str, parent: Entity, at: Transform, shadow: bool| {
         let s = art.shapes.get(name).unwrap_or_else(|| panic!("no kart part {name}"));
-        let mut e = c.spawn((Mesh3d(s.near.clone()), MeshMaterial3d(kit.solid.clone()), MeshTag::new(k.slot as u32), at, ChildOf(parent)));
+        let mut e = c.spawn((Mesh3d(s.near.clone()), MeshMaterial3d(kit.kart.clone()), MeshTag::new(k.slot as u32), at, ChildOf(parent)));
         if !shadow {
             e.insert(NotShadowCaster);
         }
@@ -251,7 +251,7 @@ pub fn animate(
     }
     let eyes: Vec<Vec3> = cams.iter().map(|c| c.translation).collect();
     let everyone: Vec<Vec3> = q.iter().map(|k| k.0.pos).collect();
-    let reach = [16., 24., 45.][set.quality] * if eyes.len() > 1 { 0.6 } else { 1. };
+    let reach = [16., 24., 45., 45.][set.quality] * if eyes.len() > 1 { 0.6 } else { 1. };
     let mut any_aura = false;
     for (k, mut v, mut root) in &mut q {
         let v = &mut *v;
@@ -285,7 +285,7 @@ pub fn animate(
             v.is_ghost = ghost;
             for p in &v.pieces {
                 if let Ok((.., Some(mut m))) = parts.get_mut(p.e) {
-                    m.0 = if ghost { kit.ghost.clone() } else { kit.solid.clone() };
+                    m.0 = if ghost { kit.ghost.clone() } else { kit.kart.clone() };
                 }
             }
         }
@@ -327,8 +327,9 @@ pub fn animate(
         if let Ok((mut b, ..)) = parts.get_mut(v.chassis) {
             b.rotation = rot;
             b.translation = Vec3::Y * (hop + if k.trick_spin > 0. { 0.4 * (k.trick_spin / 0.55 * PI).sin() } else { 0. });
-            let shrink = if k.slow_t > 0. { 0.84 } else { 1. };
-            b.scale = b.scale.lerp(Vec3::splat(shrink), (dt * 14.).min(1.));
+            // Flattened karts spread out like a pancake, then pop back up
+            let shape = if k.squash_t > 0. { Vec3::new(1.3, 0.22, 1.25) } else { Vec3::splat(if k.slow_t > 0. { 0.84 } else { 1. }) };
+            b.scale = b.scale.lerp(shape, (dt * 14.).min(1.));
         }
 
         // The wing springs open, and folds away on landing
@@ -371,7 +372,8 @@ pub fn animate(
         }
         for (e, on, r) in [(v.shield, k.shield_t, 1.75), (v.aura, k.over_t, 1.55)] {
             if let Ok((mut b, mut vis, ..)) = parts.get_mut(e) {
-                let on = on > 1.5 || (on * 8.).fract() > 0.4 && on > 0.;
+                // Not when a camera is all but inside it
+                let on = (on > 1.5 || (on * 8.).fract() > 0.4 && on > 0.) && away > 4.2;
                 put(&mut vis, if on { Visibility::Inherited } else { Visibility::Hidden });
                 if on {
                     b.scale = Vec3::splat(r + 0.05 * (now * 6.).sin());
