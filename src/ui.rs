@@ -1304,7 +1304,9 @@ pub fn hud_update(
                 }
                 put(&mut col, TextColor(if matches!(c, Cheer::Clean | Cheer::Block | Cheer::Tide(_)) { Color::srgb(0.5, 0.95, 1.) } else { HOT }));
                 // Pops in, then settles
-                put(&mut tr, UiTransform::from_scale(Vec2::splat(1. + 0.5 * smooth(0.95, 1.1, left))));
+                // and moves down a line while a lap time is up
+                let below = if me.lap_flash > 0. { 165. } else { 0. };
+                put(&mut tr, UiTransform { translation: Val2::percent(0., below), scale: Vec2::splat(1. + 0.5 * smooth(0.95, 1.1, left)), ..default() });
             }
             _ => {}
         }
