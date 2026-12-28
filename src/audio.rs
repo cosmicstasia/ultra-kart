@@ -549,13 +549,17 @@ pub fn music(
     screen: Res<State<Screen>>,
     old: Query<Entity, With<Music>>,
     mut sink: Query<&mut AudioSink, With<Music>>,
+    time: Res<Time<Real>>,
+    mut calm: Local<(usize, f32)>,
 ) {
     let ready: Vec<_> = bank.pending.lock().map(|mut p| p.drain(..).collect()).unwrap_or_default();
     for (i, w) in ready {
         bank.music[i] = Some(a.add(w));
     }
     let i = set.track;
-    if !bank.asked[i] {
+    // Browsing quickly past tracks should not write a song for each
+    *calm = if calm.0 == i { (i, calm.1 + time.delta_secs()) } else { (i, 0.) };
+    if !bank.asked[i] && (calm.1 > 0.45 || bank.playing.is_none()) {
         bank.asked[i] = true;
         let p = bank.pending.clone();
         std::thread::spawn(move || {
@@ -573,7 +577,11 @@ pub fn music(
             c.entity(e).despawn();
         }
         c.spawn((Music, AudioPlayer(h), PlaybackSettings::LOOP.with_volume(Volume::Linear(0.))));
-        bank.playing = Some(set.track);
+        // The last song is dropped, as each takes a few megabytes
+        if let Some(old) = bank.playing.replace(i) {
+            bank.music[old] = None;
+            bank.asked[old] = false;
+        }
     }
     let duck = if race.paused { 0.35 } else if *screen.get() == Screen::Race { 1. } else { 0.7 };
     for mut s in &mut sink {

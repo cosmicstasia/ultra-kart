@@ -1,5 +1,5 @@
 //! Menus, HUD, pause sheet and results. Laid out for 1280x800 and scaled from there.
-use crate::{audio::*, items::Item, kart::*, materials::texture, pad::*, race::*, racers::*, track::*, tracks::CUPS, util::*, view::{STEPS, region}};
+use crate::{audio::*, items::Item, kart::*, materials::texture, pad::*, race::*, racers::*, track::*, tracks::{CUPS, slot}, util::*, view::{SCENES, STEPS, region}};
 use bevy::{
     asset::RenderAssetUsages,
     image::{CompressedImageFormats, ImageSampler, ImageType},
@@ -12,6 +12,7 @@ pub struct UiArt {
     icons: Vec<Handle<Image>>,
     faces: Vec<Handle<Image>>,
     views: Vec<Handle<Image>>,
+    cups: Vec<Handle<Image>>,
     /// Cross, circle, square, triangle.
     shapes: Vec<Handle<Image>>,
 }
@@ -45,6 +46,8 @@ pub enum Txt {
     Seat(usize),
     Held(usize),
     Trophy(usize),
+    /// The name of a race in the cup being looked at.
+    Stop(usize),
     // Always there
     Toast,
     Fps,
@@ -57,6 +60,9 @@ pub struct Of(usize);
 pub struct Row(usize);
 #[derive(Component)]
 pub struct Cell(usize);
+/// A picture of a race in the cup being looked at.
+#[derive(Component)]
+pub struct View(usize);
 #[derive(Component)]
 pub struct Swatch(usize);
 #[derive(Component)]
@@ -72,6 +78,12 @@ pub struct ItemIcon(usize);
 pub struct ItemFrame(usize);
 #[derive(Component)]
 pub struct Blip(usize);
+/// Shown while racing, and while looking round the track.
+#[derive(Component)]
+pub struct RaceView(bool);
+/// Darkens the cuts between views.
+#[derive(Component)]
+pub struct Curtain;
 #[derive(Component)]
 pub struct PauseRoot;
 #[derive(Component)]
@@ -135,11 +147,12 @@ macro_rules! png {
 
 pub fn setup(mut c: Commands, mut fonts: ResMut<Assets<Font>>, mut im: ResMut<Assets<Image>>) {
     let font = fonts.add(Font::from_bytes(include_bytes!("fonts/LilitaOne-Regular.ttf").to_vec()));
-    // In the order of Item::ALL, RACERS and TRACKS
+    // In the order of Item::ALL, RACERS, TRACKS and CUPS
     let icons = png!("icons", "turbo" "triple" "disc" "seeker" "goo" "shield" "pulse" "overdrive" "blades" "hook" "decoy" "phantom" "swarm" "twister");
     let faces = png!("portraits", "ferris" "tux" "gopher" "konqi" "zero" "godette" "gnu" "wilber" "duke" "suzanne" "fennick" "cog" "zib" "lottie" "finley" "trixie");
-    let views = png!("tracks", "0" "1" "2" "3" "4");
-    let all: Vec<&[u8]> = icons.into_iter().chain(faces).chain(views).collect();
+    let views = png!("tracks", "0" "1" "2" "3" "4" "5" "6" "7" "8" "9" "10" "11" "12" "13" "14" "15" "16" "17" "18" "19" "20" "21" "22" "23" "24" "25" "26" "27" "28" "29" "30" "31");
+    let cups = png!("cups", "kernel" "compiler" "terminal" "daemon" "patch" "socket" "cluster" "root");
+    let all: Vec<&[u8]> = icons.into_iter().chain(faces).chain(views).chain(cups).collect();
     let mut all = par(all.len(), |i| {
         Image::from_buffer(all[i], ImageType::Extension("png"), CompressedImageFormats::NONE, true, ImageSampler::linear(), RenderAssetUsages::RENDER_WORLD)
             .expect("built-in picture")
@@ -147,6 +160,7 @@ pub fn setup(mut c: Commands, mut fonts: ResMut<Assets<Font>>, mut im: ResMut<As
     .into_iter()
     .map(|i| im.add(i))
     .collect::<Vec<_>>();
+    let cups = all.split_off(icons.len() + faces.len() + views.len());
     let views = all.split_off(icons.len() + faces.len());
     let faces = all.split_off(icons.len());
     let shapes = (0..4).map(|i| im.add(shape(i))).collect();
@@ -162,7 +176,7 @@ pub fn setup(mut c: Commands, mut fonts: ResMut<Assets<Font>>, mut im: ResMut<As
         });
     });
     c.spawn((Txt::Fps, text(&font, "", 20., Color::WHITE), Node { left: px(8), top: px(2), ..abs() }, GlobalZIndex(91)));
-    c.insert_resource(UiArt { font, icons: all, faces, views, shapes });
+    c.insert_resource(UiArt { font, icons: all, faces, views, cups, shapes });
     c.init_resource::<MenuSel>();
 }
 
@@ -415,31 +429,33 @@ fn build_page(c: &mut Commands, a: &UiArt, page: Page) {
             Page::Cup => {
                 p.spawn((Node { width: percent(100), height: percent(100), ..abs() }, BackgroundColor(Color::srgba(0.04, 0.05, 0.11, 0.72))));
                 head(p, "PICK A CUP");
-                p.spawn(Node { left: px(52), top: px(136), column_gap: px(24), ..abs() }).with_children(|p| {
+                p.spawn(Node { left: px(52), top: px(122), width: px(1180), flex_wrap: FlexWrap::Wrap, column_gap: px(12), row_gap: px(12), ..abs() }).with_children(|p| {
                     for (i, cup) in CUPS.iter().enumerate() {
                         p.spawn((
                             Cell(i),
-                            Node { width: px(576), padding: UiRect::all(px(20)), row_gap: px(12), border: UiRect::all(px(4)), flex_direction: FlexDirection::Column, border_radius: BorderRadius::all(px(22)), ..default() },
+                            Node { width: px(285), height: px(112), padding: UiRect::axes(px(8), px(4)), column_gap: px(8), border: UiRect::all(px(4)), align_items: AlignItems::Center, border_radius: BorderRadius::all(px(20)), ..default() },
                             BackgroundColor(PANEL),
                             BorderColor::all(Color::NONE),
                         ))
                         .with_children(|p| {
-                            p.spawn(Node { justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, ..default() }).with_children(|p| {
-                                p.spawn(txt(a, cup.name, 44., HOT));
-                                p.spawn((Txt::Trophy(i), txt(a, "", 24., Color::WHITE)));
-                            });
-                            p.spawn(Node { flex_wrap: FlexWrap::Wrap, column_gap: px(12), row_gap: px(10), ..default() }).with_children(|p| {
-                                for t in cup.tracks {
-                                    p.spawn(Node { width: px(256), flex_direction: FlexDirection::Column, row_gap: px(2), ..default() }).with_children(|p| {
-                                        p.spawn((ImageNode::new(a.views[t].clone()), Node { width: px(256), height: px(160), border_radius: BorderRadius::all(px(12)), ..default() }));
-                                        p.spawn(txt(a, TRACKS[t].name, 20., Color::WHITE));
-                                    });
-                                }
+                            p.spawn((ImageNode::new(a.cups[i].clone()), Node { width: px(96), height: px(96), ..default() }));
+                            p.spawn(Node { flex_direction: FlexDirection::Column, ..default() }).with_children(|p| {
+                                p.spawn(txt(a, cup.name, 25., Color::WHITE));
+                                p.spawn((Txt::Trophy(i), txt(a, "", 19., SOFT)));
                             });
                         });
                     }
                 });
-                p.spawn(column(646., 480.)).with_children(|p| row(p, a, 1, RULES[0], false));
+                // The four races of the cup being looked at
+                p.spawn(Node { left: px(52), top: px(372), column_gap: px(12), ..abs() }).with_children(|p| {
+                    for i in 0..4 {
+                        p.spawn(Node { width: px(285), flex_direction: FlexDirection::Column, row_gap: px(4), ..default() }).with_children(|p| {
+                            p.spawn((View(i), ImageNode::default(), Node { width: px(285), height: px(181), border_radius: BorderRadius::all(px(14)), ..default() }));
+                            p.spawn((Txt::Stop(i), txt(a, "", 22., Color::WHITE)));
+                        });
+                    }
+                });
+                p.spawn(column(612., 480.)).with_children(|p| row(p, a, 1, RULES[0], false));
                 hint_bar(p, vec![(Btn::Nav, "Choose"), (Btn::Ok, "Start"), (Btn::Back, "Back")]);
             }
             Page::Garage => {
@@ -467,23 +483,29 @@ fn build_page(c: &mut Commands, a: &UiArt, page: Page) {
             Page::Track => {
                 p.spawn((Node { width: percent(100), height: percent(100), ..abs() }, BackgroundColor(Color::srgba(0.04, 0.05, 0.11, 0.72))));
                 head(p, "PICK A TRACK");
-                p.spawn(Node { left: px(52), top: px(140), column_gap: px(14), ..abs() }).with_children(|p| {
-                    for (i, v) in a.views.iter().enumerate() {
-                        p.spawn((
-                            Cell(i),
-                            Node { width: px(224), height: px(146), border: UiRect::all(px(4)), border_radius: BorderRadius::all(px(18)), ..default() },
-                            BackgroundColor(INK),
-                            BorderColor::all(Color::NONE),
-                        ))
-                        .with_child((ImageNode::new(v.clone()), Node { width: percent(100), height: percent(100), border_radius: BorderRadius::all(px(14)), ..default() }));
+                // A column for each cup
+                p.spawn(Node { left: px(44), top: px(96), column_gap: px(8), ..abs() }).with_children(|p| {
+                    for (n, cup) in CUPS.iter().enumerate() {
+                        p.spawn(Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: px(6), ..default() }).with_children(|p| {
+                            p.spawn((ImageNode::new(a.cups[n].clone()), Node { width: px(58), height: px(58), margin: UiRect::bottom(px(-4)), ..default() }));
+                            for t in cup.tracks {
+                                p.spawn((
+                                    Cell(t),
+                                    Node { width: px(142), height: px(93), border: UiRect::all(px(4)), border_radius: BorderRadius::all(px(14)), overflow: Overflow::clip(), ..default() },
+                                    BackgroundColor(INK),
+                                    BorderColor::all(Color::NONE),
+                                ))
+                                .with_child((ImageNode::new(a.views[t].clone()), Node { width: percent(100), height: percent(100), border_radius: BorderRadius::all(px(10)), ..default() }));
+                            }
+                        });
                     }
                 });
-                p.spawn(column(330., 1176.)).with_children(|p| {
-                    p.spawn((Txt::Name, txt(a, "", 68., HOT)));
-                    p.spawn((Txt::Blurb, txt(a, "", 27., Color::WHITE)));
-                    p.spawn((Txt::Best, txt(a, "", 24., SOFT), Node { margin: UiRect::top(px(8)), ..default() }));
+                p.spawn(column(552., 660.)).with_children(|p| {
+                    p.spawn((Txt::Name, txt(a, "", 50., HOT)));
+                    p.spawn((Txt::Blurb, txt(a, "", 23., Color::WHITE)));
+                    p.spawn((Txt::Best, txt(a, "", 21., SOFT), Node { margin: UiRect::top(px(4)), ..default() }));
                 });
-                p.spawn(column(556., 480.)).with_children(|p| {
+                p.spawn(Node { left: px(748), ..column(556., 480.) }).with_children(|p| {
                     for (i, n) in RULES.iter().enumerate() {
                         row(p, a, i + 1, n, false);
                     }
@@ -704,7 +726,12 @@ pub fn menu(
             }
         }
         Page::Cup => {
-            sel.row = cyc(sel.row, y, 2);
+            // Two rows of cups, then the rivals
+            if sel.row == 0 && (0..2).contains(&(sel.cup as i32 / 4 + y)) {
+                sel.cup = (sel.cup as i32 + y * 4) as usize;
+            } else {
+                sel.row = cyc(sel.row, y, 2);
+            }
             if x != 0 {
                 if sel.row == 0 {
                     sel.cup = cyc(sel.cup, x, CUPS.len());
@@ -726,10 +753,16 @@ pub fn menu(
             }
         }
         Page::Track => {
-            sel.row = cyc(sel.row, y, 1 + RULES.len());
+            // Across the cups, and down through the races of one
+            let (id, round) = slot(set.track);
+            if sel.row == 0 && (0..4).contains(&(round as i32 + y)) {
+                set.track = CUPS[id].tracks[(round as i32 + y) as usize];
+            } else {
+                sel.row = cyc(sel.row, y, 1 + RULES.len());
+            }
             if x != 0 {
                 match sel.row {
-                    0 => set.track = cyc(set.track, x, TRACKS.len()),
+                    0 => set.track = CUPS[cyc(id, x, CUPS.len())].tracks[round],
                     1 => set.difficulty = cyc(set.difficulty, x, DIFFICULTY.len()),
                     _ => set.laps = (set.laps as i32 + x).clamp(1, 9) as usize,
                 }
@@ -818,7 +851,15 @@ pub fn menu_show(
     mut palette: Query<&mut Visibility, With<Palette>>,
     mut texts: Query<(&Txt, &mut Text)>,
     mut stats_q: Query<(&Stat, &mut Node)>,
+    mut shown: Query<(&View, &mut ImageNode)>,
+    a: Res<UiArt>,
 ) {
+    for (v, mut im) in &mut shown {
+        let want = &a.views[CUPS[sel.cup].tracks[v.0]];
+        if im.image != *want {
+            im.image = want.clone();
+        }
+    }
     let (page, row) = (sel.page, sel.row);
     let pulse = 0.5 + 0.5 * (time.elapsed_secs() * 4.).sin();
     for (r, mut bg) in &mut rows {
@@ -896,6 +937,7 @@ pub fn menu_show(
                     None => "Press a button to join",
                 },
             ),
+            (Txt::Stop(i), _) => set_text(&mut s, TRACKS[CUPS[sel.cup].tracks[*i]].name),
             (Txt::Trophy(i), _) => {
                 let p = set.trophies[*i][set.difficulty] as usize;
                 set_text(&mut s, if p == 0 { "Not won yet".into() } else { format!("Best: {p}{}", ordinal(p)) });
@@ -1067,7 +1109,7 @@ fn view_hud(p: &mut ChildSpawnerCommands, a: &UiArt, who: usize, k: f32, map: &H
     });
 }
 
-pub fn hud(mut c: Commands, a: Res<UiArt>, t: Res<Track>, set: Res<Settings>, mut im: ResMut<Assets<Image>>) {
+pub fn hud(mut c: Commands, a: Res<UiArt>, t: Res<Track>, set: Res<Settings>, cup: Res<Cup>, mut im: ResMut<Assets<Image>>) {
     let (mid, k) = map_view(&t);
     let n = 340usize;
     let pts: Vec<Vec2> = t.pos.iter().step_by(2).map(|p| ((p.xz() - mid) * k + MAP / 2.) * 2.).collect();
@@ -1085,7 +1127,7 @@ pub fn hud(mut c: Commands, a: Res<UiArt>, t: Res<Track>, set: Res<Settings>, mu
         for who in 0..n {
             let [x, y, w, h] = region(who, n, set.stacked);
             let node = Node { left: percent(x * 100.), top: percent(y * 100.), width: percent(w * 100.), height: percent(h * 100.), overflow: Overflow::clip(), ..abs() };
-            p.spawn(node).with_children(|p| view_hud(p, &a, who, [1., 1., 0.7, 0.6, 0.6][n], &map, n > 1));
+            p.spawn((node, RaceView(true))).with_children(|p| view_hud(p, &a, who, [1., 1., 0.7, 0.6, 0.6][n], &map, n > 1));
         }
         if n > 1 {
             // Lines between the pictures
@@ -1103,6 +1145,25 @@ pub fn hud(mut c: Commands, a: Res<UiArt>, t: Res<Track>, set: Res<Settings>, mu
             p.spawn((Node { left: percent(50), top: percent(50), width: percent(50), height: percent(50), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..abs() }, BackgroundColor(INK)))
                 .with_child((ImageNode::new(map.clone()), Node { width: px(300), height: px(300), ..default() }));
         }
+        // Title card, while the camera looks round the track
+        p.spawn((Curtain, Node { width: percent(100), height: percent(100), ..abs() }, BackgroundColor(Color::NONE)));
+        p.spawn((
+            RaceView(false),
+            Node { width: percent(100), height: px(300), bottom: px(0), padding: UiRect::axes(px(56), px(36)), flex_direction: FlexDirection::Column, justify_content: JustifyContent::End, ..abs() },
+            BackgroundGradient::from(LinearGradient::to_top(vec![ColorStop::new(Color::srgba(0.03, 0.04, 0.09, 0.9), percent(0)), ColorStop::new(Color::srgba(0.03, 0.04, 0.09, 0.), percent(100))])),
+        ))
+        .with_children(|p| {
+            p.spawn(Node { align_items: AlignItems::Center, column_gap: px(22), ..default() }).with_children(|p| {
+                let (id, round) = slot(t.index);
+                p.spawn((ImageNode::new(a.cups[id].clone()), Node { width: px(120), height: px(120), ..default() }));
+                p.spawn(Node { flex_direction: FlexDirection::Column, ..default() }).with_children(|p| {
+                    p.spawn(txt(&a, format!("{}   Race {}", CUPS[id].name, if cup.id.is_some() { cup.round } else { round } + 1), 26., SOFT));
+                    p.spawn(txt(&a, t.def().name, 66., HOT));
+                    p.spawn(txt(&a, t.def().blurb, 25., Color::WHITE));
+                });
+            });
+            p.spawn((Hints(vec![(Btn::Ok, "Skip")], 20.), Node { bottom: px(20), right: px(44), ..abs() }));
+        });
         // Pause sheet
         p.spawn((
             PauseRoot,
@@ -1213,6 +1274,19 @@ pub fn pause(
     }
 }
 
+/// Swap between the title card and the race display.
+pub fn tour(race: Res<Race>, mut parts: Query<(&RaceView, &mut Visibility)>, mut curtain: Single<&mut BackgroundColor, With<Curtain>>) {
+    let on = race.touring();
+    for (r, mut v) in &mut parts {
+        put(&mut v, if r.0 != on { Visibility::Inherited } else { Visibility::Hidden });
+    }
+    let one = TOUR / SCENES as f32;
+    let since = race.clock - (READY - TOUR);
+    let cut = (since / one).round() * one;
+    let dark = if since < TOUR + 0.4 { 1. - ((since - cut).abs() / 0.22).min(1.) } else { 0. };
+    put(&mut curtain, BackgroundColor(Color::srgba(0.02, 0.02, 0.05, dark)));
+}
+
 /// Text costs the most here, so each line changes only when what it says does.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn hud_update(
@@ -1288,7 +1362,7 @@ pub fn hud_update(
                 if k.finish.is_none() && me.lap_flash > 0. && me.wrong_way <= 0.8 {
                     set_text(&mut s, clock(me.last_lap));
                 } else {
-                    set_text(&mut s, if race.clock < -3. { t.def().name } else { "" });
+                    set_text(&mut s, "");
                 }
             }
             Txt::Cheer => {
@@ -1490,7 +1564,7 @@ pub fn podium(mut c: Commands, a: Res<UiArt>, cup: Res<Cup>, set: Res<Settings>)
     let name = cup.id.map_or("", |i| CUPS[i].name);
     let best = top.iter().position(|r| set.player_of(*r).is_some()).map_or(8, |i| i + 1);
     c.spawn((root(), DespawnOnExit(Screen::Podium))).with_children(|p| {
-        p.spawn(Node { width: percent(100), top: px(28), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, ..abs() }).with_children(|p| {
+        p.spawn(Node { left: px(56), top: px(40), flex_direction: FlexDirection::Column, ..abs() }).with_children(|p| {
             p.spawn(txt(&a, name, 34., Color::WHITE));
             let head = match best {
                 1 => "GOLD!",

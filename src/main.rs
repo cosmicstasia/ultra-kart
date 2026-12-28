@@ -75,7 +75,7 @@ fn main() {
         )
         .add_systems(OnEnter(Screen::Menu), (race::begin, ui::clear, ui::enter_menu).chain())
         .add_systems(OnExit(Screen::Menu), ui::clear)
-        .add_systems(OnEnter(Screen::Race), (race::begin, ui::clear, ui::hud).chain())
+        .add_systems(OnEnter(Screen::Race), (race::begin, race::arrive, ui::clear, ui::hud).chain())
         .add_systems(OnEnter(Screen::Results), ui::results)
         .add_systems(OnEnter(Screen::Podium), (race::podium, ui::podium))
         .add_systems(
@@ -97,7 +97,7 @@ fn main() {
                 view::camera,
                 (fx::weather, fx::draw).chain(),
                 (view::apply_look, view::resolution),
-                (ui::hud_update.run_if(in_state(Screen::Race)), ui::scale, ui::hints, ui::overlay),
+                ((ui::hud_update, ui::tour).run_if(in_state(Screen::Race)), ui::scale, ui::hints, ui::overlay),
                 (audio::music, audio::loops, audio::play),
                 (world::animate, world::detail, world::tide),
                 fullscreen,
@@ -135,7 +135,7 @@ mod tests {
         macro_rules! all { ($($s:path),* $(,)?) => { [$((stringify!($s), std::panic::catch_unwind(|| init($s)).is_ok())),*] }; }
         let done = all![
             shots::drive, pad::connections, pad::read, ui::menu, ui::menu_show, ui::pause, ui::results_update, ui::results, ui::hud,
-            ui::hud_update, ui::launch, ui::podium, ui::podium_update, race::podium, race::confetti, ui::scale, ui::hints, ui::overlay, ui::enter_menu, race::begin, race::load_track, race::spawn_karts,
+            ui::hud_update, ui::tour, ui::launch, ui::podium, ui::podium_update, race::podium, race::confetti, ui::scale, ui::hints, ui::overlay, ui::enter_menu, race::begin, race::load_track, race::spawn_karts,
             race::simulate, race::feedback, race::finish, items::fire, items::shots, items::boxes, fx::emit, fx::machines, fx::weather, fx::draw,
             visual::animate, view::camera, view::apply_look, view::resolution, world::animate, world::detail, audio::music,
             audio::loops, audio::play, fullscreen,

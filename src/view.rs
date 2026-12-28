@@ -218,6 +218,46 @@ impl Default for CamRig {
     }
 }
 
+/// Views in the look round the track.
+pub const SCENES: usize = 4;
+
+/// The camera's place and aim, `u` of the way through the look round the track.
+/// It visits the first arch, the flight, a machine and the grid, whatever the track has of those.
+fn tour(t: &Track, u: f32, shift: usize) -> (Vec3, Vec3) {
+    let at = (u * SCENES as f32).clamp(0., SCENES as f32 - 0.001);
+    let (scene, v) = ((at as usize + shift) % SCENES, at.fract());
+    // Gently in and out, never stopping
+    let v = v + (v * std::f32::consts::TAU).sin() * -0.05;
+    let look = |s: f32, d: f32, up: f32| t.point(s, d) + Vec3::Y * up;
+    let sweep = |s: f32, from: Vec3, to: Vec3, ahead: f32, up: f32| {
+        let p = from.lerp(to, v);
+        (look(s + p.x, p.y, p.z), look(s + p.x + ahead, p.y * 0.2, up))
+    };
+    let hw = |s: f32| t.frame(s).hw;
+    match scene {
+        0 => {
+            let s = t.def().arches.first().map_or(t.len * 0.12, |a| t.frac(*a) * t.len) - 62.;
+            let w = hw(s) * 0.7;
+            sweep(s, Vec3::new(0., -w, 7.5), Vec3::new(34., w * 0.6, 4.), 46., 5.)
+        }
+        1 => {
+            let s = t.glides.first().map_or(t.len * 0.5, |g| g.0) - 34.;
+            let up = if t.glides.is_empty() { 6.5 } else { 13. };
+            sweep(s, Vec3::new(0., hw(s) * 0.4, 5.), Vec3::new(38., 0., up), 60., 3.)
+        }
+        2 => {
+            let s = t.machines.first().map_or(t.len * 0.75, |m| m.s) - 48.;
+            let w = hw(s) * 0.8;
+            sweep(s, Vec3::new(0., w, 3.), Vec3::new(26., -w * 0.5, 5.5), 34., 2.5)
+        }
+        // Back over the grid to the racers' faces
+        _ => {
+            let p = Vec3::new(30., 7., 5.2).lerp(Vec3::new(9., -3., 2.2), v);
+            (look(p.x, p.y, p.z), look(p.x - 26., 0., 1.4))
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn camera(
     time: Res<Time>,
@@ -245,7 +285,12 @@ pub fn camera(
         let mut tilt = 0.;
         rig.t += dt;
         let intro = race.clock < -3.0;
-        let (eye, target, fov) = if *screen.get() == Screen::Menu {
+        let (eye, target, fov) = if *screen.get() == Screen::Race && race.touring() {
+            rig.snap = true;
+            // Split screens each start on a different view
+            let (eye, target) = tour(&t, (race.clock - READY) / TOUR + 1., i);
+            (eye, target, 0.92)
+        } else if *screen.get() == Screen::Menu {
             // Showroom: distance, height, sideways shift, look height
             let want = match sel.page {
                 Page::Title => Vec4::new(5.4, 1.5, 1.45, 0.12),

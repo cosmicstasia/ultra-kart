@@ -258,10 +258,20 @@ pub struct Race {
     beeped: i32,
     pub autopilot: bool,
 }
+/// The clock when karts are on the grid, and how long the look round the track before that lasts.
+pub const READY: f32 = -4.2;
+pub const TOUR: f32 = 9.;
+
+impl Race {
+    /// Looking round the track, before the countdown.
+    pub fn touring(&self) -> bool {
+        self.clock < READY
+    }
+}
 impl Default for Race {
     fn default() -> Self {
         Self {
-            clock: -4.2,
+            clock: READY,
             paused: false,
             tide: 0.,
             surge: 0,
@@ -405,6 +415,11 @@ pub fn begin(mut race: ResMut<Race>, mut restart: ResMut<Restart>, mut cam: ResM
     cam.0.iter_mut().for_each(|r| r.snap = true);
 }
 
+/// A new race opens with a look round the track; a restart does not.
+pub fn arrive(mut race: ResMut<Race>) {
+    race.clock = READY - TOUR;
+}
+
 /// Decide what every kart wants to do, then simulate.
 #[allow(clippy::too_many_arguments)]
 pub fn simulate(
@@ -421,6 +436,10 @@ pub fn simulate(
     let dt = time.delta_secs().min(0.05);
     if dt <= 0. {
         return;
+    }
+    if race.touring() && ctl.ok {
+        race.clock = READY;
+        sfx.play(Sfx::Select, 0.6);
     }
     let before = race.clock;
     race.clock += dt;
@@ -617,12 +636,19 @@ pub fn podium(
     t: Res<Track>,
     cup: Res<Cup>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut mats: ResMut<Assets<StandardMaterial>>,
     mut q: Query<(Entity, &mut Kart)>,
     parts: Query<Entity, (With<RacePart>, Without<Kart>)>,
+    kit: Res<Kit>,
 ) {
     for e in &parts {
         c.entity(e).despawn();
+    }
+    let pack = crate::models::Pack::load(&["cups"]);
+    if let Some(id) = cup.id {
+        let name = CUPS[id].name.split(' ').next().unwrap_or_default().to_lowercase();
+        let prize = pack.get(&format!("cup.{name}")).0.clone();
+        let base = t.point(PODIUM, 0.) + Vec3::Y * 3.5;
+        c.spawn((RacePart, Mesh3d(meshes.add(prize.packed())), MeshMaterial3d(kit.solid.clone()), Transform::from_translation(base).with_scale(Vec3::splat(0.6)), world::Motion::Bob { base, amp: 0.08, rate: 1.6, spin: 0.9 }));
     }
     let top = cup.standings();
     let s = PODIUM;
@@ -648,13 +674,11 @@ pub fn podium(
         n.finish = Some(0.);
         n.shield_t = 0.;
         *k = n;
-        let at = t.point(s, side) + Vec3::Y * (up * 0.5);
-        let col = [0xF5B81E, 0xC3CCD8, 0xC97B3C][place];
         c.spawn((
             RacePart,
-            Mesh3d(meshes.add(Cuboid::new(2.5, up, 2.9))),
-            MeshMaterial3d(mats.add(StandardMaterial { base_color: rgb(col), metallic: 0.65, perceptual_roughness: 0.32, ..default() })),
-            Transform::from_translation(at).with_rotation(Quat::from_rotation_y(yaw_of(f.tan))),
+            Mesh3d(meshes.add(pack.get(&format!("step{place}")).0.clone().packed())),
+            MeshMaterial3d(kit.solid.clone()),
+            Transform::from_translation(t.point(s, side)).with_rotation(Quat::from_rotation_y(yaw_of(-f.tan))),
         ));
     }
 }

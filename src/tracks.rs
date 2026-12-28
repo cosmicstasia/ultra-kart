@@ -41,11 +41,16 @@ pub struct CupDef {
     pub name: &'static str,
     pub tracks: [usize; 4],
 }
+/// Which cup a track is in, and which race of it.
+pub fn slot(track: usize) -> (usize, usize) {
+    CUPS.iter().enumerate().find_map(|(i, c)| Some((i, c.tracks.iter().position(|t| *t == track)?))).unwrap_or_default()
+}
+
 /// From gentle to fierce. Between them the cups race every track once.
 pub const CUPS: [CupDef; 8] = [
     CupDef { name: "Kernel Cup", tracks: [18, 0, 20, 1] },
     CupDef { name: "Compiler Cup", tracks: [24, 5, 10, 4] },
-    CupDef { name: "Shell Cup", tracks: [8, 6, 14, 28] },
+    CupDef { name: "Terminal Cup", tracks: [8, 6, 14, 28] },
     CupDef { name: "Daemon Cup", tracks: [12, 26, 7, 3] },
     CupDef { name: "Patch Cup", tracks: [19, 27, 22, 16] },
     CupDef { name: "Socket Cup", tracks: [21, 9, 25, 11] },

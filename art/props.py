@@ -1105,6 +1105,113 @@ def items():
     G('twister', [o], ao=0.5)
 
 
+def cups():
+    """Eight trophies: the same golden goblet, each with its own colour and emblem on top."""
+    gold = M('trophy gold', 0xFFC42E, 0.2, 1.0)
+    ink = M('trophy ink', 0x1B2038, 0.35)
+
+    def goblet(col):
+        c = M(f'trophy {col:x}', col, 0.28)
+        return [
+            lathe([(0.001, 0), (0.52, 0), (0.55, 0.05), (0.52, 0.2), (0.44, 0.24), (0.001, 0.24)], ink, 'y', 40),
+            lathe([(0.001, 0.24), (0.36, 0.24), (0.3, 0.32), (0.11, 0.42), (0.1, 0.56), (0.2, 0.66), (0.44, 0.8), (0.6, 1.08), (0.66, 1.36), (0.7, 1.4), (0.62, 1.42), (0.5, 1.1), (0.001, 0.95)], gold, 'y', 48),
+            lathe([(0.545, 0.94), (0.625, 1.0), (0.69, 1.22), (0.655, 1.3)], c, 'y', 48),
+            *[tube([(s * 0.6, 1.3, 0), (s * 0.98, 1.34, 0), (s * 1.02, 1.02, 0), (s * 0.74, 0.8, 0), (s * 0.4, 0.8, 0)], [0.075, 0.08, 0.08, 0.075, 0.06], gold, 12, 5) for s in (-1, 1)],
+        ]
+
+    def kernel():
+        # A cob of corn in its husk
+        m, h = M('corn', 0xFFD02E, 0.28), M('husk', 0x6CC24A, 0.6)
+        out = [ell((0, 2.1, 0), (0.3, 0.66, 0.3), M('cob', 0xE8A81E, 0.5), seg=20)]
+        for j in range(11):
+            y = 1.58 + j * 0.108
+            r = 0.33 * math.sqrt(max(0.05, 1 - ((y - 2.1) / 0.7) ** 2))
+            for i in range(12):
+                a = 2 * math.pi * (i + 0.5 * (j % 2)) / 12
+                out.append(ell((r * math.cos(a), y, r * math.sin(a)), (0.092, 0.066, 0.092), m, seg=10))
+        for a in (-0.35, 0.35 + math.pi, math.pi / 2, -math.pi / 2):
+            c, s = math.cos(a), math.sin(a)
+            o = ell((0, 0, 0), (0.27, 0.55, 0.045), h, seg=16)
+            deform(o, lambda p: V((p.x * (1 - 0.5 * max(0, p.y)), p.y, p.z + 0.5 * p.x * p.x - 0.45 * max(0, p.y + 0.1) ** 2)))
+            out.append(move(o, (0.36 * c, 1.72, 0.36 * s), rot(0, math.degrees(math.atan2(-c, -s)), 0)) or o)
+        return out
+
+    def gears():
+        m, n = M('gear blue', 0x5AC8FF, 0.25, 0.4), M('gear dark', 0x2C6EA8, 0.3, 0.4)
+        def gear(c, r, z, mat):
+            pts = []
+            for i in range(9):
+                for d, k in ((-0.17, 0.8), (-0.11, 1.0), (0.11, 1.0), (0.17, 0.8)):
+                    a = 2 * math.pi * (i + d * 1.6) / 9
+                    pts.append((r * k * math.cos(a), r * k * math.sin(a)))
+            return [plate(pts, 0.2, mat, c=(*c, z), bev=0.03), torus((*c, z - 0.1), r * 0.42, r * 0.1, gold, rot(90, 0, 0)), ell((*c, z - 0.08), (r * 0.25, r * 0.25, 0.1), ink)]
+        return gear((-0.2, 1.88), 0.56, 0, m) + gear((0.5, 2.28), 0.36, 0.04, n)
+
+    def screen():
+        g = M('prompt', 0x6BF08A, 0.4, 0, 2.2)
+        return [box((0, 1.98, 0), (0.72, 0.52, 0.14), white(), 0.12), box((0, 1.98, -0.12), (0.6, 0.41, 0.05), ink, 0.07),
+                tube([(0.38, 2.2, -0.2), (0.12, 1.98, -0.2), (0.38, 1.76, -0.2)], 0.065, g, 10, 1), box((-0.16, 1.77, -0.2), (0.2, 0.06, 0.04), g, 0.03)]
+
+    def daemon():
+        r, y, w = M('imp', 0xF2453A, 0.35), M('imp horn', 0xFFE3B0, 0.3), M('imp eye', 0xFFFFFF, 0.2)
+        h = [ell((0, 1.95, 0), (0.55, 0.52, 0.46), r, seg=32)]
+        for s in (-1, 1):
+            h += [tube([(s * 0.3, 2.3, 0), (s * 0.5, 2.5, 0), (s * 0.48, 2.78, 0)], [0.15, 0.11, 0.015], y, 14, 5),
+                  ell((s * 0.2, 2.0, -0.4), (0.13, 0.17, 0.08), w), ell((s * 0.18, 1.99, -0.475), (0.06, 0.09, 0.03), ink),
+                  tube([(s * 0.38, 2.24, -0.4), (s * 0.12, 2.17, -0.48)], 0.045, ink, 8, 1)]
+        h.append(tube([(-0.2, 1.72, -0.44), (0, 1.64, -0.47), (0.2, 1.72, -0.44)], 0.035, ink, 8, 5))
+        return h
+
+    def patch():
+        m, p = M('plaster', 0xFFB98A, 0.6), M('pad', 0xFFF1E0, 0.7)
+        out = []
+        for a, z in ((45, 0.05), (-45, -0.06)):
+            b = box((0, 0, 0), (0.78, 0.25, 0.07), m, 0.07)
+            q = box((0, 0, -0.07), (0.25, 0.2, 0.03), p, 0.03)
+            d = [ell((s * x, y, -0.075), (0.025, 0.025, 0.012), M('holes', 0xC8784E, 0.7), seg=10) for s in (-1, 1) for x in (0.42, 0.58) for y in (-0.09, 0.09)]
+            for o in (b, q, *d):
+                move(o, (0, 2.0, z), rot(0, 0, a))
+                out.append(o)
+        return out
+
+    def socket():
+        w = M('socket white', 0xF6F8FF, 0.25)
+        t = M('socket teal', 0x22C7B8, 0.3)
+        return [plate([(0.62 * math.cos(math.pi * i / 24), 0.62 * math.sin(math.pi * i / 24)) for i in range(48)], 0.26, t, c=(0, 2.0, 0), bev=0.06),
+                plate([(0.48 * math.cos(math.pi * i / 24), 0.48 * math.sin(math.pi * i / 24)) for i in range(48)], 0.12, w, c=(0, 2.0, -0.14), bev=0.04),
+                *[box((s * 0.17, 2.08, -0.2), (0.055, 0.14, 0.03), ink, 0.02) for s in (-1, 1)], ell((0, 1.76, -0.2), (0.1, 0.1, 0.03), ink)]
+
+    def cluster():
+        m, n = M('node', 0x9A6BFF, 0.22), M('link', 0xE8E0FF, 0.3)
+        P = [(0, 2.0, 0)] + [(0.52 * math.cos(math.pi * i / 3 + 0.52), 2.0 + 0.52 * math.sin(math.pi * i / 3 + 0.52), 0.05) for i in range(6)]
+        return [ell(P[0], (0.25, 0.25, 0.25), M('hub', 0xFFD23A, 0.22), seg=24)] + [ell(p, (0.17, 0.17, 0.17), m, seg=20) for p in P[1:]] + [tube([P[0], p], 0.05, n, 8, 1) for p in P[1:]] + [tube([P[1 + i], P[1 + (i + 1) % 6]], 0.045, n, 8, 1) for i in range(6)]
+
+    def crown():
+        m = M('crown', 0xFFD54A, 0.16, 1.0)
+        v = []
+        for i in range(60):
+            a = 2 * math.pi * i / 60
+            up = abs((i % 12) / 6 - 1)
+            v.append((a, 1.75 + 0.62 * up))
+        vs = [(0.56 * math.cos(a), 1.5, 0.56 * math.sin(a)) for a, _ in v] + [((0.6 + 0.1 * (h - 1.75)) * math.cos(a), h, (0.6 + 0.1 * (h - 1.75)) * math.sin(a)) for a, h in v]
+        o = mk(vs, [(i, (i + 1) % 60, 60 + (i + 1) % 60, 60 + i) for i in range(60)], m)
+        mod(o, 'SOLIDIFY', thickness=0.09)
+        bake(o)
+        pts = [ell((0.68 * math.cos(2 * math.pi * i / 5), 2.42, 0.68 * math.sin(2 * math.pi * i / 5)), (0.1, 0.1, 0.1), M('pearl', 0xFFFFFF, 0.15)) for i in range(5)]
+        gems = [ell((0.62 * math.cos(a), 1.68, 0.62 * math.sin(a)), (0.1, 0.12, 0.1), M(f'gem{i % 2}', (0xFF3B6B, 0x38C6FF)[i % 2], 0.08)) for i, a in enumerate(2 * math.pi * k / 10 + 0.31 for k in range(10))]
+        return [o, torus((0, 1.53, 0), 0.57, 0.075, m), lathe([(0.001, 2.1), (0.3, 2.04), (0.5, 1.8), (0.52, 1.55)], M('velvet', 0xC22A4E, 0.8), 'y', 32), *pts, *gems]
+
+    for name, col, top in (('kernel', 0x4FB84A, kernel), ('compiler', 0x2F7FE0, gears), ('terminal', 0x2E3A5C, screen), ('daemon', 0x8E1F3C, daemon), ('patch', 0xF07A3A, patch), ('socket', 0x159C92, socket), ('cluster', 0x6A3FD0, cluster), ('root', 0xD02848, crown)):
+        G(f'cup.{name}', goblet(col) + top(), ao=0.6)
+    # The winners' steps, 2.5 wide and 2.9 deep, with their number on the front
+    digits = [[(0.14, 0.2), (-0.02, 0.34), (-0.02, -0.34)], [(0.2, 0.16), (0.1, 0.33), (-0.12, 0.32), (-0.19, 0.12), (0.2, -0.34), (-0.22, -0.34)], [(0.2, 0.3), (-0.1, 0.34), (-0.19, 0.17), (0.0, 0.01), (-0.2, -0.16), (-0.08, -0.35), (0.2, -0.29)]]
+    for i, (high, col, rough) in enumerate(((1.5, 0xFFC42E, 0.22), (1.0, 0xD5DCE8, 0.25), (0.65, 0xD98548, 0.28))):
+        m = M(f'step {i}', col, rough, 0.75)
+        k = min(1.0, high / 1.0)
+        G(f'step{i}', [box((0, high / 2 - 0.05, 0), (1.18, high / 2 - 0.05, 1.38), ink, 0.05), box((0, high - 0.09, 0), (1.27, 0.09, 1.47), m, 0.05), box((0, 0.06, 0), (1.27, 0.06, 1.47), m, 0.04),
+                       tube([(x * k * 1.15, (high - 0.06) / 2 + y * k * 1.05, -1.4) for x, y in digits[i]], 0.075 * k, m, 12, 1 if i == 0 else 3)], ao=0.7)
+
+
 def trim_red(): return M('hook red', 0xE0352B, 0.35)
 
 
@@ -1113,15 +1220,15 @@ ICONS = {'turbo': ('turbo',), 'triple': ('turbo',) * 3, 'disc': ('disc',), 'seek
 VIEW = dict(turbo=(8, 0, -12), disc=(-52, 20, 12), seeker=(12, 125, 18), hook=(8, 20, -14), firefly=(10, 150, 8), twister=(0, 0, 0))
 
 
-def icons(out):
-    """One 160 px icon per item, with a dark outline so it reads over anything."""
+def icons(out, table=ICONS):
+    """One 160 px icon each, with a dark outline so it reads over anything."""
     import numpy as np
     D = bpy.data.objects
-    base = {k: D[k] for k in set(sum(ICONS.values(), ()))}
+    base = {k: D[k] for k in set(sum(table.values(), ()))}
     for o in D:
         o.hide_render = True
     studio((160, 160), (0, 0.12, -6), (0, 0, 0), 100, 48, True, 1.3)
-    for name, parts in ICONS.items():
+    for name, parts in table.items():
         made = []
         for i, k in enumerate(parts):
             o = base[k].copy()
@@ -1181,5 +1288,9 @@ if __name__ == '__main__':
         os.makedirs(f'{HERE}/../assets/icons', exist_ok=True)
         icons(f'{HERE}/../assets/icons')
         bpy.ops.wm.open_mainfile(filepath=f'{HERE}/blend/items.blend')
+    if a[0] == 'cups':
+        os.makedirs(f'{HERE}/../assets/cups', exist_ok=True)
+        icons(f'{HERE}/../assets/cups', {o.name[4:]: (o.name,) for o in bpy.data.objects if o.name.startswith('cup.') and not o.name.endswith('.far')})
+        bpy.ops.wm.open_mainfile(filepath=f'{HERE}/blend/cups.blend')
     if len(a) > 1:
         sheet(a[1])

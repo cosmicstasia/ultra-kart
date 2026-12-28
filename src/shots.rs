@@ -38,6 +38,10 @@ pub struct Plan {
     live: bool,
     /// Leave the interface out of the picture.
     clean: bool,
+    /// Go straight to the prize-giving of this cup.
+    podium: Option<usize>,
+    /// Watch the look round the track before the race.
+    tour: bool,
     /// Whole-run GPU milliseconds: total and samples.
     gpu: (f64, u32),
     /// One lap a race, to get through a cup quickly.
@@ -83,6 +87,8 @@ impl Plan {
             t0: None,
             tally: [0; 5],
             live: a.iter().any(|x| x == "--live"),
+            tour: a.iter().any(|x| x == "--tour"),
+            podium: get("--podium").and_then(|v| v.parse().ok()),
             clean: a.iter().any(|x| x == "--clean"),
             gpu: (0., 0),
             short: a.iter().any(|x| x == "--short"),
@@ -145,6 +151,7 @@ pub fn drive(
     mut set: ResMut<Settings>,
     mut karts: Query<(&mut crate::kart::Kart, Has<Player>)>,
     mut roots: Query<&mut Visibility, With<crate::ui::ScreenRoot>>,
+    mut cup: ResMut<Cup>,
 ) {
     race.autopilot = !p.live;
     if p.short && set.laps != 1 {
@@ -170,13 +177,20 @@ pub fn drive(
     if p.warm > 0 {
         p.warm -= 1;
         if !p.menu {
-            race.clock = -4.19;
+            race.clock = if p.tour { READY - TOUR } else { READY + 0.01 };
         }
         p.frame = 4;
         std::thread::sleep(Duration::from_millis(20));
         return;
     }
     let t0 = *p.t0.get_or_insert_with(Instant::now);
+    if let Some(id) = p.podium.take_if(|_| *screen.get() == Screen::Race) {
+        *cup = Cup::start(id);
+        let mut order: Vec<_> = karts.iter().map(|k| (!k.1, k.0.racer)).collect();
+        order.sort_unstable();
+        cup.score(&order.into_iter().map(|o| o.1).collect::<Vec<_>>());
+        next.set(Screen::Podium);
+    }
     let t = (p.frame - 4) as f32 / 60.;
     input.release_all();
     while p.keys.first().is_some_and(|k| k.0 <= t) {
