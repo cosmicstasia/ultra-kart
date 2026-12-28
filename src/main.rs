@@ -26,10 +26,21 @@ mod visual;
 mod world;
 
 use bevy::{
+    asset::RenderAssetUsages,
+    image::{CompressedImageFormats, ImageSampler, ImageType},
     prelude::*,
     window::{MonitorSelection, PresentMode, WindowMode, WindowResolution},
 };
 use race::Screen;
+
+/// Shown in task bars. Wayland has no way to set one, so this only shows under X11.
+fn window_icon(_main_thread: bevy::ecs::system::NonSendMarker) {
+    let icon = include_bytes!("../assets/icon.png");
+    let icon = Image::from_buffer(icon, ImageType::Extension("png"), CompressedImageFormats::NONE, true, ImageSampler::Default, RenderAssetUsages::MAIN_WORLD).expect("built-in picture");
+    let (w, h) = (icon.width(), icon.height());
+    let Some(Ok(icon)) = icon.data.map(|d| winit::window::Icon::from_rgba(d, w, h)) else { return };
+    bevy::winit::WINIT_WINDOWS.with_borrow(|all| all.windows.values().for_each(|w| w.set_window_icon(Some(icon.clone()))));
+}
 
 fn main() {
     let shots = shots::Plan::from_args();
@@ -50,6 +61,7 @@ fn main() {
             }),
             ..default()
         }));
+        app.add_systems(Startup, window_icon);
     }
     let settings = shots.as_ref().map_or_else(race::Settings::load, |p| p.settings.clone());
     let settings_track = settings.track;

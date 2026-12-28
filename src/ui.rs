@@ -12,6 +12,7 @@ pub struct UiArt {
     icons: Vec<Handle<Image>>,
     faces: Vec<Handle<Image>>,
     views: Vec<Handle<Image>>,
+    logo: Handle<Image>,
     cups: Vec<Handle<Image>>,
     /// Cross, circle, square, triangle.
     shapes: Vec<Handle<Image>>,
@@ -152,7 +153,7 @@ pub fn setup(mut c: Commands, mut fonts: ResMut<Assets<Font>>, mut im: ResMut<As
     let faces = png!("portraits", "ferris" "tux" "gopher" "konqi" "zero" "godette" "gnu" "wilber" "duke" "suzanne" "fennick" "cog" "zib" "lottie" "finley" "trixie");
     let views = png!("tracks", "0" "1" "2" "3" "4" "5" "6" "7" "8" "9" "10" "11" "12" "13" "14" "15" "16" "17" "18" "19" "20" "21" "22" "23" "24" "25" "26" "27" "28" "29" "30" "31");
     let cups = png!("cups", "kernel" "compiler" "terminal" "daemon" "patch" "socket" "cluster" "root");
-    let all: Vec<&[u8]> = icons.into_iter().chain(faces).chain(views).chain(cups).collect();
+    let all: Vec<&[u8]> = icons.into_iter().chain(faces).chain(views).chain(cups).chain([include_bytes!("../assets/logo.png").as_slice()]).collect();
     let mut all = par(all.len(), |i| {
         Image::from_buffer(all[i], ImageType::Extension("png"), CompressedImageFormats::NONE, true, ImageSampler::linear(), RenderAssetUsages::RENDER_WORLD)
             .expect("built-in picture")
@@ -160,6 +161,7 @@ pub fn setup(mut c: Commands, mut fonts: ResMut<Assets<Font>>, mut im: ResMut<As
     .into_iter()
     .map(|i| im.add(i))
     .collect::<Vec<_>>();
+    let logo = all.pop().expect("the logo is last");
     let cups = all.split_off(icons.len() + faces.len() + views.len());
     let views = all.split_off(icons.len() + faces.len());
     let faces = all.split_off(icons.len());
@@ -176,7 +178,7 @@ pub fn setup(mut c: Commands, mut fonts: ResMut<Assets<Font>>, mut im: ResMut<As
         });
     });
     c.spawn((Txt::Fps, text(&font, "", 20., Color::WHITE), Node { left: px(8), top: px(2), ..abs() }, GlobalZIndex(91)));
-    c.insert_resource(UiArt { font, icons: all, faces, views, cups, shapes });
+    c.insert_resource(UiArt { font, icons: all, faces, views, logo, cups, shapes });
     c.init_resource::<MenuSel>();
 }
 
@@ -358,9 +360,8 @@ fn build_page(c: &mut Commands, a: &UiArt, page: Page) {
         match page {
             Page::Title => {
                 wash(p, 620.);
-                p.spawn(column(34., 420.)).with_children(|p| {
-                    p.spawn((txt(a, "ULTRA", 124., Color::WHITE), Node { margin: UiRect::bottom(px(-40)), ..default() }));
-                    p.spawn((txt(a, "KART", 124., HOT), Node { margin: UiRect::new(px(96), px(0), px(0), px(24)), ..default() }));
+                p.spawn((ImageNode::new(a.logo.clone()), Node { left: px(8), top: px(18), width: px(500), height: px(280), ..abs() }));
+                p.spawn(column(316., 420.)).with_children(|p| {
                     for (i, n) in TITLE.iter().enumerate() {
                         p.spawn((
                             Row(i),
