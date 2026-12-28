@@ -211,6 +211,19 @@ impl MaterialExtension for Model {
 }
 pub type ModelMaterial = ExtendedMaterial<StandardMaterial, Model>;
 
+/// Glassy ice, which ray traced frames reflect in.
+#[derive(Asset, TypePath, AsBindGroup, Clone, Default)]
+pub struct Ice {}
+impl MaterialExtension for Ice {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://ultra_kart/shaders/ice.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+}
+pub type IceMaterial = ExtendedMaterial<StandardMaterial, Ice>;
+
 /// The few materials that dress every model in the game, so they all batch together.
 #[derive(Resource)]
 pub struct Kit {
@@ -238,11 +251,13 @@ pub fn plugin(app: &mut App) {
     embedded_asset!(app, "shaders/sea.wesl");
     embedded_asset!(app, "shaders/sway.wesl");
     embedded_asset!(app, "shaders/model.wesl");
+    embedded_asset!(app, "shaders/ice.wesl");
     app.add_plugins((
         MaterialPlugin::<SkyMaterial>::default(),
         MaterialPlugin::<ModelMaterial>::default(),
         MaterialPlugin::<GroundMaterial>::default(),
         MaterialPlugin::<SeaMaterial>::default(),
+        MaterialPlugin::<IceMaterial>::default(),
     ));
 }
 

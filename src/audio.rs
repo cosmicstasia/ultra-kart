@@ -547,6 +547,8 @@ pub fn music(
     mut a: ResMut<Assets<AudioSource>>,
     race: Res<Race>,
     screen: Res<State<Screen>>,
+    track: Option<Res<crate::track::Track>>,
+    karts: Query<&Kart, With<Player>>,
     old: Query<Entity, With<Music>>,
     mut sink: Query<&mut AudioSink, With<Music>>,
     time: Res<Time<Real>>,
@@ -584,7 +586,11 @@ pub fn music(
         }
     }
     let duck = if race.paused { 0.35 } else if *screen.get() == Screen::Race { 1. } else { 0.7 };
+    // The band hurries once a player is on the last lap
+    let racing = *screen.get() == Screen::Race && set.laps > 1;
+    let last = racing && track.is_some_and(|t| karts.iter().any(|k| k.finish.is_none() && k.progress >= (set.laps - 1) as f32 * t.len));
     for mut s in &mut sink {
+        s.set_speed(if last { 1.1 } else { 1. });
         s.set_volume(Volume::Linear(set.music as f32 / 10. * 0.55 * duck));
     }
 }

@@ -147,14 +147,15 @@ pub fn features(x: &mut Ctx) {
             let k = smooth(0.05, 0.0, crack) * 0.35 + 0.18 * fbm(u * 12., v * 12., 3, 12);
             [0.42 + k, 0.72 + k * 0.7, 0.92 + k * 0.4, 1.]
         }));
-        let ice = x.std(StandardMaterial {
+        let ice = StandardMaterial {
             base_color_texture: Some(tex),
             normal_map_texture: Some(nm),
             perceptual_roughness: 0.07,
             reflectance: 0.75,
             depth_bias: 20.,
             ..default()
-        });
+        };
+        let mut sheets = vec![];
         for (a, b) in chunks(t.n) {
             let mut m = Mb::new();
             for i in (a..b).filter(|i| t.ice[*i]) {
@@ -171,9 +172,19 @@ pub fn features(x: &mut Ctx) {
                 }
             }
             if m.len() > 0 {
-                x.put(m.packed_nm(), &ice).insert(NotShadowCaster);
+                let h = x.meshes.add(m.packed_nm());
+                sheets.push(x.c.spawn((WorldPart, Mesh3d(h), Transform::IDENTITY, NotShadowCaster)).id());
             }
         }
+        x.c.queue(move |w: &mut World| {
+            let Some(mut all) = w.get_resource_mut::<Assets<IceMaterial>>() else { return };
+            let ice = all.add(IceMaterial { base: ice, extension: default() });
+            for e in sheets {
+                if let Ok(mut e) = w.get_entity_mut(e) {
+                    e.insert(MeshMaterial3d(ice.clone()));
+                }
+            }
+        });
     }
     belts(x);
     flights(x);
