@@ -158,7 +158,7 @@ pub fn boxes(
     mut karts: Query<(&mut Kart, Has<Player>)>,
 ) {
     let (dt, now) = (time.delta_secs(), time.elapsed_secs());
-    let me = karts.iter().find(|k| k.1).map(|k| k.0.pos).unwrap_or_default();
+    let eyes = Ears::new(karts.iter().filter(|k| k.1).map(|k| k.0.pos));
     for (mut b, mut tr, mut vis) in &mut q {
         if b.off > -1. {
             b.off -= dt;
@@ -169,7 +169,7 @@ pub fn boxes(
         }
         let base = t.point(b.s, b.d) + Vec3::Y * 1.25;
         // Only those near the player are worth spinning
-        if base.distance_squared(me) < 150. * 150. {
+        if eyes.near(base) < 150. {
             tr.rotation = Quat::from_rotation_y(now * 1.6 + b.d);
             tr.scale = Vec3::splat(smooth(0., -0.35, b.off).max(0.01) * 0.92);
             tr.translation = base + Vec3::Y * 0.14 * (now * 2.2 + b.d).sin();
@@ -208,7 +208,7 @@ pub fn fire(
     // slot, rank, place on the road
     let order: Vec<(usize, usize, f32)> = karts.iter().map(|(k, _)| (k.slot, k.rank, k.progress)).collect();
     let ahead = |rank: usize, by: usize| order.iter().find(|o| o.1 + by == rank).copied();
-    let listener = karts.iter().find(|k| k.1).map(|k| k.0.pos).unwrap_or_default();
+    let ears = Ears::new(karts.iter().filter(|k| k.1).map(|k| k.0.pos));
     let mut pulses: Vec<(usize, Vec3)> = vec![];
     let mut thieves: Vec<usize> = vec![];
     for (mut k, me) in &mut karts {
@@ -240,7 +240,7 @@ pub fn fire(
             k.item = k.spare.take();
             k.item_n = k.item.map_or(0, Item::uses);
         }
-        let vol = falloff(k.pos, listener);
+        let vol = ears.volume(k.pos);
         let f = heading(k.yaw);
         let slot = k.slot;
         k.throw_t = 0.;
@@ -369,8 +369,7 @@ pub fn fire(
                     k.ev.shield_pop = true;
                 } else {
                     k.slow_t = 3.6;
-                    k.drift_dir = 0.;
-                    k.drift_charge = 0.;
+                    k.spoil();
                     k.boost_t = 0.;
                     k.tow = None;
                     fx.ring(k.pos + Vec3::Y * 0.6, [2.2, 0.7, 5.]);
@@ -391,12 +390,13 @@ pub fn shots(
     mut q: Query<(Entity, &mut Shot, &mut Transform), (Without<Trap>, Without<Tether>)>,
     mut traps: Query<(Entity, &mut Trap, &mut Transform), Without<Tether>>,
     mut tethers: Query<(Entity, &Tether, &mut Transform)>,
-    mut karts: Query<(&mut Kart, Has<Player>)>,
+    mut karts: Query<(&mut Kart, Option<&Player>)>,
 ) {
     let (dt, now) = (time.delta_secs(), time.elapsed_secs());
-    let (ear, mine) = karts.iter().find(|k| k.1).map(|k| (k.0.pos, k.0.slot)).unwrap_or_default();
+    let people: Vec<(usize, usize, Vec3)> = karts.iter().filter_map(|k| Some((k.1?.0, k.0.slot, k.0.pos))).collect();
+    let ears = Ears::new(people.iter().map(|p| p.2));
     let place: HashMap<usize, (f32, Vec3)> = karts.iter().map(|(k, _)| (k.slot, (k.s, k.pos))).collect();
-    let mut threat: Option<(Item, f32)> = None;
+    let mut threats = [None::<(Item, f32)>; MAX_PLAYERS];
 
     for (e, mut s, mut tr) in &mut q {
         s.life -= dt;
@@ -454,7 +454,7 @@ pub fn shots(
                     s.vel -= f.right * side * into * 2.;
                     p -= f.right * (s.d - side * lim);
                     fx.burst(p, 8, [0.5, 2.4, 4.], 5., 0.14, 0.35);
-                    sfx.play(Sfx::Clink, falloff(p, ear) * 0.6);
+                    sfx.play(Sfx::Clink, ears.volume(p) * 0.6);
                 }
             }
             match t.ground(s.s, s.d) {
@@ -464,12 +464,15 @@ pub fn shots(
             dead |= p.y < f.pos.y - 6. || t.blocks.iter().any(|b| t.point(b.0, b.1).with_y(p.y).distance_squared(p) < BLOCK_R * BLOCK_R);
         }
         tr.translation = p;
-        // Tell the player what is coming
-        if s.owner != mine && (s.target == Some(mine) || s.kind == Disc) {
-            let gap = place.get(&mine).map_or(999., |m| t.delta(s.s, m.0));
-            let coming = s.kind != Disc || s.vel.dot(ear - p) > 0.;
-            if coming && (0. ..if s.kind == Disc { 26. } else { 60. }).contains(&gap) && threat.is_none_or(|t| gap < t.1) {
-                threat = Some((s.kind, gap));
+        // Tell players what is coming
+        for &(p1, mine, at) in &people {
+            let threat = &mut threats[p1];
+            if s.owner != mine && (s.target == Some(mine) || s.kind == Disc) {
+                let gap = place.get(&mine).map_or(999., |m| t.delta(s.s, m.0));
+                let coming = s.kind != Disc || s.vel.dot(at - p) > 0.;
+                if coming && (0. ..if s.kind == Disc { 26. } else { 60. }).contains(&gap) && threat.is_none_or(|t| gap < t.1) {
+                    *threat = Some((s.kind, gap));
+                }
             }
         }
         for (mut k, _) in &mut karts {
@@ -503,15 +506,17 @@ pub fn shots(
         if dead {
             if s.kind != Twister {
                 fx.explode(p);
-                sfx.play(Sfx::Boom, falloff(p, ear));
+                sfx.play(Sfx::Boom, ears.volume(p));
             }
             c.entity(e).despawn();
         }
     }
-    if race.threat.is_none() && threat.is_some() {
-        sfx.play(Sfx::Warn, 0.7);
+    for (m, t) in race.me.iter_mut().zip(threats) {
+        if m.threat.is_none() && t.is_some() {
+            sfx.play(Sfx::Warn, 0.7);
+        }
+        m.threat = t;
     }
-    race.threat = threat;
 
     for (e, mut g, mut tr) in &mut traps {
         g.age += dt;
@@ -527,7 +532,7 @@ pub fn shots(
             k.hit();
             let (c0, s0) = if g.kind == Goo { ([0.35, 1.3, 0.15], Sfx::Splat) } else { ([4., 0.6, 1.2], Sfx::Boom) };
             fx.burst(tr.translation + Vec3::Y * 0.3, 26, c0, 7., 0.3, 0.6);
-            sfx.play(s0, falloff(k.pos, ear));
+            sfx.play(s0, ears.volume(k.pos));
             c.entity(e).try_despawn();
             break;
         }
@@ -607,7 +612,7 @@ pub fn shots(
                 if k.hit() {
                     k.knock += away * 9.;
                     fx.burst(p, 18, [2., 1.8, 1.4], 7., 0.2, 0.5);
-                    sfx.play(Sfx::Boom, falloff(p, ear) * 0.7);
+                    sfx.play(Sfx::Boom, ears.volume(p) * 0.7);
                 }
             }
         }

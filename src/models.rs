@@ -9,7 +9,7 @@ macro_rules! packs {
     ($($n:literal),*) => { &[$(($n, include_bytes!(concat!("../assets/models/", $n, ".ukm")))),*] };
 }
 static PACKS: &[(&str, &[u8])] = packs!(
-    "fennick", "moss", "cog", "duchess", "boulder", "waddle", "zib", "clover", "lottie", "rascal", "finley", "trixie",
+    "ferris", "tux", "gopher", "konqi", "zero", "godette", "gnu", "wilber", "duke", "suzanne", "fennick", "cog", "zib", "lottie", "finley", "trixie",
     "karts", "items", "common", "coast", "canyon", "neon", "frost", "jungle"
 );
 

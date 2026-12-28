@@ -47,21 +47,35 @@ const ALL: [Sfx; 27] = {
 };
 
 #[derive(Resource, Default)]
-pub struct SfxQueue(Vec<(Sfx, f32)>);
+pub struct SfxQueue(Vec<(Sfx, f32, f32)>);
 impl SfxQueue {
     pub fn play(&mut self, s: Sfx, v: f32) {
+        self.pitched(s, v, 1.);
+    }
+    pub fn pitched(&mut self, s: Sfx, v: f32, pitch: f32) {
         if v < 0.02 {
             return;
         }
         // Merge duplicates in a frame rather than stacking them
         match self.0.iter_mut().find(|q| q.0 == s) {
             Some(q) => q.1 = q.1.max(v),
-            None => self.0.push((s, v)),
+            None => self.0.push((s, v, pitch)),
         }
     }
 }
-pub fn falloff(p: Vec3, ear: Vec3) -> f32 {
-    (1. - p.distance(ear) / 55.).clamp(0., 1.).powi(2)
+/// Where the players are, since each hears what happens near them.
+pub struct Ears(Vec<Vec3>);
+impl Ears {
+    pub fn new(at: impl Iterator<Item = Vec3>) -> Self {
+        Self(at.collect())
+    }
+    /// Distance to the closest player.
+    pub fn near(&self, p: Vec3) -> f32 {
+        self.0.iter().map(|e| e.distance(p)).fold(1e9, f32::min)
+    }
+    pub fn volume(&self, p: Vec3) -> f32 {
+        (1. - self.near(p) / 55.).clamp(0., 1.).powi(2)
+    }
 }
 
 fn wav(left: &[f32], right: Option<&[f32]>) -> AudioSource {
@@ -408,22 +422,25 @@ pub struct Bank {
 #[derive(Component)]
 pub struct Music;
 #[derive(Component)]
-pub struct EngineLoop;
+pub struct EngineLoop(usize);
 #[derive(Component)]
-pub struct SkidLoop;
+pub struct SkidLoop(usize);
 
 pub fn setup(mut c: Commands, mut a: ResMut<Assets<AudioSource>>) {
     let sfx = par(ALL.len(), |i| wav(&synth(ALL[i]), None)).into_iter().map(|w| a.add(w)).collect();
     let mute = PlaybackSettings::LOOP.with_volume(Volume::Linear(0.));
-    c.spawn((EngineLoop, AudioPlayer(a.add(wav(&engine(), None))), mute));
-    c.spawn((SkidLoop, AudioPlayer(a.add(wav(&skid(), None))), mute));
+    let (hum, skid) = (a.add(wav(&engine(), None)), a.add(wav(&skid(), None)));
+    for p in 0..MAX_PLAYERS {
+        c.spawn((EngineLoop(p), AudioPlayer(hum.clone()), mute));
+        c.spawn((SkidLoop(p), AudioPlayer(skid.clone()), mute));
+    }
     c.insert_resource(Bank { sfx, pending: default(), asked: default(), music: default(), playing: None });
 }
 
 pub fn play(mut c: Commands, bank: Res<Bank>, mut q: ResMut<SfxQueue>) {
-    for (s, v) in q.0.drain(..) {
+    for (s, v, pitch) in q.0.drain(..) {
         let i = ALL.iter().position(|x| *x == s).unwrap();
-        c.spawn((AudioPlayer(bank.sfx[i].clone()), PlaybackSettings::DESPAWN.with_volume(Volume::Linear(v * 0.6))));
+        c.spawn((AudioPlayer(bank.sfx[i].clone()), PlaybackSettings::DESPAWN.with_volume(Volume::Linear(v * 0.6)).with_speed(pitch)));
     }
 }
 
@@ -472,30 +489,78 @@ pub fn loops(
     screen: Res<State<Screen>>,
     race: Res<Race>,
     time: Res<Time<Real>>,
-    q: Query<&Kart, With<Player>>,
-    mut e: Query<&mut AudioSink, (With<EngineLoop>, Without<SkidLoop>)>,
-    mut s: Query<&mut AudioSink, (With<SkidLoop>, Without<EngineLoop>)>,
-    mut rev: Local<(f32, f32)>,
+    q: Query<(&Kart, &Player)>,
+    mut e: Query<(&EngineLoop, &mut AudioSink), Without<SkidLoop>>,
+    mut s: Query<(&SkidLoop, &mut AudioSink), Without<EngineLoop>>,
+    mut rev: Local<[(f32, f32); MAX_PLAYERS]>,
 ) {
-    let Ok(k) = q.single() else { return };
     let dt = time.delta_secs();
     let on = *screen.get() == Screen::Race && !race.paused;
-    let v = (k.speed.abs() / BASE_SPEED).min(1.5);
-    let mut want = 0.55 + 1.35 * v + if k.boost_t > 0. { 0.3 } else { 0. } + if k.grounded { 0. } else { 0.2 };
-    if race.clock < 0. {
-        want = 0.55 + 0.9 * k.input.gas;
+    let share = 1. / (q.iter().count().max(1) as f32).sqrt();
+    let who = |p: usize| q.iter().find(|k| k.1.0 == p).map(|k| k.0);
+    for (l, mut x) in &mut e {
+        let Some(k) = who(l.0) else {
+            x.set_volume(Volume::Linear(0.));
+            continue;
+        };
+        let v = (k.speed.abs() / BASE_SPEED).min(1.5);
+        let mut want = 0.55 + 1.35 * v + if k.boost_t > 0. { 0.3 } else { 0. } + if k.grounded { 0. } else { 0.2 };
+        // Revs climb as a drift charges
+        if k.drift_dir != 0. {
+            want += 0.12 * (k.drift_charge / TIERS[2]).min(1.);
+        }
+        if race.clock < 0. {
+            want = 0.55 + 0.9 * k.input.gas;
+        }
+        let r = &mut rev[l.0].0;
+        *r = damp(*r, want, 7., dt);
+        // Players' engines are tuned a little apart so each can be picked out
+        x.set_speed((*r * (1. + 0.06 * l.0 as f32)).max(0.2));
+        x.set_volume(Volume::Linear(if on { (0.13 + 0.09 * k.input.gas) * share } else { 0. }));
     }
-    rev.0 = damp(rev.0, want, 7., dt);
-    let slide = on && k.grounded && (k.drift_dir != 0. || k.spin_t > 0.2);
-    rev.1 = damp(rev.1, if slide { 0.17 } else { 0. }, 14., dt);
-    for mut x in &mut e {
-        x.set_speed(rev.0.max(0.2));
-        x.set_volume(Volume::Linear(if on { 0.13 + 0.09 * k.input.gas } else { 0. }));
+    for (l, mut x) in &mut s {
+        let r = &mut rev[l.0].1;
+        let k = who(l.0);
+        let slide = k.filter(|k| on && k.grounded && (k.drift_dir != 0. || k.spin_t > 0.2));
+        // Tyres cry louder the further round the kart is
+        *r = damp(*r, slide.map_or(0., |k| 0.07 + 0.16 * (k.slip.abs() / 0.45).min(1.)) * share, 14., dt);
+        x.set_volume(Volume::Linear(*r));
+        if let Some(k) = k {
+            x.set_speed(0.82 + 0.3 * (k.slip.abs() / 0.5).min(1.) + 0.08 * k.tier() as f32);
+        }
     }
-    for mut x in &mut s {
-        x.set_volume(Volume::Linear(rev.1));
-        x.set_speed(0.9 + 0.12 * k.tier() as f32);
+}
+
+/// When a sound device vanishes, the audio library retries flat out and logs every attempt.
+/// Its errors are raised on its own thread, so slow that thread down and stay quiet.
+struct Calm(std::sync::Mutex<(Option<std::time::Instant>, u32)>);
+
+impl Calm {
+    /// Counts an error, and gives how many have come within a second of each other.
+    fn count(&self) -> u32 {
+        let mut s = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let now = std::time::Instant::now();
+        s.1 = if s.0.is_some_and(|t| now.duration_since(t).as_secs_f32() < 1.) { s.1.saturating_add(1) } else { 1 };
+        s.0 = Some(now);
+        s.1
     }
+}
+
+impl<S: bevy::log::tracing::Subscriber> bevy::log::tracing_subscriber::Layer<S> for Calm {
+    fn event_enabled(&self, e: &bevy::log::tracing::Event<'_>, _: bevy::log::tracing_subscriber::layer::Context<'_, S>) -> bool {
+        if !e.metadata().target().starts_with("rodio") {
+            return true;
+        }
+        let n = self.count();
+        if n > 10 {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        n <= 3
+    }
+}
+
+pub fn log() -> bevy::log::LogPlugin {
+    bevy::log::LogPlugin { custom_layer: |_| Some(Box::new(Calm(default()))), ..default() }
 }
 
 #[cfg(test)]
@@ -512,5 +577,21 @@ mod tests {
             let rms = (l.iter().map(|v| v * v).sum::<f32>() / l.len() as f32).sqrt();
             assert!((0.04..0.5).contains(&rms), "track {i} rms {rms}");
         }
+    }
+
+    /// A flood of device errors must neither fill the log nor spin a core.
+    #[test]
+    fn audio_error_floods_are_calmed() {
+        use bevy::log::{tracing, tracing_subscriber::{self, layer::SubscriberExt}};
+        let sub = tracing_subscriber::registry().with(Calm(default()));
+        let t = std::time::Instant::now();
+        tracing::subscriber::with_default(sub, || {
+            for _ in 0..15 {
+                tracing::error!(target: "rodio::stream", "lost");
+            }
+        });
+        assert!(t.elapsed().as_millis() >= 450, "retries were not slowed");
+        let c = Calm(default());
+        assert_eq!((c.count(), c.count()), (1, 2));
     }
 }

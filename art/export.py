@@ -18,7 +18,7 @@ while len(DIRS) < 40:
         DIRS.append(d)
 
 
-LIVE = ('karts fennick moss cog duchess boulder waddle zib clover lottie rascal finley trixie').split()
+LIVE = ('karts ferris tux gopher konqi zero godette gnu wilber duke suzanne fennick cog zib lottie finley trixie').split()
 
 
 def finish(m):

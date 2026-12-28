@@ -1,6 +1,6 @@
 //! Particles and skid marks, each drawn as one dynamic mesh.
-use crate::{geom::*, kart::*, materials::dot_image, track::*, util::*};
-use bevy::{camera::visibility::NoFrustumCulling, light::NotShadowCaster, prelude::*};
+use crate::{geom::*, kart::*, materials::dot_image, race::MAX_PLAYERS, track::*, util::*, view::{Eye, layer}};
+use bevy::{camera::visibility::{NoFrustumCulling, RenderLayers}, light::NotShadowCaster, prelude::*};
 
 #[derive(Clone)]
 pub struct P {
@@ -69,8 +69,8 @@ impl Particles {
 const SKIDS: usize = 900;
 #[derive(Resource)]
 pub struct FxMeshes {
-    add: Handle<Mesh>,
-    blend: Handle<Mesh>,
+    /// Glowing and smoky particles, turned to face each player's camera.
+    eyes: Vec<[Handle<Mesh>; 2]>,
     skid: Handle<Mesh>,
     quads: Vec<[Vec3; 4]>,
     alpha: Vec<f32>,
@@ -79,12 +79,12 @@ pub struct FxMeshes {
     /// Skid marks need redrawing, and time since they last were.
     dirty: bool,
     stale: f32,
-    empty: [bool; 2],
+    empty: [[bool; 2]; MAX_PLAYERS],
 }
 
 pub fn setup(mut c: Commands, mut me: ResMut<Assets<Mesh>>, mut ma: ResMut<Assets<StandardMaterial>>, mut im: ResMut<Assets<Image>>) {
     let dot = im.add(dot_image());
-    let mut mk = |tex: Option<Handle<Image>>, mode, bias| {
+    let mut mk = |tex: Option<Handle<Image>>, mode, bias, eye: Option<usize>| {
         let mut b = Mb::new();
         b.quad([Vec3::ZERO; 4], [[0.; 2]; 4], [0.; 4]);
         let m = me.add(b.mesh());
@@ -97,20 +97,22 @@ pub fn setup(mut c: Commands, mut me: ResMut<Assets<Mesh>>, mut ma: ResMut<Asset
             fog_enabled: false,
             ..default()
         });
-        c.spawn((Mesh3d(m.clone()), MeshMaterial3d(mat), Transform::IDENTITY, NoFrustumCulling, NotShadowCaster));
+        let mut e = c.spawn((Mesh3d(m.clone()), MeshMaterial3d(mat), Transform::IDENTITY, NoFrustumCulling, NotShadowCaster));
+        if let Some(i) = eye {
+            e.insert(RenderLayers::layer(layer(i)));
+        }
         m
     };
     let r = FxMeshes {
-        blend: mk(Some(dot.clone()), AlphaMode::Blend, 0.),
-        add: mk(Some(dot), AlphaMode::Add, 5.),
-        skid: mk(None, AlphaMode::Blend, 50.),
+        eyes: (0..MAX_PLAYERS).map(|i| [mk(Some(dot.clone()), AlphaMode::Add, 5., Some(i)), mk(Some(dot.clone()), AlphaMode::Blend, 0., Some(i))]).collect(),
+        skid: mk(None, AlphaMode::Blend, 50., None),
         quads: vec![[Vec3::ZERO; 4]; SKIDS],
         alpha: vec![0.; SKIDS],
         head: 0,
         last: vec![None; 8],
         dirty: true,
         stale: 0.,
-        empty: [false; 2],
+        empty: default(),
     };
     c.insert_resource(r);
     c.init_resource::<Particles>();
@@ -151,24 +153,30 @@ pub fn emit(time: Res<Time>, t: Res<Track>, mut fx: ResMut<Particles>, mut m: Re
         }
         let sliding = k.grounded && (k.drift_dir != 0. || k.spin_t > 0.3) && k.speed > 5.;
         if sliding {
+            let tier = k.tier();
+            let angle = (k.slip.abs() / 0.45).min(1.);
+            let c = TIER_COL[tier];
+            // Smoke pours off harder the further round the kart is, stained by the charge
+            let haze = [0.78, 0.78, 0.82].map(|v: f32| v);
+            let haze: [f32; 3] = std::array::from_fn(|i| if tier > 0 { mix(haze[i], (c[i] / 5.).min(1.), 0.3) } else { haze[i] });
             for s in [-1f32, 1.] {
-                if chance(&mut fx, 34.) {
+                if chance(&mut fx, 20. + 46. * angle) {
                     let j = fx.rng.dir();
-                    fx.smoke(wheel(s), v * 0.25 + j * 0.8 + Vec3::Y * 0.8, [0.8, 0.8, 0.84], 0.22, 0.34, 0.55);
+                    fx.smoke(wheel(s), v * 0.3 - r * k.drift_dir * 2.4 + j * 0.9 + Vec3::Y * 0.9, haze, 0.14 + 0.16 * angle, 0.32 + 0.16 * angle, 0.7);
                 }
             }
-            let tier = k.tier();
             if k.drift_dir != 0. {
-                let n = 40. + tier as f32 * 55.;
+                // The inside wheel digs in, so it throws the most
                 for s in [-1f32, 1.] {
+                    let inside = s == k.drift_dir;
+                    let n = (30. + tier as f32 * 50.) * (0.6 + 0.7 * angle) * if inside { 1.4 } else { 0.7 };
                     for _ in 0..3 {
                         if chance(&mut fx, n / 2.) {
-                            let c = TIER_COL[tier];
                             let j = fx.rng.dir();
-                            let life = fx.rng.range(0.16, 0.38);
+                            let life = fx.rng.range(0.16, 0.42);
                             fx.add(P {
                                 pos: wheel(s),
-                                vel: v * 0.55 - f * 4. - r * k.drift_dir * 4. + j * 2.8 + Vec3::Y * 2.6,
+                                vel: v * 0.55 - f * 4. - r * k.drift_dir * 5. + j * 2.8 + Vec3::Y * 2.8,
                                 size: 0.10 + 0.03 * tier as f32,
                                 grow: -0.6,
                                 col: [c[0], c[1], c[2], 1.],
@@ -177,16 +185,34 @@ pub fn emit(time: Res<Time>, t: Res<Track>, mut fx: ResMut<Particles>, mut m: Re
                                 drag: 1.,
                                 grav: 15.,
                                 add: true,
-                                streak: 0.022,
+                                streak: 0.024,
                             });
                         }
                     }
                     if tier > 0 {
-                        let c = TIER_COL[tier].map(|v| v * 0.5);
-                        fx.trail(wheel(s) + Vec3::Y * 0.1, c, 0.34 + 0.07 * tier as f32, 0.07);
+                        // Swells just before the next colour
+                        let next = TIERS.get(tier).map_or(1., |n| smooth(n - 0.5, *n, k.drift_charge));
+                        let beat = 1. + 0.25 * next * (time.elapsed_secs() * 40.).sin();
+                        let c = c.map(|v| v * 0.5);
+                        fx.trail(wheel(s) + Vec3::Y * 0.1, c, (0.32 + 0.07 * tier as f32) * beat, 0.07);
                     }
                 }
+                // White-hot grit off the kerb while hugging the inside
+                if k.apex && chance(&mut fx, 70.) {
+                    let j = fx.rng.dir();
+                    let p = k.pos + r * k.drift_dir * 0.95 + up * 0.08;
+                    fx.add(P { pos: p, vel: v * 0.7 + j * 2.4 + Vec3::Y * 2., size: 0.07, grow: -0.5, col: [6., 5.4, 4.2, 1.], life: 0.24, max: 0.24, drag: 1., grav: 14., add: true, streak: 0.03 });
+                }
             }
+        }
+        if k.ev.tier_up {
+            let c = TIER_COL[k.tier()];
+            for s in [-1f32, 1.] {
+                fx.burst(wheel(s) + Vec3::Y * 0.1, 10, c, 6., 0.13, 0.3);
+            }
+        }
+        if k.ev.clean {
+            fx.burst(k.pos - f * 1.2 + Vec3::Y * 0.4, 26, [2.4, 4.6, 5.], 10., 0.16, 0.45);
         }
         if k.offroad && k.grounded && k.speed > 6. && chance(&mut fx, 50.) {
             let s = if fx.rng.f() < 0.5 { -1. } else { 1. };
@@ -278,11 +304,9 @@ pub fn draw(
     mut fx: ResMut<Particles>,
     mut m: ResMut<FxMeshes>,
     mut meshes: ResMut<Assets<Mesh>>,
-    cam: Query<&Transform, With<Camera3d>>,
+    cams: Query<(&Eye, &Transform)>,
 ) {
     let dt = time.delta_secs();
-    let Ok(cam) = cam.single() else { return };
-    let (right, up, eye) = (*cam.right(), *cam.up(), cam.translation);
     fx.v.retain_mut(|p| {
         p.life -= dt;
         p.vel *= (-p.drag * dt).exp();
@@ -290,37 +314,46 @@ pub fn draw(
         p.pos += p.vel * dt;
         p.life > 0.
     });
-    let (mut a, mut b) = (Mb::new(), Mb::new());
-    for p in &fx.v {
-        let age = 1. - p.life / p.max;
-        let s = (p.size * (1. + p.grow * age)).max(0.01);
-        let mut c = p.col;
-        let fade = (1. - age) * smooth(0., 0.08, age + 0.04) * smooth(0.8, 2.5, p.pos.distance(eye));
-        c[3] *= fade;
-        let (x, y) = if p.streak > 0. {
-            let view = (p.pos - eye).normalize_or(Vec3::Z);
-            let l = p.vel * p.streak;
-            let l = l - view * l.dot(view);
-            let d = l.normalize_or(up);
-            (d * (s + l.length()), view.cross(d) * s)
-        } else {
-            (right * s, up * s)
-        };
-        let o = if p.add { &mut a } else { &mut b };
-        // Pull smoke towards the eye so the road does not slice through it
-        let q = if p.add { p.pos } else { p.pos + (eye - p.pos).normalize_or(up) * s * 1.5 };
-        o.quad([q - x - y, q + x - y, q + x + y, q - x + y], [[0., 1.], [1., 1.], [1., 0.], [0., 0.]], c);
-    }
-    for (i, (h, mut mb)) in [(m.add.clone(), a), (m.blend.clone(), b)].into_iter().enumerate() {
-        let empty = mb.len() == 0;
-        if empty && m.empty[i] {
-            continue;
+    for (Eye(n), cam) in &cams {
+        let n = *n;
+        let (right, up, eye) = (*cam.right(), *cam.up(), cam.translation);
+        // Several small pictures do not need every spark
+        let far = if cams.iter().len() > 1 { 60. } else { 1e9 };
+        let (mut a, mut b) = (Mb::new(), Mb::new());
+        for p in &fx.v {
+            if p.pos.distance_squared(eye) > far * far {
+                continue;
+            }
+            let age = 1. - p.life / p.max;
+            let s = (p.size * (1. + p.grow * age)).max(0.01);
+            let mut c = p.col;
+            let fade = (1. - age) * smooth(0., 0.08, age + 0.04) * smooth(0.8, 2.5, p.pos.distance(eye));
+            c[3] *= fade;
+            let (x, y) = if p.streak > 0. {
+                let view = (p.pos - eye).normalize_or(Vec3::Z);
+                let l = p.vel * p.streak;
+                let l = l - view * l.dot(view);
+                let d = l.normalize_or(up);
+                (d * (s + l.length()), view.cross(d) * s)
+            } else {
+                (right * s, up * s)
+            };
+            let o = if p.add { &mut a } else { &mut b };
+            // Pull smoke towards the eye so the road does not slice through it
+            let q = if p.add { p.pos } else { p.pos + (eye - p.pos).normalize_or(up) * s * 1.5 };
+            o.quad([q - x - y, q + x - y, q + x + y, q - x + y], [[0., 1.], [1., 1.], [1., 0.], [0., 0.]], c);
         }
-        m.empty[i] = empty;
-        if empty {
-            mb.quad([Vec3::ZERO; 4], [[0.; 2]; 4], [0.; 4]);
+        for (i, (h, mut mb)) in m.eyes[n].clone().into_iter().zip([a, b]).enumerate() {
+            let empty = mb.len() == 0;
+            if empty && m.empty[n][i] {
+                continue;
+            }
+            m.empty[n][i] = empty;
+            if empty {
+                mb.quad([Vec3::ZERO; 4], [[0.; 2]; 4], [0.; 4]);
+            }
+            let _ = meshes.insert(&h, mb.mesh());
         }
-        let _ = meshes.insert(&h, mb.mesh());
     }
     // Skid marks fade slowly, so a few redraws a second are plenty
     m.stale += dt;
@@ -346,27 +379,30 @@ pub fn draw(
 }
 
 /// Snowfall, pollen and drifting dust around the camera.
-pub fn weather(time: Res<Time>, t: Res<Track>, mut fx: ResMut<Particles>, cam: Query<&Transform, With<Camera3d>>, mut last: Local<Vec3>, mut due: Local<f32>) {
-    let (dt, Ok(cam)) = (time.delta_secs().min(0.05), cam.single()) else { return };
-    let vel = ((cam.translation - *last) / dt.max(1e-3)).clamp_length_max(45.);
-    *last = cam.translation;
-    let rate = match t.theme {
-        Theme::Frost => 130.,
-        Theme::Jungle => 26.,
-        Theme::Canyon => 14.,
-        _ => return,
-    };
-    *due += rate * dt;
-    while *due >= 1. {
-        *due -= 1.;
-        // Ahead of the camera, where it is about to be
-        let j = fx.rng.dir() * fx.rng.range(5., 20.);
-        let at = cam.translation + *cam.forward() * 11. + vel * 0.5 + j;
-        let drift = fx.rng.dir();
-        match t.theme {
-            Theme::Frost => fx.add(P { pos: at + Vec3::Y * 3., vel: drift * 1.2 - Vec3::Y * 2.6 + Vec3::X * 1.5, size: 0.055, grow: 0., col: [1., 1., 1., 0.85], life: 2.2, max: 2.2, drag: 0., grav: 0., add: false, streak: 0. }),
-            Theme::Jungle => fx.add(P { pos: at, vel: drift * 0.8, size: 0.06, grow: -0.3, col: [1.8, 2., 0.5, 0.7], life: 2.4, max: 2.4, drag: 0., grav: 0., add: true, streak: 0. }),
-            _ => fx.add(P { pos: at, vel: drift + Vec3::X * 4., size: 0.05, grow: 0., col: [0.8, 0.5, 0.3, 0.5], life: 1.8, max: 1.8, drag: 0., grav: 0., add: false, streak: 0. }),
+pub fn weather(time: Res<Time>, t: Res<Track>, mut fx: ResMut<Particles>, cams: Query<(&Eye, &Transform)>, mut last: Local<[Vec3; MAX_PLAYERS]>, mut due: Local<[f32; MAX_PLAYERS]>) {
+    let dt = time.delta_secs().min(0.05);
+    for (Eye(n), cam) in &cams {
+        let (last, due) = (&mut last[*n], &mut due[*n]);
+        let vel = ((cam.translation - *last) / dt.max(1e-3)).clamp_length_max(45.);
+        *last = cam.translation;
+        let rate = match t.theme {
+            Theme::Frost => 130.,
+            Theme::Jungle => 26.,
+            Theme::Canyon => 14.,
+            _ => return,
+        };
+        *due += rate * dt / (cams.iter().len() as f32).sqrt();
+        while *due >= 1. {
+            *due -= 1.;
+            // Ahead of the camera, where it is about to be
+            let j = fx.rng.dir() * fx.rng.range(5., 20.);
+            let at = cam.translation + *cam.forward() * 11. + vel * 0.5 + j;
+            let drift = fx.rng.dir();
+            match t.theme {
+                Theme::Frost => fx.add(P { pos: at + Vec3::Y * 3., vel: drift * 1.2 - Vec3::Y * 2.6 + Vec3::X * 1.5, size: 0.055, grow: 0., col: [1., 1., 1., 0.85], life: 2.2, max: 2.2, drag: 0., grav: 0., add: false, streak: 0. }),
+                Theme::Jungle => fx.add(P { pos: at, vel: drift * 0.8, size: 0.06, grow: -0.3, col: [1.8, 2., 0.5, 0.7], life: 2.4, max: 2.4, drag: 0., grav: 0., add: true, streak: 0. }),
+                _ => fx.add(P { pos: at, vel: drift + Vec3::X * 4., size: 0.05, grow: 0., col: [0.8, 0.5, 0.3, 0.5], life: 1.8, max: 1.8, drag: 0., grav: 0., add: false, streak: 0. }),
+            }
         }
     }
 }

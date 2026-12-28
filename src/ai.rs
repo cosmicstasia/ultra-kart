@@ -75,13 +75,14 @@ pub fn drive(b: &mut Brain, k: &Kart, t: &Track, hazards: &[(f32, f32, f32)], go
     if !b.drifting && bend.abs() > 0.019 && k.speed > 20. && k.grounded && i.steer * bend.signum() > 0.3 {
         b.drifting = true;
         i.drift_pressed = true;
-    } else if b.drifting
-        && (k.drift_dir == 0. && k.hop <= 0.
-            || after * k.drift_dir < 0.006
+    } else if b.drifting {
+        let waiting = k.drift_dir == 0. && k.hop > 0.;
+        let over = after * k.drift_dir < 0.006
             // Holding on for the next spark tier is fine unless the kart is cutting in too hard
-            || err * k.drift_dir < -0.42)
-    {
-        b.drifting = false;
+            || err * k.drift_dir < -0.42;
+        if !waiting && (k.drift_dir == 0. || over) {
+            b.drifting = false;
+        }
     }
     i.drift = b.drifting;
     // Show off over jumps.

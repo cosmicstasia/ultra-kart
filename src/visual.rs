@@ -14,6 +14,7 @@ pub struct KartArt {
     bubble: Handle<StandardMaterial>,
     aura: Handle<StandardMaterial>,
     ball: Handle<Mesh>,
+    glass: Handle<StandardMaterial>,
 }
 
 pub fn setup(mut c: Commands, mut me: ResMut<Assets<Mesh>>, mut ma: ResMut<Assets<StandardMaterial>>) {
@@ -40,6 +41,7 @@ pub fn setup(mut c: Commands, mut me: ResMut<Assets<Mesh>>, mut ma: ResMut<Asset
             ..default()
         }),
         aura: ma.add(StandardMaterial { base_color: Color::srgba(1., 0.8, 0.2, 0.3), unlit: true, alpha_mode: AlphaMode::Add, ..default() }),
+        glass: ma.add(StandardMaterial { base_color: Color::srgba(0.72, 0.95, 1., 0.03), perceptual_roughness: 0.02, reflectance: 1., alpha_mode: AlphaMode::Blend, ..default() }),
         ball: me.add(Sphere::new(1.).mesh().uv(32, 18)),
     });
 }
@@ -71,7 +73,16 @@ pub struct KartVis {
     chassis: Entity,
     body: Entity,
     head: Entity,
-    lids: Entity,
+    lids: Option<Entity>,
+    /// Left and right, with where each rests.
+    iris: [Option<(Entity, Vec3)>; 2],
+    brows: Option<Entity>,
+    jaw: Option<Entity>,
+    /// Calm, happy and startled.
+    mouths: [Option<Entity>; 3],
+    gaze: Vec2,
+    brow: f32,
+    chat: f32,
     ears: [Option<Entity>; 2],
     tail: Option<Entity>,
     arms: [Entity; 2],
@@ -138,7 +149,18 @@ pub fn dress(c: &mut Commands, art: &KartArt, kit: &Kit, mats: &mut Assets<Model
     put(c, &torso, body, at(pivot(&torso)), true);
     let wheel = put(c, "steering", body, at(WHEEL), false);
     let head = put(c, &format!("{id}.head"), body, at(HEAD), true);
-    let lids = put(c, &format!("{id}.lids"), head, default(), false);
+    let mut face = |c: &mut Commands, part: &str| {
+        let n = format!("{id}.{part}");
+        art.shapes.get(&n).map(|s| s.pivot).map(|p| (put(c, &n, head, at(p), false), p))
+    };
+    let lids = face(c, "lids").map(|f| f.0);
+    let iris = [face(c, "iris_l"), face(c, "iris_r")];
+    let brows = face(c, "brows").map(|f| f.0);
+    let jaw = face(c, "jaw").map(|f| f.0);
+    let mouths = ["calm", "happy", "ow"].map(|m| face(c, m).map(|f| f.0));
+    if let Some(g) = art.shapes.get(&format!("{id}.glass")) {
+        c.spawn((Mesh3d(g.near.clone()), MeshMaterial3d(art.glass.clone()), Transform::default(), NotShadowCaster, ChildOf(head)));
+    }
     let ears = ["l", "r"].map(|s| {
         let n = format!("{id}.ear_{s}");
         art.shapes.contains_key(&n).then(|| put(c, &n, head, at(pivot(&n)), true))
@@ -167,6 +189,13 @@ pub fn dress(c: &mut Commands, art: &KartArt, kit: &Kit, mats: &mut Assets<Model
         body,
         head,
         lids,
+        iris,
+        brows,
+        jaw,
+        mouths,
+        gaze: Vec2::ZERO,
+        brow: 0.,
+        chat: 0.,
         ears,
         tail,
         arms,
@@ -203,7 +232,7 @@ pub fn animate(
     art: Res<KartArt>,
     kit: Res<Kit>,
     mut mats: ResMut<Assets<StandardMaterial>>,
-    cam: Query<&Transform, (With<Camera3d>, Without<KartVis>)>,
+    cams: Query<&Transform, (With<Camera3d>, Without<KartVis>)>,
     mut q: Query<(&Kart, &mut KartVis, &mut Transform)>,
     mut parts: Query<Parts, (Without<KartVis>, Without<Camera3d>)>,
 ) {
@@ -211,9 +240,9 @@ pub fn animate(
     if dt <= 0. {
         return;
     }
-    let Ok(cam) = cam.single() else { return };
+    let eyes: Vec<Vec3> = cams.iter().map(|c| c.translation).collect();
     let everyone: Vec<Vec3> = q.iter().map(|k| k.0.pos).collect();
-    let reach = [16., 24., 45.][set.quality];
+    let reach = [16., 24., 45.][set.quality] * if eyes.len() > 1 { 0.6 } else { 1. };
     let mut any_aura = false;
     for (k, mut v, mut root) in &mut q {
         let v = &mut *v;
@@ -225,7 +254,7 @@ pub fn animate(
         any_aura |= k.over_t > 0.;
 
         // Swap detail levels, with a margin so parts do not flicker
-        let away = k.pos.distance(cam.translation);
+        let away = eyes.iter().map(|e| k.pos.distance(*e)).fold(1e9, f32::min);
         let far = away > reach * if v.is_far { 0.92 } else { 1.08 };
         if far != v.is_far {
             v.is_far = far;
@@ -257,8 +286,10 @@ pub fn animate(
 
         // Whole-kart motion
         let lean = -k.steer * (k.speed / 30.).clamp(0., 1.) * 0.06;
-        v.roll = damp(v.roll, if k.drift_dir != 0. { -k.drift_dir * 0.12 } else { lean }, 9., dt);
-        v.slide = damp(v.slide, -k.drift_dir * 0.34, 8., dt);
+        // In a slide the body rolls outwards and the nose points further in the tighter it is held
+        let tight = 0.5 + 0.5 * k.steer * k.drift_dir;
+        v.roll = damp(v.roll, if k.drift_dir != 0. { -k.drift_dir * (0.08 + 0.09 * tight) } else { lean }, 9., dt);
+        v.slide = damp(v.slide, -k.drift_dir * (0.14 + 0.3 * tight), 9., dt);
         let kick = if k.boost_t > 0. && k.grounded { 0.10 } else { 0. };
         let pitch = if !k.grounded { (k.vy * 0.022).clamp(-0.3, 0.3) } else { kick + (-felt.z * 0.0016).clamp(-0.05, 0.05) - 0.03 * k.input.brake * (k.speed > 3.) as i32 as f32 };
         v.pitch = damp(v.pitch, pitch, 8., dt);
@@ -361,9 +392,52 @@ pub fn animate(
         if v.blink < -0.13 {
             v.blink = 1.4 + 3.1 * hash2(k.slot as i32, (now * 60.) as i32);
         }
-        if let Ok((_, mut vis, ..)) = parts.get_mut(v.lids) {
-            let shut = v.blink < 0. || k.ev.hit || (k.spin_t > 0. && k.spin_t < 0.9);
+        let shut = v.blink < 0. || k.ev.hit || (k.spin_t > 0. && k.spin_t < 0.9);
+        if let Some(Ok((_, mut vis, ..))) = v.lids.map(|e| parts.get_mut(e)) {
             put(&mut vis, if shut { Visibility::Inherited } else { Visibility::Hidden });
+        }
+
+        // --- Face ---
+        let waving = menu && (0.3..2.3).contains(&v.age);
+        let alarmed = k.spin_t > 0. || k.respawn_t > 0. || k.slow_t > 2.8 || (!k.grounded && k.vy < -11.);
+        let glad = won || waving || k.boosting() || k.trick_spin > 0. || k.throw_t < 0.7 || k.chain > 1;
+        let mood = if alarmed { 2 } else if glad && !lost { 1 } else { 0 };
+        // Eyes lead the head: into the bend, at whoever is alongside, or about the room
+        let look = if menu {
+            Vec2::new((now * 0.6 + (now * 0.23).sin() * 3.).sin() * 0.8, (now * 0.37).sin() * 0.4)
+        } else if k.spin_t > 0. {
+            Vec2::new((now * 17.).cos(), (now * 17.).sin())
+        } else {
+            Vec2::new((k.steer * 0.9 - glance * 1.2).clamp(-1., 1.), if k.grounded { -0.1 } else { -0.6 })
+        };
+        v.gaze = v.gaze.lerp(look, 1. - (-16. * dt).exp());
+        for (e, rest) in v.iris.into_iter().flatten() {
+            if let Ok((mut tr, ..)) = parts.get_mut(e) {
+                // Only the front of the eye shows, so sliding across it reads as turning
+                let g = v.gaze * Vec2::new(0.015, 0.012);
+                tr.translation = rest + Vec3::new(g.x, g.y, 0.004 * v.gaze.x * rest.x.signum());
+            }
+        }
+        let brow = match mood {
+            2 => 1.,
+            _ if k.boosting() || k.drift_dir != 0. => -0.7,
+            _ if lost => 0.5,
+            1 => 0.45,
+            _ => 0.12 * (now * 0.9 + k.slot as f32).sin(),
+        };
+        v.brow = damp(v.brow, brow, 14., dt);
+        if let Some(Ok((mut tr, ..))) = v.brows.map(|e| parts.get_mut(e)) {
+            tr.translation = Vec3::new(0., v.brow * 0.02, -0.003 * v.brow.abs());
+        }
+        for (i, e) in v.mouths.iter().enumerate() {
+            if let Some(Ok((_, mut vis, ..))) = e.map(|e| parts.get_mut(e)) {
+                put(&mut vis, if i == mood { Visibility::Inherited } else { Visibility::Hidden });
+            }
+        }
+        let open = [0.03, 0.30 + 0.12 * (now * 13.).sin(), 0.46][mood];
+        v.chat = damp(v.chat, open, 18., dt);
+        if let Some(Ok((mut tr, ..))) = v.jaw.map(|e| parts.get_mut(e)) {
+            tr.rotation = Quat::from_rotation_x(-v.chat);
         }
 
         // Ears and tail trail behind the motion

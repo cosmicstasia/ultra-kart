@@ -1461,20 +1461,20 @@ pub fn animate(time: Res<Time>, t: Res<Track>, race: Res<Race>, mut q: Query<(&M
 /// Pick detail levels, a slice of the scenery each frame.
 pub fn detail(
     set: Res<Settings>,
-    cam: Query<&Transform, (With<Camera3d>, Without<Lod>)>,
+    cams: Query<&Transform, (With<Camera3d>, Without<Lod>)>,
     mut q: Query<(&mut Lod, &Transform, &mut Mesh3d, &mut Visibility)>,
     mut tick: Local<usize>,
     t: Res<Track>,
 ) {
-    let Ok(eye) = cam.single().map(|c| c.translation) else { return };
-    let k = [0.7, 1., 1.7][set.quality];
+    let eyes: Vec<Vec3> = cams.iter().map(|c| c.translation).collect();
+    let k = [0.7, 1., 1.7][set.quality] * [1., 1., 0.75, 0.6, 0.6][eyes.len().min(4)];
     *tick = (*tick + 1) % 8;
     let all = t.is_changed();
     for (n, (mut l, tr, mut mesh, mut vis)) in q.iter_mut().enumerate() {
         if !all && n % 8 != *tick {
             continue;
         }
-        let d = tr.translation.distance(eye);
+        let d = eyes.iter().map(|e| tr.translation.distance(*e)).fold(1e9, f32::min);
         let ease = |on: bool| if on { 0.94 } else { 1. };
         let s = if d > l.hide * k * ease(l.state == 2) { 2 } else { (d > l.swap * k * ease(l.state >= 1)) as u8 };
         if s != l.state {

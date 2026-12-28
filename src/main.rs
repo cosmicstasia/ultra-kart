@@ -32,7 +32,7 @@ fn main() {
     if let Some(p) = &shots {
         shots::headless(&mut app, p);
     } else {
-        app.add_plugins(DefaultPlugins.set(WindowPlugin {
+        app.add_plugins(DefaultPlugins.set(audio::log()).set(WindowPlugin {
             primary_window: Some(Window {
                 title: "Ultra Kart".into(),
                 name: Some("ultra-kart".into()),
@@ -56,7 +56,8 @@ fn main() {
         .init_resource::<race::Restart>()
         .init_resource::<pad::Controls>()
         .init_resource::<pad::Device>()
-        .init_resource::<view::CamRig>()
+        .init_resource::<view::Rigs>()
+        .init_resource::<race::Cup>()
         .init_resource::<audio::SfxQueue>()
         .add_systems(
             Startup,
@@ -68,22 +69,23 @@ fn main() {
         )
         .add_systems(OnEnter(Screen::Menu), (race::begin, ui::clear, ui::enter_menu).chain())
         .add_systems(OnExit(Screen::Menu), ui::clear)
-        .add_systems(OnEnter(Screen::Race), (race::begin, ui::hud).chain())
+        .add_systems(OnEnter(Screen::Race), (race::begin, ui::clear, ui::hud).chain())
         .add_systems(OnEnter(Screen::Results), ui::results)
+        .add_systems(OnEnter(Screen::Podium), (race::podium, ui::podium))
         .add_systems(
             Update,
             (
                 shots::drive.run_if(resource_exists::<shots::Plan>),
-                pad::connections,
-                pad::read,
+                (pad::connections, pad::read).chain(),
                 (ui::menu, ui::menu_show).chain().run_if(in_state(Screen::Menu)),
                 ui::pause.run_if(in_state(Screen::Race)),
                 ui::results_update.run_if(in_state(Screen::Results)),
-                race::load_track,
-                race::spawn_karts,
+                (ui::podium_update, race::confetti).run_if(in_state(Screen::Podium)),
+                ui::launch,
+                (race::load_track, race::spawn_karts).chain(),
                 (race::simulate, items::fire, items::shots, items::boxes, fx::emit, race::feedback)
                     .chain()
-                    .run_if(not(in_state(Screen::Menu)).and_then(not_paused)),
+                    .run_if(in_state(Screen::Race).or_else(in_state(Screen::Results)).and_then(not_paused)),
                 race::finish.run_if(in_state(Screen::Race)),
                 visual::animate,
                 view::camera,
@@ -127,7 +129,7 @@ mod tests {
         macro_rules! all { ($($s:path),* $(,)?) => { [$((stringify!($s), std::panic::catch_unwind(|| init($s)).is_ok())),*] }; }
         let done = all![
             shots::drive, pad::connections, pad::read, ui::menu, ui::menu_show, ui::pause, ui::results_update, ui::results, ui::hud,
-            ui::hud_update, ui::scale, ui::hints, ui::overlay, ui::enter_menu, race::begin, race::load_track, race::spawn_karts,
+            ui::hud_update, ui::launch, ui::podium, ui::podium_update, race::podium, race::confetti, ui::scale, ui::hints, ui::overlay, ui::enter_menu, race::begin, race::load_track, race::spawn_karts,
             race::simulate, race::feedback, race::finish, items::fire, items::shots, items::boxes, fx::emit, fx::weather, fx::draw,
             visual::animate, view::camera, view::apply_look, view::resolution, world::animate, world::detail, audio::music,
             audio::loops, audio::play, fullscreen,

@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 mkdir -p blend ../assets/portraits ../assets/icons
 run="blender -b -t 4 --factory-startup --python-exit-code 1"
 {
-  for n in fennick moss cog duchess boulder waddle zib clover lottie rascal finley trixie; do
+  for n in ferris tux gopher konqi zero godette gnu wilber duke suzanne fennick cog zib lottie finley trixie; do
     echo "$run -P characters.py -- $n \$PWD/../assets/portraits/$n.png 64"
   done
   echo "$run -P karts.py --"

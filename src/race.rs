@@ -1,5 +1,5 @@
 //! Race flow: settings, starting grid, ranking and finishing.
-use crate::{ai, audio::*, fx, items::*, kart::*, materials::*, pad::*, racers::*, track::*, util::*, view::CamRig, visual, world};
+use crate::{ai, audio::*, fx, items::*, kart::*, materials::*, pad::*, racers::*, track::*, util::*, view::Rigs, visual, world};
 use bevy::{
     input::gamepad::{GamepadRumbleIntensity, GamepadRumbleRequest},
     prelude::*,
@@ -13,14 +13,27 @@ pub enum Screen {
     Menu,
     Race,
     Results,
+    /// Prize giving at the end of a cup.
+    Podium,
 }
 
+/// A kart driven by a person, numbered from 0.
 #[derive(Component)]
-pub struct Player;
+pub struct Player(pub usize);
+pub const MAX_PLAYERS: usize = 4;
 
 #[derive(Resource, Clone)]
 pub struct Settings {
-    pub racer: usize,
+    /// Who each player has picked.
+    pub racers: [usize; MAX_PLAYERS],
+    /// How many are playing. Not saved.
+    pub humans: usize,
+    /// Best place in each cup at each difficulty, 0 for none.
+    pub trophies: [[u8; 3]; CUPS.len()],
+    /// Help hold drifts to the road.
+    pub assist: bool,
+    /// Two players: one above the other rather than side by side.
+    pub stacked: bool,
     /// Each racer keeps their own kart.
     pub builds: [Build; CAST],
     pub track: usize,
@@ -43,7 +56,11 @@ pub const FIELD: usize = 8;
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            racer: 0,
+            racers: [0, 1, 2, 3],
+            humans: 1,
+            trophies: default(),
+            assist: false,
+            stacked: true,
             builds: std::array::from_fn(|i| RACERS[i].build),
             track: 0,
             difficulty: 1,
@@ -59,8 +76,11 @@ impl Default for Settings {
     }
 }
 impl Settings {
-    pub fn build(&self) -> Build {
-        self.builds[self.racer]
+    pub fn build(&self, player: usize) -> Build {
+        self.builds[self.racers[player]]
+    }
+    pub fn player_of(&self, racer: usize) -> Option<usize> {
+        self.racers[..self.humans].iter().position(|r| *r == racer)
     }
     fn path() -> Option<std::path::PathBuf> {
         let base = std::env::var_os("XDG_DATA_HOME")
@@ -81,8 +101,24 @@ impl Settings {
                 }
                 continue;
             }
+            // By name, since the cast can change between versions
+            if let Some(p) = k.strip_prefix("racer") {
+                let p = p.parse::<usize>().map_or(0, |p| p.saturating_sub(1));
+                if let (Some(s), Some(i)) = (s.racers.get_mut(p), RACERS.iter().position(|r| r.id == v)) {
+                    *s = i;
+                }
+                continue;
+            }
             let n = v.parse::<f32>().ok().filter(|n| n.is_finite()).unwrap_or(0.).max(0.);
             let i = n as usize;
+            if let Some((c, d)) = k.strip_prefix("cup").and_then(|k| k.split_once('.')) {
+                if let (Ok(c), Ok(d)) = (c.parse::<usize>(), d.parse::<usize>())
+                    && let Some(t) = s.trophies.get_mut(c).and_then(|c| c.get_mut(d))
+                {
+                    *t = i.min(FIELD) as u8;
+                }
+                continue;
+            }
             if let Some(t) = k.strip_prefix("best").and_then(|t| t.parse::<usize>().ok()) {
                 if let Some(b) = s.best.get_mut(t) {
                     *b = n;
@@ -90,7 +126,8 @@ impl Settings {
                 continue;
             }
             match k {
-                "racer" => s.racer = i.min(CAST - 1),
+                "assist" => s.assist = i > 0,
+                "stacked" => s.stacked = i > 0,
                 "track" => s.track = i.min(TRACKS.len() - 1),
                 "difficulty" => s.difficulty = i.min(2),
                 "laps" => s.laps = i.clamp(1, 9),
@@ -107,11 +144,16 @@ impl Settings {
     }
     fn text(&self) -> String {
         let mut o = format!(
-            "racer={}\ntrack={}\ndifficulty={}\nlaps={}\nquality={}\nres={}\nmusic={}\nlabels={}\nrumble={}\nfps={}\n",
-            self.racer, self.track, self.difficulty, self.laps, self.quality, self.res, self.music, self.labels, self.rumble as u8, self.fps as u8
+            "racer={}\nracer2={}\nracer3={}\nracer4={}\nassist={}\nstacked={}\ntrack={}\ndifficulty={}\nlaps={}\nquality={}\nres={}\nmusic={}\nlabels={}\nrumble={}\nfps={}\n",
+            RACERS[self.racers[0]].id, RACERS[self.racers[1]].id, RACERS[self.racers[2]].id, RACERS[self.racers[3]].id, self.assist as u8, self.stacked as u8, self.track, self.difficulty, self.laps, self.quality, self.res, self.music, self.labels, self.rumble as u8, self.fps as u8
         );
         for (i, b) in self.best.iter().enumerate() {
             o += &format!("best{i}={b}\n");
+        }
+        for (c, t) in self.trophies.iter().enumerate() {
+            for (d, p) in t.iter().enumerate() {
+                o += &format!("cup{c}.{d}={p}\n");
+            }
         }
         for (r, b) in RACERS.iter().zip(&self.builds) {
             o += &format!("build.{}={}\n", r.id, b.0.map(|v| v.to_string()).join(","));
@@ -129,23 +171,90 @@ impl Settings {
     }
 }
 
+/// A cup: four races, one after another.
+pub struct CupDef {
+    pub name: &'static str,
+    pub tracks: [usize; 4],
+}
+pub const CUPS: [CupDef; 2] = [
+    CupDef { name: "Kernel Cup", tracks: [0, 1, 4, 2] },
+    CupDef { name: "Compiler Cup", tracks: [3, 2, 1, 0] },
+];
+pub const POINTS: [u32; FIELD] = [12, 10, 8, 6, 4, 3, 2, 1];
+
+/// The Grand Prix under way.
+#[derive(Resource, Default)]
+pub struct Cup {
+    pub id: Option<usize>,
+    pub round: usize,
+    /// By racer.
+    pub points: [u32; CAST],
+    pub gained: [u32; CAST],
+    /// Racers in starting order for the next race. Empty before the first.
+    pub grid: Vec<usize>,
+}
+impl Cup {
+    pub fn start(id: usize) -> Self {
+        Self { id: Some(id), ..default() }
+    }
+    pub fn track(&self) -> Option<usize> {
+        self.id.map(|i| CUPS[i].tracks[self.round.min(3)])
+    }
+    pub fn last(&self) -> bool {
+        self.round >= 3
+    }
+    /// Score a finished race, given racers from first to last.
+    pub fn score(&mut self, order: &[usize]) {
+        self.gained = [0; CAST];
+        for (r, p) in order.iter().zip(POINTS) {
+            self.gained[*r] = p;
+            self.points[*r] += p;
+        }
+        self.grid = order.to_vec();
+    }
+    /// Racers by points. Ties go to whoever did better in the latest race.
+    pub fn standings(&self) -> Vec<usize> {
+        let mut v = self.grid.clone();
+        v.sort_by_key(|r| std::cmp::Reverse(self.points[*r]));
+        v
+    }
+}
+
+/// Praise shown to one player.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Cheer {
+    Clean,
+    Link(u8),
+}
+
+/// How the race is going for one player.
+#[derive(Clone, Copy, Default)]
+pub struct Mine {
+    pub wrong_way: f32,
+    pub lap_flash: f32,
+    pub lap_start: f32,
+    pub last_lap: f32,
+    gas_at: Option<f32>,
+    pub shake: f32,
+    /// What is about to hit them, and how far off it is.
+    pub threat: Option<(Item, f32)>,
+    pub cheer: Option<(Cheer, f32)>,
+    buzz: f32,
+}
+
 #[derive(Resource)]
 pub struct Race {
+    pub me: [Mine; MAX_PLAYERS],
+    /// Since the first player finished.
+    waiting: f32,
+    over: bool,
     /// Seconds since the start; negative during the countdown.
     pub clock: f32,
     pub paused: bool,
     pub rng: Rng,
     pub done_t: Option<f32>,
     pub new_best: bool,
-    pub wrong_way: f32,
-    pub lap_flash: f32,
-    pub lap_start: f32,
-    pub last_lap: f32,
-    gas_at: Option<f32>,
     beeped: i32,
-    pub shake: f32,
-    /// What is about to hit the player, and how far off it is.
-    pub threat: Option<(Item, f32)>,
     pub autopilot: bool,
 }
 impl Default for Race {
@@ -156,14 +265,10 @@ impl Default for Race {
             rng: Rng::new(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.subsec_nanos())),
             done_t: None,
             new_best: false,
-            wrong_way: 0.,
-            lap_flash: 0.,
-            lap_start: 0.,
-            last_lap: 0.,
-            gas_at: None,
             beeped: 4,
-            shake: 0.,
-            threat: None,
+            me: default(),
+            waiting: 0.,
+            over: false,
             autopilot: false,
         }
     }
@@ -217,20 +322,24 @@ pub fn spawn_karts(
     mut mats: ResMut<Assets<ModelMaterial>>,
     old: Query<Entity, Or<(With<Kart>, With<RacePart>)>>,
     mut mine: Query<&mut Kart, With<Player>>,
+    (cup, sel): (Res<Cup>, Res<crate::ui::MenuSel>),
     mut parts: ResMut<fx::Particles>,
     mut fxm: ResMut<fx::FxMeshes>,
     mut race: ResMut<Race>,
     mut last: Local<Option<(Screen, usize, Option<usize>, Build)>>,
     mut restart: ResMut<Restart>,
 ) {
-    let build = set.build();
-    let key = (*screen.get(), set.racer, loaded.now, build);
-    if *screen.get() == Screen::Results || (*last == Some(key) && !restart.0) {
+    // The showroom has one kart: whichever was looked at last
+    let who = set.racers[if *screen.get() == Screen::Menu { sel.focus } else { 0 }];
+    let build = set.builds[who];
+    let key = (*screen.get(), who, loaded.now, build);
+    if matches!(screen.get(), Screen::Results | Screen::Podium) || (*last == Some(key) && !restart.0) {
         return;
     }
     let racing = *screen.get() == Screen::Race;
     // A fresh coat of paint needs no new parts
     if let Some(l) = *last
+        && !racing
         && !restart.0
         && (l.0, l.1, l.2) == (key.0, key.1, key.2)
         && l.3.0[..PAINT] == build.0[..PAINT]
@@ -247,27 +356,36 @@ pub fn spawn_karts(
         c.entity(e).despawn();
     }
     fx::reset(&mut parts, &mut fxm);
-    let mut order: Vec<usize> = (0..CAST).filter(|r| *r != set.racer).collect();
-    for i in (1..order.len()).rev() {
-        order.swap(i, race.rng.index(i + 1));
-    }
-    order.truncate(FIELD - 1);
-    // The player starts mid-pack
-    order.insert(5, set.racer);
-    for (slot, r) in order.into_iter().enumerate() {
-        let me = r == set.racer;
-        if !racing && !me {
-            continue;
+    let mut order = cup.grid.clone();
+    if order.is_empty() || !racing {
+        let humans = &set.racers[..set.humans];
+        order = (0..CAST).filter(|r| !humans.contains(r)).collect();
+        for i in (1..order.len()).rev() {
+            order.swap(i, race.rng.index(i + 1));
         }
-        let mut k = Kart::new(r, if me { build } else { RACERS[r].build }, &track, slot);
+        order.truncate(FIELD - humans.len());
+        // People start mid-pack
+        for r in humans.iter().rev() {
+            order.insert(6 - humans.len().min(3), *r);
+        }
+    }
+    if !racing {
+        order = vec![who];
+    }
+    for (slot, r) in order.into_iter().enumerate() {
+        let me = if racing { set.player_of(r) } else { Some(0) };
+        // The spare livery slot belongs to scenery
+        let slot = if racing { slot } else { 5 };
+        let mut k = Kart::new(r, if me.is_some() { set.builds[r] } else { RACERS[r].build }, &track, slot);
+        k.assist = me.is_some() && set.assist;
         if !racing {
             k.s = track.len - 9.;
             k.lat = 0.;
             k.pos = track.point(k.s, 0.);
         }
         let e = c.spawn((Transform::from_translation(k.pos), Visibility::Inherited, ai::Brain::new(r as u32 + slot as u32 * 9))).id();
-        if me {
-            c.entity(e).insert(Player);
+        if let Some(p) = me {
+            c.entity(e).insert(Player(p));
         }
         visual::dress(&mut c, &art, &kit, &mut mats, &k, e);
         c.entity(e).insert(k);
@@ -277,11 +395,11 @@ pub fn spawn_karts(
 #[derive(Resource, Default)]
 pub struct Restart(pub bool);
 
-pub fn begin(mut race: ResMut<Race>, mut restart: ResMut<Restart>, mut cam: ResMut<CamRig>) {
+pub fn begin(mut race: ResMut<Race>, mut restart: ResMut<Restart>, mut cam: ResMut<Rigs>) {
     let auto = race.autopilot;
     *race = Race { autopilot: auto, ..default() };
     restart.0 = true;
-    cam.snap = true;
+    cam.0.iter_mut().for_each(|r| r.snap = true);
 }
 
 /// Decide what every kart wants to do, then simulate.
@@ -293,7 +411,7 @@ pub fn simulate(
     ctl: Res<Controls>,
     mut race: ResMut<Race>,
     mut sfx: ResMut<SfxQueue>,
-    mut q: Query<(Entity, &mut Kart, &mut ai::Brain, Has<Player>)>,
+    mut q: Query<(Entity, &mut Kart, &mut ai::Brain, Option<&Player>)>,
     goo: Query<&Trap>,
     boxes: Query<&ItemBox>,
 ) {
@@ -315,26 +433,24 @@ pub fn simulate(
     let crystals: Vec<_> = boxes.iter().filter(|b| b.off <= 0.).map(|b| (b.s, b.d)).collect();
     let pads: Vec<_> = t.pads.iter().map(|p| (p.0 + 2., p.1)).collect();
     let field: Vec<(usize, f32)> = q.iter().map(|k| (k.1.rank, k.1.progress)).collect();
-    let mine = q.iter().find(|k| k.3).map_or(0., |k| k.1.progress);
+    let people: Vec<f32> = q.iter().filter(|k| k.3.is_some()).map(|k| k.1.progress).collect();
+    let mine = people.iter().sum::<f32>() / people.len().max(1) as f32;
     let gap = |rank: usize, p: f32| field.iter().find(|f| f.0 == rank).map_or(999., |f| (f.1 - p).abs());
 
     for (_, mut k, mut b, me) in &mut q {
         k.ev = default();
+        let me = me.map(|p| p.0);
         if race.clock < 0. {
-            if me {
-                k.input = ctl.kart;
-                if k.input.gas > 0.5 {
-                    let now = race.clock;
-                    race.gas_at.get_or_insert(now);
-                } else {
-                    race.gas_at = None;
-                }
+            if let Some(p) = me {
+                k.input = ctl.kart[p];
+                let now = race.clock;
+                race.me[p].gas_at = if k.input.gas > 0.5 { race.me[p].gas_at.or(Some(now)) } else { None };
             }
             continue;
         }
         let k = &mut *k;
-        if me && k.finish.is_none() && !race.autopilot {
-            k.input = ctl.kart;
+        if let Some(p) = me.filter(|_| k.finish.is_none() && !race.autopilot) {
+            k.input = ctl.kart[p];
         } else {
             let good = if (k.item.is_none() || k.spare.is_none()) && k.roulette <= 0. { &crystals } else { &pads };
             let hazards = ai::hazards(&t, k, race.clock, &loose);
@@ -345,11 +461,11 @@ pub fn simulate(
             // Keep the pack around the player without obvious cheating
             let lead = ((k.progress - mine) / 130.).clamp(-1., 1.);
             let own = 1. - 0.004 * (k.slot as f32 - 3.5).abs();
-            k.pace = if me { 1. } else { DIFFICULTY[set.difficulty].1 * own - 0.055 * lead };
+            k.pace = if me.is_some() { 1. } else { DIFFICULTY[set.difficulty].1 * own - 0.055 * lead };
         }
         if go {
-            if me {
-                if race.gas_at.is_some_and(|a| (-1.15..=-0.15).contains(&a)) {
+            if let Some(p) = me {
+                if race.me[p].gas_at.is_some_and(|a| (-1.15..=-0.15).contains(&a)) {
                     k.boost(1.4);
                 }
             } else if race.rng.f() < 0.2 + 0.2 * set.difficulty as f32 {
@@ -368,20 +484,30 @@ pub fn simulate(
                 k.boost(1.1);
             }
         }
-        if me && k.finish.is_none() {
+        if let Some(p) = me.filter(|_| k.finish.is_none()) {
             let lap = |p: f32| (p / t.len).floor();
             let old = k.progress - k.speed * dt;
-            if lap(k.progress) > lap(old) && lap(k.progress) >= 1. && k.speed > 0. && race.clock - race.lap_start > 10. {
-                race.last_lap = race.clock - race.lap_start;
-                race.lap_start = race.clock;
-                race.lap_flash = 2.6;
+            let now = race.clock;
+            let m = &mut race.me[p];
+            if lap(k.progress) > lap(old) && lap(k.progress) >= 1. && k.speed > 0. && now - m.lap_start > 10. {
+                m.last_lap = now - m.lap_start;
+                m.lap_start = now;
+                m.lap_flash = 2.6;
                 sfx.play(Sfx::Lap, 0.8);
             }
             let wrong = heading(k.travel).dot(t.frame(k.s).tan) < -0.3 && k.speed > 5.;
-            race.wrong_way = if wrong { race.wrong_way + dt } else { 0. };
+            m.wrong_way = if wrong { m.wrong_way + dt } else { 0. };
         }
     }
-    race.lap_flash -= dt;
+    for m in &mut race.me {
+        m.lap_flash -= dt;
+        if let Some((_, t)) = &mut m.cheer {
+            *t -= dt;
+            if *t <= 0. {
+                m.cheer = None;
+            }
+        }
+    }
 
     let mut pairs = q.iter_combinations_mut();
     while let Some([(_, mut a, ..), (_, mut b, ..)]) = pairs.fetch_next() {
@@ -390,13 +516,22 @@ pub fn simulate(
 
     // Finishing and ranking
     let goal = set.laps as f32 * t.len;
+    let (mut out, mut home) = (0, 0);
     for (_, mut k, _, me) in &mut q {
         if k.finish.is_none() && k.progress >= goal {
             k.finish = Some(race.clock);
-            if me {
-                race.done_t = Some(0.);
-                race.new_best = false;
-            }
+        }
+        if me.is_some() {
+            if k.finish.is_some() { home += 1 } else { out += 1 }
+        }
+    }
+    // Over once everyone playing is home, though nobody has to wait for ever
+    if home > 0 && race.done_t.is_none() && !race.over {
+        race.waiting += dt;
+        if out == 0 || race.waiting > 40. {
+            race.over = true;
+            race.done_t = Some(0.);
+            race.new_best = false;
         }
     }
     let mut order: Vec<(Entity, f32)> = q
@@ -417,11 +552,12 @@ pub fn finish(
     mut set: ResMut<Settings>,
     mut sfx: ResMut<SfxQueue>,
     mut next: ResMut<NextState<Screen>>,
-    q: Query<&Kart, With<Player>>,
+    mut cup: ResMut<Cup>,
+    q: Query<(&Kart, Has<Player>)>,
 ) {
     let Some(d) = race.done_t else { return };
     if d == 0. {
-        let k = q.single().ok();
+        let k = q.iter().filter(|k| k.1).map(|k| k.0).min_by_key(|k| k.rank);
         let won = k.is_some_and(|k| k.rank <= 3);
         sfx.play(if won { Sfx::Win } else { Sfx::Lose }, 0.9);
         // Best times are per lap, so races of any length compare
@@ -435,29 +571,115 @@ pub fn finish(
     }
     race.done_t = Some(d + time.delta_secs().max(1e-4));
     if d > 2.4 {
+        let mut order: Vec<_> = q.iter().map(|k| (k.0.rank, k.0.racer)).collect();
+        order.sort_unstable();
+        let order: Vec<_> = order.into_iter().map(|o| o.1).collect();
+        if let Some(id) = cup.id {
+            cup.score(&order);
+            // The best of those playing takes the trophy
+            if cup.last() && let Some(p) = cup.standings().iter().position(|r| set.player_of(*r).is_some()) {
+                let (d, p) = (set.difficulty, p as u8 + 1);
+                let t = &mut set.trophies[id][d];
+                if !race.autopilot && (*t == 0 || p < *t) {
+                    *t = p;
+                    set.save();
+                }
+            }
+        }
         next.set(Screen::Results);
         race.done_t = None;
     }
 }
 
+/// Where on the track prizes are given, just past the start.
+pub const PODIUM: f32 = 16.;
+/// Height and sideways place of each step: first, second, third.
+const STEPS: [(f32, f32); 3] = [(1.5, 0.), (1., -2.7), (0.65, 2.7)];
+
+/// Stand the winners of a cup on their blocks.
+pub fn podium(
+    mut c: Commands,
+    t: Res<Track>,
+    cup: Res<Cup>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut mats: ResMut<Assets<StandardMaterial>>,
+    mut q: Query<(Entity, &mut Kart)>,
+    parts: Query<Entity, (With<RacePart>, Without<Kart>)>,
+) {
+    for e in &parts {
+        c.entity(e).despawn();
+    }
+    let top = cup.standings();
+    let s = PODIUM;
+    let f = t.frame(s);
+    c.spawn((
+        RacePart,
+        SpotLight { color: Color::srgb(1., 0.95, 0.86), intensity: 2_600_000., range: 40., inner_angle: 0.35, outer_angle: 0.75, shadow_maps_enabled: false, ..default() },
+        Transform::from_translation(f.pos - f.tan * 9. + Vec3::Y * 8.).looking_at(f.pos + Vec3::Y * 1.6, Vec3::Y),
+    ));
+    for (e, mut k) in &mut q {
+        let place = top.iter().position(|r| *r == k.racer).unwrap_or(FIELD);
+        let Some(&(up, side)) = STEPS.get(place) else {
+            c.entity(e).despawn();
+            continue;
+        };
+        let mut n = Kart::new(k.racer, k.build, &t, k.slot);
+        (n.s, n.lat) = (s, side);
+        n.pos = t.point(s, side) + Vec3::Y * up;
+        // Turned a little towards the middle
+        n.yaw = yaw_of(-f.tan) + side * 0.09;
+        n.travel = n.yaw;
+        n.rank = place + 1;
+        n.finish = Some(0.);
+        n.shield_t = 0.;
+        *k = n;
+        let at = t.point(s, side) + Vec3::Y * (up * 0.5);
+        let col = [0xF5B81E, 0xC3CCD8, 0xC97B3C][place];
+        c.spawn((
+            RacePart,
+            Mesh3d(meshes.add(Cuboid::new(2.5, up, 2.9))),
+            MeshMaterial3d(mats.add(StandardMaterial { base_color: rgb(col), metallic: 0.65, perceptual_roughness: 0.32, ..default() })),
+            Transform::from_translation(at).with_rotation(Quat::from_rotation_y(yaw_of(f.tan))),
+        ));
+    }
+}
+
+/// Paper raining on the winners.
+pub fn confetti(t: Res<Track>, time: Res<Time>, mut fx: ResMut<fx::Particles>, mut due: Local<f32>) {
+    *due += time.delta_secs() * 90.;
+    while *due > 1. {
+        *due -= 1.;
+        let lat = fx.rng.range(-7., 7.);
+        let back = fx.rng.range(-5., 6.);
+        let pos = t.point(PODIUM + back, lat) + Vec3::Y * fx.rng.range(5., 7.);
+        let col = hex(COLOURS[fx.rng.index(12)].1);
+        let vel = fx.rng.dir() * 1.4 - Vec3::Y * 1.2;
+        fx.add(fx::P { pos, vel, size: 0.07, grow: 0., col: [col[0], col[1], col[2], 1.], life: 4., max: 4., drag: 0.6, grav: 1.1, add: false, streak: 0.03 });
+    }
+}
+
 /// Sounds and rumble from kart events.
 pub fn feedback(
-    q: Query<(&Kart, Has<Player>)>,
+    q: Query<(&Kart, Option<&Player>)>,
     mut race: ResMut<Race>,
     mut sfx: ResMut<SfxQueue>,
     dev: Res<Device>,
     set: Res<Settings>,
+    time: Res<Time>,
     mut rumble: MessageWriter<GamepadRumbleRequest>,
 ) {
-    let ear = q.iter().find(|k| k.1).map(|k| k.0.pos).unwrap_or_default();
+    let ears = Ears::new(q.iter().filter(|k| k.1.is_some()).map(|k| k.0.pos));
+    // Several players at once should not be several times louder
+    let share = 1. / (set.humans as f32).sqrt();
     for (k, me) in &q {
-        let v = if me { 1. } else { falloff(k.pos, ear) * 0.6 };
+        let me = me.map(|p| p.0);
+        let v = if me.is_some() { share } else { ears.volume(k.pos) * 0.6 };
         let e = &k.ev;
         if v < 0.03 {
             continue;
         }
         let mut hum = |s: f32, ms: u64| {
-            if let Some(p) = dev.active.filter(|_| me && set.rumble) {
+            if let Some(p) = me.and_then(|p| dev.pad_of(p)).filter(|_| set.rumble) {
                 rumble.write(GamepadRumbleRequest::Add {
                     gamepad: p,
                     duration: std::time::Duration::from_millis(ms),
@@ -469,18 +691,40 @@ pub fn feedback(
             sfx.play(Sfx::Boost, v * 0.8);
             hum(0.45, 240);
         }
-        if e.hop && me {
-            sfx.play(Sfx::Hop, 0.4);
+        if e.hop && me.is_some() {
+            sfx.play(Sfx::Hop, 0.4 * v);
         }
-        if e.tier_up && me {
-            sfx.play(Sfx::Tier, 0.5);
-            hum(0.2, 70);
+        if e.slide && me.is_some() {
+            hum(0.3, 60);
+        }
+        if e.tier_up && me.is_some() {
+            // Each colour rings higher than the last
+            sfx.pitched(Sfx::Tier, 0.55 * v, [1., 1., 1.25, 1.5][k.tier()]);
+            hum(0.18 + 0.12 * k.tier() as f32, 90);
+        }
+        if e.clean && me.is_some() {
+            sfx.pitched(Sfx::Trick, 0.5 * v, 1.2 + 0.08 * k.chain as f32);
+        }
+        if let Some(p) = me {
+            let m = &mut race.me[p];
+            if e.clean {
+                m.cheer = Some((Cheer::Clean, 1.1));
+            }
+            if e.linked {
+                m.cheer = Some((Cheer::Link(k.chain + 1), 1.3));
+            }
+            // The road tugs at the wheel in a slide, harder the further round it goes
+            m.buzz -= time.delta_secs();
+            if k.drift_dir != 0. && k.grounded && m.buzz <= 0. {
+                m.buzz = 0.09;
+                hum(0.05 + 0.16 * (k.slip.abs() / 0.5).min(1.) + if k.apex { 0.08 } else { 0. }, 100);
+            }
         }
         if e.bump > 2.5 {
             sfx.play(Sfx::Bump, v * (e.bump / 14.).min(1.));
             hum((e.bump / 20.).min(0.7), 130);
-            if me {
-                race.shake = race.shake.max((e.bump / 26.).min(0.5));
+            if let Some(p) = me {
+                race.me[p].shake = race.me[p].shake.max((e.bump / 26.).min(0.5));
             }
         }
         if e.land > 5. {
@@ -493,8 +737,8 @@ pub fn feedback(
         if e.hit {
             sfx.play(Sfx::Hit, v);
             hum(1., 420);
-            if me {
-                race.shake = 0.8;
+            if let Some(p) = me {
+                race.me[p].shake = 0.8;
             }
         }
         if e.shield_pop {
@@ -511,14 +755,29 @@ mod tests {
     use super::*;
     #[test]
     fn saves_round_trip_and_survive_nonsense() {
-        let mut s = Settings { racer: 7, track: 4, res: 2, labels: 3, rumble: false, ..default() };
+        let mut s = Settings { racers: [7, 1, 2, 3], track: 4, res: 2, labels: 3, rumble: false, ..default() };
         s.best[4] = 61.25;
+        s.trophies[1][2] = 3;
         s.builds[7] = Build([3, 2, 1, 23, 9, 4, 6]);
         let r = Settings::parse(&s.text());
         assert_eq!(r.text(), s.text());
         // Files from version 0.1, and damaged ones
         let r = Settings::parse("racer=99\ntrack=2\nbest1=40.5\nbest77=1\nbuild.fennick=9,9\nbuild.nobody=1\nlaps=NaN\nres=80\n=\n");
-        assert_eq!((r.racer, r.track, r.best[1], r.laps), (CAST - 1, 2, 40.5, 1));
-        assert_eq!(r.builds[0], RACERS[0].build);
+        assert_eq!((r.racers[0], r.track, r.best[1], r.laps), (0, 2, 40.5, 1));
+        assert_eq!(r.builds[10], RACERS[10].build);
+    }
+    #[test]
+    fn a_cup_adds_up() {
+        let mut c = Cup::start(1);
+        assert_eq!(c.track(), Some(CUPS[1].tracks[0]));
+        let order = [3, 1, 0, 2, 4, 5, 6, 7];
+        c.score(&order);
+        c.score(&[1, 3, 0, 2, 4, 5, 6, 7]);
+        // Level on points: the later win counts
+        assert_eq!((c.points[1], c.points[3], c.standings()[0], c.gained[1]), (22, 22, 1, 12));
+        assert_eq!(c.grid[0], 1);
+        for cup in &CUPS {
+            assert!(cup.tracks.iter().all(|t| *t < TRACKS.len()));
+        }
     }
 }

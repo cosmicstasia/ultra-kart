@@ -30,6 +30,12 @@ pub struct Events {
     pub hit: bool,
     pub shield_pop: bool,
     pub fell: bool,
+    /// A slide took hold.
+    pub slide: bool,
+    /// Let go of a charged drift lined up with the road.
+    pub clean: bool,
+    /// Linked this drift to the last one.
+    pub linked: bool,
 }
 
 #[derive(Component, Clone)]
@@ -57,6 +63,17 @@ pub struct Kart {
     pub drift_dir: f32,
     pub drift_charge: f32,
     drift_window: f32,
+    /// Seconds in the current slide.
+    pub drift_t: f32,
+    /// Angle between where the kart points and where it is going, positive when sliding right.
+    pub slip: f32,
+    /// Hugging the inside edge of a bend, which charges faster.
+    pub apex: bool,
+    /// Drifts linked in a row, and how long is left to link another.
+    pub chain: u8,
+    pub chain_t: f32,
+    /// Helps hold the slide to the shape of the road.
+    pub assist: bool,
     pub hop: f32,
     pub boost_t: f32,
     pub spin_t: f32,
@@ -91,7 +108,10 @@ pub struct Kart {
     pub rank: usize,
 }
 
-pub const TIERS: [f32; 3] = [0.75, 1.7, 2.9];
+/// Charge needed for each spark colour, and the boost each one is worth.
+pub const TIERS: [f32; 3] = [0.8, 1.9, 3.2];
+const TIER_BOOST: [f32; 4] = [0., 0.75, 1.35, 2.1];
+pub const MAX_CHAIN: u8 = 5;
 
 impl Kart {
     pub fn new(racer: usize, build: Build, track: &Track, slot: usize) -> Self {
@@ -121,6 +141,12 @@ impl Kart {
             drift_dir: 0.,
             drift_charge: 0.,
             drift_window: 0.,
+            drift_t: 0.,
+            slip: 0.,
+            apex: false,
+            chain: 0,
+            chain_t: 0.,
+            assist: false,
             hop: 0.,
             boost_t: 0.,
             spin_t: 0.,
@@ -153,6 +179,15 @@ impl Kart {
     pub fn tier(&self) -> usize {
         TIERS.iter().filter(|t| self.drift_charge >= **t).count()
     }
+    /// Lose the slide and everything built up in it.
+    pub fn spoil(&mut self) {
+        self.drift_dir = 0.;
+        self.drift_charge = 0.;
+        self.drift_t = 0.;
+        self.chain = 0;
+        self.chain_t = 0.;
+        self.apex = false;
+    }
     pub fn boost(&mut self, t: f32) {
         self.boost_t = self.boost_t.max(t);
         self.ev.boost = true;
@@ -175,8 +210,7 @@ impl Kart {
         self.safe_t = 2.6;
         self.speed *= 0.25;
         self.boost_t = 0.;
-        self.drift_dir = 0.;
-        self.drift_charge = 0.;
+        self.spoil();
         self.tow = None;
         self.ev.hit = true;
         true
@@ -280,36 +314,69 @@ impl Kart {
             }
         }
         self.drift_window -= dt;
+        self.chain_t = (self.chain_t - dt).max(0.);
+        if self.chain_t <= 0. && self.drift_dir == 0. {
+            self.chain = 0;
+        }
+        let road = track.frame(self.s);
         if self.drift_dir == 0.
             && inp.drift
-            && self.drift_window > 0.
+            && (self.drift_window > 0. || self.assist)
             && inp.steer.abs() > 0.25
             && self.speed > 12.
             && self.grounded
+            && self.hop < 0.35
         {
             self.drift_dir = inp.steer.signum();
-            self.drift_charge = 0.;
+            self.drift_t = 0.;
+            self.ev.slide = true;
+            // Swinging straight from one drift into the next starts it part charged
+            self.ev.linked = self.chain_t > 0. && self.chain > 0;
+            self.drift_charge = if self.ev.linked { 0.22 * self.chain as f32 } else { 0. };
         }
         if self.drift_dir != 0. {
             let before = self.tier();
+            self.drift_t += dt;
             if self.speed < 9. {
-                self.drift_dir = 0.;
-                self.drift_charge = 0.;
+                self.spoil();
             } else if !inp.drift {
-                let t = [0., 0.75, 1.35, 2.1][before];
-                self.drift_dir = 0.;
-                self.drift_charge = 0.;
+                let mut t = TIER_BOOST[before];
+                let chain = self.chain;
+                self.spoil();
                 if t > 0. {
+                    // Straightening up along the road carries more speed out of the bend
+                    let out = wrap_angle(self.yaw - yaw_of(track.frame(self.s + self.speed * 0.25).tan));
+                    if out.abs() < 0.3 && !self.offroad {
+                        t *= 1.35;
+                        self.ev.clean = true;
+                    }
+                    self.chain = (chain + 1).min(MAX_CHAIN);
+                    self.chain_t = 1.3;
                     self.boost(t);
                 }
             } else if self.grounded {
-                let inward = self.steer * self.drift_dir;
-                self.drift_charge += dt * (0.8 + 0.45 * inward.max(-0.6)) * st.handling;
+                let inward = (self.steer * self.drift_dir).clamp(-1., 1.);
+                let room = road.hw - self.lat * self.drift_dir;
+                self.apex = !self.offroad && room < 2.6 && road.curv * self.drift_dir > 0.006;
+                // The harder the slide is held, the faster it charges. Running wide barely does.
+                let angle = (self.slip * self.drift_dir / 0.4).clamp(0., 1.);
+                let hold = 0.38 + 0.75 * angle + 0.3 * inward.max(0.);
+                let gain = if self.offroad { 0. } else { hold * if self.apex { 1.45 } else { 1. } };
+                self.drift_charge += dt * gain * mix(1., st.handling, 0.6);
                 self.ev.tier_up |= self.tier() > before;
             }
         }
         let rate = if self.drift_dir != 0. {
-            self.drift_dir * (1.02 + 0.78 * self.steer * self.drift_dir) * st.handling
+            // Steering in tightens the arc, steering out opens it until the kart runs almost straight
+            let inward = self.steer * self.drift_dir;
+            let bite = if inward > 0. { mix(0.8, 1.85, inward) } else { mix(0.8, 0.12, -inward) };
+            let mut rate = self.drift_dir * bite * st.handling;
+            if self.assist {
+                let off = wrap_angle(self.travel - yaw_of(road.tan));
+                let want = road.curv * self.speed + off * 1.4 - (self.lat / road.hw) * 0.5;
+                rate = mix(rate, want.clamp(-2.2, 2.2), 0.5);
+            }
+            rate * smooth(-0.12, 0.16, self.drift_t)
         } else {
             let bite = (self.speed.abs() / 9.).min(1.) * mix(1.75, 1.15, (self.speed / 32.).clamp(0., 1.));
             self.steer * bite * st.handling * if self.speed < 0. { -1. } else { 1. }
@@ -318,7 +385,7 @@ impl Kart {
         let grip = match (self.grounded, self.spin_t > 0., self.drift_dir != 0.) {
             (false, ..) => 1.2,
             (_, true, _) => 1.5,
-            (_, _, true) => 4.2,
+            (_, _, true) => 3.6,
             _ => {
                 if self.offroad {
                     5.
@@ -331,6 +398,7 @@ impl Kart {
         };
         let slip = wrap_angle(self.yaw - self.travel);
         self.travel += slip * (1. - (-grip * dt).exp());
+        self.slip = -wrap_angle(self.yaw - self.travel);
 
         // --- Move ---
         self.pos += (heading(self.travel) * self.speed + self.knock) * dt;
@@ -363,8 +431,7 @@ impl Kart {
                 }
                 self.knock = -f.right * side * (into * 0.45).min(7.);
                 if into > 9. {
-                    self.drift_dir = 0.;
-                    self.drift_charge = 0.;
+                    self.spoil();
                 }
             }
         }
@@ -385,8 +452,7 @@ impl Kart {
                     self.ev.bump = self.ev.bump.max(into);
                     self.speed *= 1. - (into / 40.).min(0.6);
                     self.knock = n * (into * 0.55).min(11.);
-                    self.drift_dir = 0.;
-                    self.drift_charge = 0.;
+                    self.spoil();
                 }
             }
         }
@@ -433,8 +499,7 @@ impl Kart {
             self.tow = None;
             self.respawn_t = 1.1;
             self.ev.fell = true;
-            self.drift_dir = 0.;
-            self.drift_charge = 0.;
+            self.spoil();
             self.boost_t = 0.;
             self.knock = Vec3::ZERO;
         }
@@ -591,6 +656,67 @@ mod tests {
         }
         assert!(fell && k.respawn_t <= 0. && k.lat.abs() < 0.5 && k.grounded);
         assert!((k.pos.y - t.ground(k.s, k.lat).unwrap()).abs() < 0.5);
+    }
+
+    /// Drift round a made-up bend with a fixed amount of steering and report charge, turn and boost.
+    fn slide(steer: f32, secs: f32) -> (Kart, f32) {
+        let t = Track::new(0);
+        let mut k = Kart::new(0, RACERS[0].build, &t, 0);
+        k.speed = 28.;
+        k.input = Input { gas: 1., steer: 1., drift: true, drift_pressed: true, ..default() };
+        let from = k.yaw;
+        let mut turned = 0.;
+        for i in 0..(secs * 120.) as i32 {
+            k.ev = default();
+            let was = k.yaw;
+            // Held on the road, since only the slide is of interest
+            (k.pos, k.s, k.lat) = (t.point(40., 0.), 40., 0.);
+            k.step(&t, 1. / 120.);
+            turned -= wrap_angle(k.yaw - was);
+            k.input.drift_pressed = false;
+            if i > 40 {
+                k.input.steer = steer;
+            }
+        }
+        assert!(k.drift_dir == 1. && from.is_finite());
+        (k, turned)
+    }
+
+    #[test]
+    fn steering_shapes_a_drift_and_holding_it_tight_pays() {
+        let (tight, a) = slide(1., 2.);
+        let (mid, b) = slide(0., 2.);
+        let (wide, c) = slide(-1., 2.);
+        assert!(a > b * 1.4 && b > c * 1.8, "turned {a} {b} {c}");
+        assert!(tight.drift_charge > mid.drift_charge * 1.5 && mid.drift_charge > wide.drift_charge, "{} {} {}", tight.drift_charge, mid.drift_charge, wide.drift_charge);
+        assert!(tight.tier() > wide.tier() && tight.tier() >= 2);
+    }
+
+    #[test]
+    fn clean_exits_and_linked_drifts_are_rewarded() {
+        let t = Track::new(0);
+        let (mut k, _) = slide(1., 2.);
+        let mut messy = k.clone();
+        let along = yaw_of(t.frame(47.).tan);
+        for (k, off) in [(&mut k, 0.), (&mut messy, 0.9)] {
+            (k.yaw, k.travel) = (along + off, along + off);
+            k.input.drift = false;
+            k.ev = default();
+            k.step(&t, 1. / 120.);
+        }
+        assert!(k.ev.clean && !messy.ev.clean && k.boost_t > messy.boost_t * 1.3 && k.chain == 1);
+        k.input = Input { gas: 1., steer: -1., drift: true, drift_pressed: true, ..default() };
+        let mut linked = false;
+        for _ in 0..60 {
+            k.ev = default();
+            k.step(&t, 1. / 120.);
+            linked |= k.ev.linked;
+            k.input.drift_pressed = false;
+        }
+        assert!(linked && k.drift_dir == -1. && k.drift_charge > 0.2);
+        // Too late to link
+        k.spoil();
+        assert_eq!(k.chain, 0);
     }
 
     #[test]

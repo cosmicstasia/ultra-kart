@@ -134,20 +134,37 @@ pub fn stats(racer: usize, b: &Build) -> Stats {
 const fn r(id: &'static str, name: &'static str, blurb: &'static str, stats: Stats, build: [u8; 7]) -> Racer {
     Racer { id, name, blurb, stats, build: Build(build) }
 }
-pub const CAST: usize = 12;
+pub const CAST: usize = 16;
 pub static RACERS: [Racer; CAST] = [
+    r("ferris", "Ferris", "Fast, fearless and memory safe", st(1.005, 1.0, 1.02, 1.05, 0.57), [0, 0, 0, 9, 14, 0, 1]),
+    r("tux", "Tux", "Runs on fish and uptime", st(0.995, 1.06, 1.0, 1.05, 0.58), [3, 3, 2, 16, 7, 0, 4]),
+    r("gopher", "Gopher", "Never panics, only recovers", st(0.985, 1.14, 1.03, 0.82, 0.58), [3, 0, 3, 2, 11, 4, 6]),
+    r("konqi", "Konqi", "Has a setting for every corner", st(1.005, 0.98, 1.03, 0.95, 0.56), [0, 2, 1, 4, 19, 0, 2]),
+    r("zero", "Zero", "No hidden control flow, no hidden brakes", st(1.015, 0.96, 1.0, 1.0, 0.57), [2, 2, 2, 14, 16, 1, 5]),
+    r("godette", "Godette", "Every lap is a scene", st(0.985, 1.12, 1.05, 0.75, 0.55), [2, 3, 1, 2, 8, 4, 1]),
+    r("gnu", "Gnu", "Free as in freewheeling", st(1.025, 0.84, 0.96, 1.5, 0.60), [1, 1, 1, 4, 15, 2, 0]),
+    r("wilber", "Wilber", "Paints the town, then laps it", st(1.0, 1.02, 1.01, 0.98, 0.57), [3, 1, 0, 3, 22, 5, 6]),
+    r("duke", "Duke", "Write once, race anywhere", st(1.01, 0.95, 0.98, 1.2, 0.56), [1, 0, 1, 0, 2, 0, 3]),
+    r("suzanne", "Suzanne", "Fully subdivided, never outmodelled", st(0.99, 1.1, 1.03, 0.85, 0.58), [0, 1, 3, 14, 5, 1, 4]),
     r("fennick", "Fennick", "Quick wits, quicker corners", st(1.0, 1.0, 1.0, 1.0, 0.56), [0, 0, 0, 0, 12, 0, 1]),
-    r("moss", "Moss", "Never met a puddle he couldn't jump in", st(0.985, 1.12, 1.03, 0.85, 0.60), [3, 1, 3, 1, 13, 0, 6]),
     r("cog", "Cog", "Built from three toasters and a dream", st(1.015, 0.92, 0.98, 1.25, 0.55), [1, 0, 2, 2, 14, 1, 0]),
-    r("duchess", "Duchess", "Will not be overtaken by commoners", st(1.005, 0.97, 1.03, 0.9, 0.54), [2, 2, 1, 3, 15, 4, 4]),
-    r("boulder", "Boulder", "Slow to start, impossible to stop", st(1.03, 0.82, 0.95, 1.5, 0.58), [1, 1, 1, 4, 16, 0, 1]),
-    r("waddle", "Waddle", "Surprisingly slippery", st(0.99, 1.08, 1.01, 0.95, 0.57), [3, 3, 2, 5, 17, 0, 4]),
     r("zib", "Zib", "Three eyes on the prize", st(0.98, 1.16, 1.05, 0.75, 0.55), [2, 3, 1, 6, 18, 4, 5]),
-    r("clover", "Clover", "All gas, no carrots", st(0.99, 1.1, 1.04, 0.8, 0.56), [0, 3, 0, 7, 19, 0, 3]),
     r("lottie", "Lottie", "Regrows her confidence after every crash", st(0.985, 1.14, 1.02, 0.8, 0.58), [3, 0, 0, 8, 20, 4, 6]),
-    r("rascal", "Rascal", "Definitely paid for that engine", st(1.01, 1.0, 0.99, 1.0, 0.58), [0, 2, 2, 9, 21, 2, 5]),
     r("finley", "Finley", "Smells victory from a mile away", st(1.02, 0.93, 0.99, 1.1, 0.53), [2, 0, 1, 10, 19, 1, 2]),
     r("trixie", "Trixie", "Three horns, zero brakes", st(1.01, 0.9, 0.97, 1.4, 0.60), [1, 1, 3, 11, 22, 0, 2]),
+];
+/// Credit owed for the mascots: name, project, artist and licence.
+pub const CREDITS: [(&str, &str, &str); 10] = [
+    ("Ferris", "Rust", "Karen Rustad Tolva, public domain"),
+    ("Tux", "Linux", "Larry Ewing and The GIMP, redrawn by Garrett LeSage, CC0"),
+    ("Gopher", "Go", "Renee French, CC BY 4.0"),
+    ("Konqi", "KDE", "Stefan Spatz and Tyson Tan, CC BY-SA 4.0"),
+    ("Zero", "Zig", "Zig Software Foundation, CC BY 4.0"),
+    ("Godette", "Godot", "Godot Engine contributors, CC BY 4.0"),
+    ("Gnu", "GNU", "Etienne Suvasa and Aurelio Heckert, free licences"),
+    ("Wilber", "GIMP", "Tuomas Kuosmanen and the GIMP team, CC BY-SA 4.0"),
+    ("Duke", "Java", "Joe Palrang, New BSD licence"),
+    ("Suzanne", "Blender", "Willem-Paul van Overbruggen, GPL"),
 ];
 
 /// x, z and radius of each wheel. The front pair comes first.

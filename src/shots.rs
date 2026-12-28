@@ -2,8 +2,8 @@
 //!
 //! `ultra-kart --shots OUT_DIR --at 0.5,6,12 [--menu] [--track N] [--racer N] [--build 0,0,0,0,0,0,0]
 //! [--quality N] [--res N] [--laps N] [--labels N] [--give ITEM] [--keys TIME:KEY,...] [--moments NAME,...]
-//! [--live] [--clean] [--zoom N]`
-use crate::{race::*, racers::*, track::TRACKS};
+//! [--players N] [--side] [--assist] [--short] [--live] [--clean] [--zoom N]`
+use crate::{kart::TIERS, race::*, racers::*, track::TRACKS};
 use bevy::{
     app::ScheduleRunnerPlugin,
     prelude::*,
@@ -40,6 +40,8 @@ pub struct Plan {
     clean: bool,
     /// Whole-run GPU milliseconds: total and samples.
     gpu: (f64, u32),
+    /// One lap a race, to get through a cup quickly.
+    short: bool,
     /// Draw this many times larger, to find what each pixel costs.
     zoom: u32,
 }
@@ -52,7 +54,10 @@ impl Plan {
         let dir = get("--shots")?;
         let mut s = Settings {
             track: num("--track", 0).min(TRACKS.len() - 1),
-            racer: num("--racer", 0).min(CAST - 1),
+            racers: { let r = num("--racer", 0); std::array::from_fn(|i| (r + i * 3) % CAST) },
+            humans: num("--players", 1).clamp(1, 4),
+            stacked: !a.iter().any(|x| x == "--side"),
+            assist: a.iter().any(|x| x == "--assist"),
             quality: num("--quality", 1).min(2),
             res: num("--res", 1).min(crate::view::STEPS.len()),
             laps: num("--laps", 3),
@@ -60,7 +65,7 @@ impl Plan {
             ..default()
         };
         if let Some(b) = get("--build").and_then(|b| Build::parse(&b)) {
-            s.builds[s.racer] = b;
+            s.builds[s.racers[0]] = b;
         }
         let mut at: Vec<f32> = get("--at").unwrap_or("1".into()).split(',').filter_map(|v| v.parse().ok()).collect();
         at.sort_by(f32::total_cmp);
@@ -80,6 +85,7 @@ impl Plan {
             live: a.iter().any(|x| x == "--live"),
             clean: a.iter().any(|x| x == "--clean"),
             gpu: (0., 0),
+            short: a.iter().any(|x| x == "--short"),
             zoom: num("--zoom", 1).clamp(1, 6) as u32,
             keys: get("--keys")
                 .map(|k| {
@@ -95,6 +101,9 @@ impl Plan {
                                 "F" => KeyCode::KeyF,
                                 "R" => KeyCode::KeyR,
                                 "C" => KeyCode::KeyC,
+                                "Space" => KeyCode::Space,
+                                "D" => KeyCode::KeyD,
+                                "Back" => KeyCode::Backspace,
                                 _ => KeyCode::Enter,
                             };
                             Some((t.parse().ok()?, key))
@@ -109,6 +118,7 @@ impl Plan {
 pub fn headless(app: &mut App, plan: &Plan) {
     app.add_plugins(
         DefaultPlugins
+            .set(crate::audio::log())
             .set(WindowPlugin { primary_window: None, exit_condition: ExitCondition::DontExit, ..default() })
             .disable::<WinitPlugin>(),
     )
@@ -132,10 +142,14 @@ pub fn drive(
     mut input: ResMut<ButtonInput<KeyCode>>,
     mut meter: Local<Option<Screen>>,
     diag: Res<bevy::diagnostic::DiagnosticsStore>,
+    mut set: ResMut<Settings>,
     mut karts: Query<(&mut crate::kart::Kart, Has<Player>)>,
     mut roots: Query<&mut Visibility, With<crate::ui::ScreenRoot>>,
 ) {
     race.autopilot = !p.live;
+    if p.short && set.laps != 1 {
+        set.laps = 1;
+    }
     if p.live {
         std::thread::sleep(Duration::from_micros(16_000));
     }
@@ -191,6 +205,7 @@ pub fn drive(
     if let Some((k, _)) = karts.iter().find(|k| k.1) {
         let hit = |m: &str| match m {
             "drift" => k.drift_dir != 0. && k.tier() >= 1 && k.drift_charge > 1.,
+            "tier" => k.drift_dir != 0. && k.tier() >= 2 && k.drift_charge > TIERS[1] + 0.2,
             "air" => k.air > 0.25,
             "hit" => k.spin_t > 0. && k.spin_t < 0.9,
             "slow" => k.slow_t > 0. && k.slow_t < 3.3,
