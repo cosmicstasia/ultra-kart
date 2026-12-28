@@ -225,9 +225,54 @@ def fix(o):
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1.5e-4)
     bmesh.ops.dissolve_degenerate(bm, edges=bm.edges, dist=1e-5)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    # Hollow rings can come out backwards: a closed shape has to hold a positive volume
+    if all(len(e.link_faces) == 2 for e in bm.edges) and bm.calc_volume(signed=True) < 0:
+        bmesh.ops.reverse_faces(bm, faces=bm.faces)
+    bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
     bm.to_mesh(o.data)
     bm.free()
     return o
+
+
+def curvy(prof, n=5):
+    """Round off a lathe profile."""
+    return [(max(p[0], 0.001), p[1]) for p in spline([(r, h, 0) for r, h in prof], n)]
+
+
+def behind(obs, front, back, low=-99.0, high=99.0):
+    """Give a building a back: copies of the flat things on its front wall (at z = front), turned round
+    onto the wall at z = back. Only things between the heights low and high count."""
+    out = []
+    for o in obs:
+        z = [(Ci @ v.co) for v in o.data.vertices]
+        z0, z1, y = min(p.z for p in z), max(p.z for p in z), sum(p.y for p in z) / len(z)
+        if z1 - z0 < 0.36 and front - 0.32 < (z0 + z1) / 2 < front + 0.05 and low < y < high:
+            n = copy(o)
+            n.data.transform(Matrix.Diagonal((-1, -1, 1, 1)))
+            n.data.transform(Matrix.Translation((0, -(front + back), 0)))
+            out.append(n)
+    return out
+
+
+def land(obs, c, d):
+    """Where a line towards c from far out along d first meets one of the objects, or None."""
+    c, d, best = V(c), V(d).normalized(), None
+    for o in obs:
+        ok, p, *_ = o.ray_cast(C @ (c + d * 20), C @ -d)
+        if ok and (best is None or (Ci @ p - c).dot(d) > (best - c).dot(d)):
+            best = Ci @ p
+    return best
+
+
+def flame(c, w, h, cols, name='flame'):
+    """Tongues of fire, one inside another, standing on c."""
+    out = []
+    for k, col in enumerate(cols):
+        t = 1 - 0.27 * k
+        prof = [(w * t * math.sin(math.pi * u ** 0.62) ** 0.9 * (1 - 0.35 * u) + 0.001, h * (t * u + 0.02 * k)) for u in [i / 12 for i in range(13)]]
+        o = lathe(prof, M(f'{name}{k}', col, 0.4, 0, 4 + k), 'y', 18, V(c) + V((0, 0, -0.16 * w * k)), deg=80)
+        out.append(deform(o, lambda p: p + V((0.16 * w * math.sin((p.y - c[1]) / h * 5 + k), 0, 0)) * smooth(0, 1, (p.y - c[1]) / h)))
+    return out
 
 
 def torus(c, R, r, m, r_=None, seg=28, sides=10, squash=1.0):
@@ -354,10 +399,41 @@ def both(f):
     return r
 
 
+def tidy(o):
+    """Clear up after cuts: slivers with no area, and faces lying exactly on top of one another."""
+    bm = bmesh.new(); bm.from_mesh(o.data)
+    size = max(o.dimensions) or 1
+    bad = [e for f in bm.faces if f.calc_area() < 1e-9 * size * size for e in f.edges]
+    if bad:
+        bmesh.ops.dissolve_degenerate(bm, dist=2e-5 * size, edges=list(set(bad)))
+    twins = []
+    for fine in (1e4, 2e4):
+        seen, same = {}, []
+        for f in bm.faces:
+            c = f.calc_center_median() / size * fine
+            key = (round(c.x), round(c.y), round(c.z), round(f.calc_area() / size ** 2 * 1e6))
+            if key in seen and f.normal.dot(seen[key][0]) > 0.9 and f.material_index != seen[key][1]:
+                same.append(f)
+            else:
+                seen[key] = f.normal.copy(), f.material_index
+        if same:
+            bmesh.ops.delete(bm, geom=same, context='FACES')
+        twins += same
+    if bad or twins:
+        bm.to_mesh(o.data)
+    bm.free()
+
+
 def group(name, obs, pivot=(0, 0, 0), at=None):
     """Finish a model: one object called `name` with its origin at `pivot`."""
     o = join([x for x in obs if x])
     o.name = o.data.name = name
+    # Parts joined in without the colour attribute read as nothing at all
+    a = o.data.attributes.get('Col')
+    for d in a.data if a else ():
+        if d.color[3] < 0.02:
+            d.color = (1, 1, 1, 1)
+    tidy(o)
     piv = C @ V(pivot)
     o.data.transform(Matrix.Translation(-piv))
     o.location = piv if at is None else C @ V(at)

@@ -847,7 +847,7 @@ mod tests {
         let mut s = Settings { racers: [7, 1, 2, 3], track: 4, res: 2, labels: 3, rumble: false, ..default() };
         s.best[4] = 61.25;
         s.trophies[1][2] = 3;
-        s.builds[7] = Build([3, 2, 1, 23, 9, 4, 6]);
+        s.builds[7] = Build([13, 2, 1, 4, 9, 42, 36, 23, 9, 30, 4, 16]);
         let r = Settings::parse(&s.text());
         assert_eq!(r.text(), s.text());
         // Files from version 0.1, and damaged ones

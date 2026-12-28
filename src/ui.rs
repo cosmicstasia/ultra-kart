@@ -68,6 +68,11 @@ pub struct View(usize);
 pub struct Swatch(usize);
 #[derive(Component)]
 pub struct Palette;
+/// The moving part of the garage's scroll bar.
+#[derive(Component)]
+pub struct Thumb;
+/// Rows of the garage on view at once.
+const SHOWN: usize = 7;
 #[derive(Component)]
 pub struct Chip(usize);
 #[derive(Component)]
@@ -117,6 +122,8 @@ pub struct MenuSel {
     pause: usize,
     /// The player whose racer is in the showroom and garage.
     pub focus: usize,
+    /// First row of the garage on view.
+    top: usize,
     ready: [bool; MAX_PLAYERS],
     /// Choosing a cup rather than one race.
     grand_prix: bool,
@@ -125,6 +132,13 @@ pub struct MenuSel {
     sheet: usize,
     /// Frames since the race was asked for, while the loading card is up.
     start: Option<u32>,
+}
+
+impl MenuSel {
+    /// Whether the garage is open at this slot.
+    pub fn shows(&self, slot: usize) -> bool {
+        self.page == Page::Garage && self.row == slot
+    }
 }
 
 const INK: Color = Color::srgb(0.055, 0.065, 0.12);
@@ -464,11 +478,14 @@ fn build_page(c: &mut Commands, a: &UiArt, page: Page) {
                 head(p, "GARAGE");
                 p.spawn(column(118., 480.)).with_children(|p| {
                     for (i, (n, _)) in SLOTS.iter().enumerate() {
-                        row(p, a, i, n, i == PAINT || i == TRIM);
+                        row(p, a, i, n, [PAINT, TRIM, RIMS, GLOW].contains(&i));
                     }
                     p.spawn((Txt::Best, txt(a, "", 22., SOFT), Node { margin: UiRect::new(px(4), px(0), px(12), px(0)), ..default() }));
                 });
-                p.spawn((Palette, Visibility::Hidden, Node { left: px(52), top: px(560), width: px(480), flex_wrap: FlexWrap::Wrap, column_gap: px(6), row_gap: px(8), ..abs() })).with_children(|p| {
+                // How far down the list this is
+                p.spawn((Node { left: px(36), top: px(118), width: px(6), height: px(59. * SHOWN as f32 - 7.), border_radius: BorderRadius::MAX, ..abs() }, BackgroundColor(FAINT)))
+                    .with_child((Thumb, Node { width: percent(100), height: percent(100. * SHOWN as f32 / SLOTS.len() as f32), border_radius: BorderRadius::MAX, ..abs() }, BackgroundColor(HOT)));
+                p.spawn((Palette, Visibility::Hidden, Node { left: px(52), top: px(542), width: px(480), flex_wrap: FlexWrap::Wrap, column_gap: px(6), row_gap: px(8), ..abs() })).with_children(|p| {
                     for (i, (_, h)) in COLOURS.iter().enumerate() {
                         p.spawn((
                             Swatch(i),
@@ -711,6 +728,7 @@ pub fn menu(
         }
         Page::Garage => {
             sel.row = cyc(sel.row, y, SLOTS.len());
+            sel.top = sel.top.clamp((sel.row + 1).saturating_sub(SHOWN), sel.row);
             let by = if x != 0 { x } else { ctl.ok as i32 };
             let (r, row) = (set.racers[sel.focus], sel.row);
             if by != 0 {
@@ -838,6 +856,25 @@ fn set_text(t: &mut Mut<Text>, v: impl AsRef<str> + Into<String>) {
     }
 }
 
+/// Show only the garage rows near the chosen one.
+pub fn scroll(sel: Res<MenuSel>, mut rows: Query<(&Row, &mut Node), Without<Thumb>>, mut thumb: Query<&mut Node, With<Thumb>>) {
+    if sel.page != Page::Garage {
+        return;
+    }
+    for (r, mut n) in &mut rows {
+        let want = if (sel.top..sel.top + SHOWN).contains(&r.0) { Display::Flex } else { Display::None };
+        if n.display != want {
+            n.display = want;
+        }
+    }
+    for mut n in &mut thumb {
+        let want = percent(100. * sel.top as f32 / SLOTS.len() as f32);
+        if n.top != want {
+            n.top = want;
+        }
+    }
+}
+
 /// Bring the menu's words, bars and highlights up to date.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn menu_show(
@@ -894,14 +931,14 @@ pub fn menu_show(
     }
     let b = set.build(sel.focus);
     for (i, mut c) in &mut chips {
-        put(&mut c, BackgroundColor(rgb(COLOURS[b.0[i.0] as usize].1)));
+        put(&mut c, BackgroundColor(b.colour(i.0).map_or(Color::NONE, rgb)));
     }
-    let colour = page == Page::Garage && (row == PAINT || row == TRIM);
+    let colour = page == Page::Garage && [PAINT, TRIM, RIMS, GLOW].contains(&row);
     for mut v in &mut palette {
         put(&mut v, if colour { Visibility::Inherited } else { Visibility::Hidden });
     }
     for (i, mut c) in &mut swatches {
-        put(&mut c, BorderColor::all(if colour && b.0[row] as usize == i.0 { Color::WHITE } else { Color::NONE }));
+        put(&mut c, BorderColor::all(if colour && b.swatch(row) == Some(i.0) { Color::WHITE } else { Color::NONE }));
     }
     let who = set.racers[sel.focus];
     let r = &RACERS[who];
@@ -914,7 +951,7 @@ pub fn menu_show(
                 }
                 let v = match (page, i) {
                     (Page::Cup, _) => DIFFICULTY[set.difficulty].0.into(),
-                    (Page::Garage, i) => b.describe(*i).0.to_string(),
+                    (Page::Garage, i) => b.describe(*i).0,
                     (Page::Track, 1) => DIFFICULTY[set.difficulty].0.into(),
                     (Page::Track, _) => set.laps.to_string(),
                     (_, 0) => QUALITY[set.quality].into(),
@@ -967,7 +1004,7 @@ pub fn menu_show(
                 },
             ),
             (Txt::Blurb, _) => set_text(&mut s, r.blurb),
-            (Txt::Best, Page::Garage) => set_text(&mut s, if colour { "" } else { b.describe(row).1 }),
+            (Txt::Best, Page::Garage) => set_text(&mut s, b.describe(row).1),
             (Txt::Best, _) => {
                 let b = set.best[set.track];
                 set_text(&mut s, if b > 0. { format!("Best average lap  {}", clock(b)) } else { "No best time yet".into() });

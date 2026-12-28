@@ -7,6 +7,8 @@ struct Shape {
     near: Handle<Mesh>,
     far: Option<Handle<Mesh>>,
     pivot: Vec3,
+    /// For markers: which way a number put there faces, and how big it is.
+    face: (Quat, f32),
 }
 #[derive(Resource)]
 pub struct KartArt {
@@ -15,6 +17,42 @@ pub struct KartArt {
     aura: Handle<StandardMaterial>,
     ball: Handle<Mesh>,
     glass: Handle<StandardMaterial>,
+    /// A pool of light for under a kart, and a lamp of each colour to light it with.
+    pool: Handle<Mesh>,
+    lamps: Vec<Handle<StandardMaterial>>,
+}
+/// Read a marker triangle: its first corner points along X, and lies a hundredth of the size away.
+fn facing(m: &crate::geom::Mb) -> (Quat, f32) {
+    let [a, b, c] = match m.idx[..] {
+        [a, b, c] => [a, b, c].map(|i| Vec3::from(m.pos[i as usize])),
+        _ => return (Quat::IDENTITY, 0.),
+    };
+    let (x, z) = (a.normalize_or(Vec3::X), -(b - a).cross(c - a).normalize_or(Vec3::Y));
+    (Quat::from_mat3(&Mat3::from_cols(x, z.cross(x), z)), a.length() * 100.)
+}
+fn pool() -> Mesh {
+    let (n, mut pos, mut col) = (40u32, vec![[0f32, 0., 0.]], vec![[1f32; 4]]);
+    for (r, k) in [(0.55, 0.85), (0.8, 0.3), (1., 0.)] {
+        for i in 0..n {
+            let a = i as f32 / n as f32 * TAU;
+            pos.push([a.cos() * r, 0., a.sin() * r]);
+            col.push([k, k, k, 1.]);
+        }
+    }
+    let mut idx = vec![];
+    for i in 0..n {
+        let j = (i + 1) % n;
+        idx.extend([0, 1 + j, 1 + i]);
+        for k in [0, n] {
+            let (a, b) = (1 + k + i, 1 + k + j);
+            idx.extend([a, b, a + n, b, b + n, a + n]);
+        }
+    }
+    Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0f32, 1., 0.]; pos.len()])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, pos)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, col)
+        .with_inserted_indices(bevy::mesh::Indices::U32(idx))
 }
 
 pub fn setup(mut c: Commands, mut me: ResMut<Assets<Mesh>>, mut ma: ResMut<Assets<StandardMaterial>>) {
@@ -27,7 +65,7 @@ pub fn setup(mut c: Commands, mut me: ResMut<Assets<Mesh>>, mut ma: ResMut<Asset
         .map(|(k, (m, pivot))| {
             let far = format!("{k}.far");
             let far = p.has(&far).then(|| me.add(p.get(&far).0.clone().packed()));
-            (k.clone(), Shape { near: me.add(m.clone().packed()), far, pivot: *pivot })
+            (k.clone(), Shape { near: me.add(m.clone().packed()), far, pivot: *pivot, face: facing(m) })
         })
         .collect();
     c.insert_resource(KartArt {
@@ -42,6 +80,8 @@ pub fn setup(mut c: Commands, mut me: ResMut<Assets<Mesh>>, mut ma: ResMut<Asset
         }),
         aura: ma.add(StandardMaterial { base_color: Color::srgba(1., 0.8, 0.2, 0.3), unlit: true, alpha_mode: AlphaMode::Add, ..default() }),
         glass: ma.add(StandardMaterial { base_color: Color::srgba(0.72, 0.95, 1., 0.03), perceptual_roughness: 0.02, reflectance: 1., alpha_mode: AlphaMode::Blend, ..default() }),
+        pool: me.add(pool()),
+        lamps: COLOURS.iter().map(|(_, h)| ma.add(StandardMaterial { base_color: rgb(*h), unlit: true, alpha_mode: AlphaMode::Add, depth_bias: 40., cull_mode: None, ..default() })).collect(),
         ball: me.add(Sphere::new(1.).mesh().uv(32, 18)),
     });
 }
@@ -92,6 +132,8 @@ pub struct KartVis {
     shield: Entity,
     aura: Entity,
     glider: Entity,
+    topper: Option<Entity>,
+    axles: [(f32, f32, f32); 4],
     /// How far the wing has opened, and how fast it is opening.
     open: Vec2,
     is_far: bool,
@@ -108,7 +150,7 @@ pub struct KartVis {
     spin: f32,
     look: f32,
     last_v: Vec3,
-    floppy: [Floppy; 2],
+    floppy: [Floppy; 3],
     grip: [Vec3; 2],
 }
 
@@ -120,7 +162,7 @@ const TILT: f32 = -0.663;
 pub fn paint(kit: &Kit, mats: &mut Assets<ModelMaterial>, k: &Kart) {
     let b = &k.build;
     let v = |h: u32| Vec4::from_array(hex(h));
-    let livery = Livery { paint: v(b.paint()), trim: v(b.trim()), style: Vec4::new(b.0[PATTERN] as f32, b.0[FINISH] as f32, 0., 0.) };
+    let livery = Livery { paint: v(b.paint()), trim: v(b.trim()), rims: b.colour(RIMS).map_or(Vec4::new(0.85, 0.87, 0.9, 1.), |c| v(c).with_w(0.)), style: Vec4::new(b.0[PATTERN] as f32, b.0[FINISH] as f32, 0., 0.) };
     for h in [&kit.kart, &kit.ghost] {
         if let Some(mut m) = mats.get_mut(h) {
             m.extension.liveries[k.slot] = livery;
@@ -148,7 +190,29 @@ pub fn dress(c: &mut Commands, art: &KartArt, kit: &Kit, mats: &mut Assets<Model
     let pivot = |n: &str| art.shapes[n].pivot;
     let chassis = c.spawn((Transform::IDENTITY, Visibility::Inherited, ChildOf(root))).id();
     let body = put(c, b.body().model, chassis, default(), true);
-    put(c, b.wing().model, body, default(), true);
+    if !b.wing().model.is_empty() {
+        put(c, b.wing().model, body, default(), true);
+    }
+    let own = b.body().model.trim_start_matches("body.");
+    // Race number: one digit fills its plate, two share it
+    let n = b.0[NUMBER];
+    let spot = art.shapes.get(&format!("spot.{own}"));
+    if let Some(s) = spot.filter(|_| n > 0) {
+        put(c, &format!("plate.{own}"), body, default(), false);
+        let (turn, size) = s.face;
+        let two = n > 9;
+        let k = size * if two { 5.0 } else { 6.2 };
+        for (d, x) in [(n / 10, 0.072), (n % 10, if two { -0.072 } else { 0. })] {
+            if x <= 0. || two {
+                put(c, &format!("digit.{d}"), body, Transform::from_translation(s.pivot + turn * Vec3::X * x * k).with_rotation(turn).with_scale(Vec3::splat(k)), false);
+            }
+        }
+    }
+    let top = TOPPERS[b.0[TOPPER] as usize].1;
+    let topper = (!top.is_empty()).then(|| put(c, top, body, at(pivot(&format!("mast.{own}"))), false));
+    if let Some(i) = b.swatch(GLOW) {
+        c.spawn((Mesh3d(art.pool.clone()), MeshMaterial3d(art.lamps[i].clone()), Transform::from_xyz(0., 0.05, 0.).with_scale(Vec3::new(1.55, 1., 2.05)), NotShadowCaster, ChildOf(chassis)));
+    }
     let torso = format!("{id}.torso");
     put(c, &torso, body, at(pivot(&torso)), true);
     let wheel = put(c, "steering", body, at(WHEEL), false);
@@ -173,8 +237,9 @@ pub fn dress(c: &mut Commands, art: &KartArt, kit: &Kit, mats: &mut Assets<Model
     let tail = art.shapes.contains_key(&n).then(|| put(c, &n, body, at(pivot(&n)), true));
     let arms = [0, 1].map(|_| put(c, &format!("{id}.arm"), body, default(), false));
     let hands = [0, 1].map(|_| put(c, &format!("{id}.hand"), body, default(), false));
-    let tyres = WHEELS.map(|(x, z, r)| put(c, b.wheels().model, chassis, Transform::from_xyz(x, r, z).with_scale(Vec3::splat(r)), true));
-    let glider = put(c, "glider", chassis, Transform::from_scale(Vec3::splat(0.01)), true);
+    let axles = b.axles();
+    let tyres = axles.map(|(x, z, r)| put(c, b.wheels().model, chassis, Transform::from_xyz(x, r, z).with_scale(Vec3::splat(r)), true));
+    let glider = put(c, GLIDERS[b.0[GLIDER] as usize].1, chassis, Transform::from_scale(Vec3::splat(0.01)), true);
     c.entity(glider).insert(Visibility::Hidden);
     let mut bubble = |m: &Handle<StandardMaterial>, s: f32| {
         c.spawn((
@@ -211,6 +276,8 @@ pub fn dress(c: &mut Commands, art: &KartArt, kit: &Kit, mats: &mut Assets<Model
         shield,
         aura,
         glider,
+        topper,
+        axles,
         open: Vec2::ZERO,
         is_far: false,
         is_ghost: false,
@@ -236,7 +303,7 @@ type Parts<'a> = (&'a mut Transform, &'a mut Visibility, Option<&'a mut Mesh3d>,
 pub fn animate(
     time: Res<Time>,
     screen: Res<State<Screen>>,
-    set: Res<Settings>,
+    (set, sel): (Res<Settings>, Res<crate::ui::MenuSel>),
     t: Res<Track>,
     art: Res<KartArt>,
     kit: Res<Kit>,
@@ -333,7 +400,8 @@ pub fn animate(
         }
 
         // The wing springs open, and folds away on landing
-        v.open.y += ((k.glide as i32 as f32 - v.open.x) * 190. - v.open.y * 15.) * dt;
+        let fly = k.glide || (*screen.get() == Screen::Menu && sel.shows(GLIDER));
+        v.open.y += ((fly as i32 as f32 - v.open.x) * 190. - v.open.y * 15.) * dt;
         v.open.x = (v.open.x + v.open.y * dt).clamp(0., 1.25);
         if let Ok((mut g, mut vis, ..)) = parts.get_mut(v.glider) {
             let o = v.open.x;
@@ -359,7 +427,7 @@ pub fn animate(
         v.spin = (v.spin - k.speed * dt).rem_euclid(TAU * 90.);
         for (i, e) in v.tyres.iter().enumerate() {
             if let Ok((mut w, ..)) = parts.get_mut(*e) {
-                let (x, z, r) = WHEELS[i];
+                let (x, z, r) = v.axles[i];
                 let steer = if i < 2 { -k.steer * 0.42 - v.slide * 0.8 } else { 0. };
                 // Hubs face outwards, so the left pair is turned round and rolls backwards
                 let flip = if x < 0. { PI } else { 0. };
@@ -471,6 +539,11 @@ pub fn animate(
         let push = Vec2::new(felt.z * 0.9 + felt.y * 0.5 - k.speed * 0.55, -felt.x * 0.7) * 0.5;
         v.floppy[0].step(push, 130., dt);
         v.floppy[1].step(push * 0.8 + Vec2::new(0., (now * 3.1 + k.slot as f32).sin() * 9.), 60., dt);
+        v.floppy[2].step(push * 0.7 + Vec2::new((now * 5.3 + k.slot as f32).sin(), (now * 4.1).sin()) * 3., 90., dt);
+        if let Some(Ok((mut e, ..))) = v.topper.map(|e| parts.get_mut(e)) {
+            let f = v.floppy[2].a;
+            e.rotation = Quat::from_euler(EulerRot::XYZ, (-f.x * 0.8).clamp(-0.7, 0.7), 0., f.y * 0.8);
+        }
         for (i, e) in v.ears.iter().enumerate() {
             if let Some(Ok((mut e, ..))) = e.map(|e| parts.get_mut(e)) {
                 let f = v.floppy[0].a;

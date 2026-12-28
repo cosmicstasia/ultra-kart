@@ -295,6 +295,8 @@ pub fn camera(
             let want = match sel.page {
                 Page::Title => Vec4::new(5.4, 1.5, 1.45, 0.12),
                 Page::Racer => Vec4::new(5.5, 1.5, 1.65, -0.35),
+                // Back and up, to fit an open glider in
+                Page::Garage if sel.shows(crate::racers::GLIDER) => Vec4::new(8.6, 2.0, 2.3, 0.15),
                 Page::Garage => Vec4::new(5.2, 1.5, 1.4, -0.35),
                 Page::Track | Page::Cup | Page::Join => Vec4::new(8.5, 3.4, 0., -0.4),
                 Page::Options | Page::Credits => Vec4::new(6.4, 2., 2.2, 0.3),

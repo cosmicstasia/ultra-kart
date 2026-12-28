@@ -73,7 +73,7 @@ fn look(from0: vec3<f32>, d: vec3<f32>, away: f32) -> vec4<f32> {
             c += thing.colours[i].rgb * w;
             lit += thing.colours[i].rgb * w * thing.colours[i].a * 0.5;
         }
-    } else if finish == 3u {
+    } else if finish == 9u {
         lit = c * 8.0;
         c = vec3(0.0);
     } else if finish > 0u {

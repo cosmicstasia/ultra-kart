@@ -48,7 +48,9 @@ def eyes(x, y, z, r, iris, yaw=16, tall=1.22, lash=None, lid=None, pupil=0.5, br
             arc = [at(r * 1.04 * math.cos(a), r * tall * math.sin(a) * 1.03, -r * 0.14 - r * 0.2 * math.sin(a)) for a in (0.15, 0.7, 1.3, 1.9, 2.5, 2.95)]
             e.append(tube(arc, [r * 0.08, r * 0.13, r * 0.14, r * 0.13, r * 0.1, r * 0.03], lash, 8, 3))
         if brow:
-            rig('brows', [tube([at(-r * 0.75, r * (1.65 - browtilt), -r * 0.35), at(0.05 * r, r * 1.9, -r * 0.5), at(r * 0.95, r * (1.6 + browtilt), -r * 0.2)],
+            # On the sides of a narrow head the outer end would hang in the air
+            wide = 0.95 - 0.02 * max(0, yaw - 20)
+            rig('brows', [tube([at(-r * 0.75, r * (1.65 - browtilt), -r * 0.35), at(0.05 * r, r * 1.9, -r * 0.5), at(r * wide, r * (1.6 + browtilt), -r * 0.2)],
                           [r * 0.1, r * 0.2, r * 0.07], brow, 10, 4, flat=0.7)])
         if lid:
             l.append(ell(o + q @ V((0, 0, -r * 0.03)), (r * 1.07, r * tall * 1.05, r * 0.74), lid, q, 20))

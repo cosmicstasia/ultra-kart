@@ -15,4 +15,5 @@ run="blender -b -t 4 --factory-startup --python-exit-code 1"
   for n in common rocks machines coast canyon neon frost jungle items cups; do echo "$run -P props.py -- $n"; done
   for n in foundry sunken haunted volcano meadow candy space sakura desert sky circuit western metro polar swamp; do echo "$run -P worlds.py -- $n"; done
 } | xargs -P 6 -d '\n' -I{} sh -c '{} > /dev/null'
+./audit.sh
 ./export.sh

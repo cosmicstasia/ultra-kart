@@ -135,6 +135,7 @@ fn extract(
         } else if let Some(p) = model.zip(tag).and_then(|(m, t)| models.get(&m.0)?.extension.liveries.get(t.value as usize)) {
             thing.colours[0] = p.paint;
             thing.colours[1] = p.trim;
+            thing.colours[2] = p.rims;
         }
         s.list.push((mesh.0.id(), row, thing));
     }
@@ -168,7 +169,7 @@ fn records(m: &Mesh, idx: &[u32]) -> Option<Vec<[u32; 2]>> {
         let n = (Vec3::from(pos[b]) - Vec3::from(pos[a])).cross(Vec3::from(pos[c]) - Vec3::from(pos[a])).normalize_or(Vec3::Y);
         let mean: [f32; 4] = std::array::from_fn(|i| (col[a][i] + col[b][i] + col[c][i]) / 3.);
         let code = uv[a][1];
-        let (finish, bright) = if code >= GLOW - 50. { (3, uv[a][0] * 12. / 8.) } else if code > 115. { (2, 1.) } else if code > 105. { (1, 1.) } else { (0, 1.) };
+        let (finish, bright) = if code >= GLOW - 50. { (9, uv[a][0] * 12. / 8.) } else if code > 125. { (3, 1.) } else if code > 115. { (2, 1.) } else if code > 105. { (1, 1.) } else { (0, 1.) };
         let rgb = [mean[0] * bright, mean[1] * bright, mean[2] * bright].map(byte);
         [
             rgb[0] | rgb[1] << 8 | rgb[2] << 16 | byte(mean[3]) << 24,

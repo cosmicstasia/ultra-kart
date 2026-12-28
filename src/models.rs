@@ -76,6 +76,7 @@ mod tests {
     use super::*;
     const PAINT: f32 = 110.;
     const TRIM: f32 = 120.;
+    const RIM: f32 = 130.;
     #[test]
     fn every_pack_loads() {
         for (n, _) in PACKS {
@@ -83,7 +84,7 @@ mod tests {
             for (k, (m, _)) in p.iter() {
                 assert!(m.idx.len() % 3 == 0 && m.idx.iter().all(|i| (*i as usize) < m.pos.len()), "{k}");
                 assert!(m.pos.iter().flatten().all(|v| v.is_finite() && v.abs() < 200.), "{k}");
-                assert!(m.uv.iter().all(|u| u[1] <= 100. || [PAINT, TRIM, GLOW].contains(&u[1])), "{k} finish codes");
+                assert!(m.uv.iter().all(|u| u[1] <= 100. || [PAINT, TRIM, RIM, GLOW].contains(&u[1])), "{k} finish codes");
             }
         }
     }

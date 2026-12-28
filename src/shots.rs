@@ -1,6 +1,6 @@
 //! Development harness: plays the game with no window and saves screenshots.
 //!
-//! `ultra-kart --shots OUT_DIR --at 0.5,6,12 [--menu] [--track N] [--racer N] [--build 0,0,0,0,0,0,0]
+//! `ultra-kart --shots OUT_DIR --at 0.5,6,12 [--menu] [--track N] [--racer N] [--build 0,0,0,0,0,0,0,0,0,0,0,0]
 //! [--quality N] [--res N] [--laps N] [--labels N] [--give ITEM] [--keys TIME:KEY,...] [--moments NAME,...]
 //! [--players N] [--side] [--assist] [--short] [--live] [--watch] [--clean] [--zoom N]`
 use crate::{kart::TIERS, race::*, racers::*, track::TRACKS};

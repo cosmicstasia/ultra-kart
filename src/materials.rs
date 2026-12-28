@@ -191,6 +191,9 @@ fn signed_f16(v: f32) -> u16 {
 pub struct Livery {
     pub paint: Vec4,
     pub trim: Vec4,
+    /// Wheel colour, and 1 if they are bare chrome instead.
+    pub rims: Vec4,
+    /// Pattern and finish.
     pub style: Vec4,
 }
 #[derive(Asset, TypePath, AsBindGroup, Clone, Default)]

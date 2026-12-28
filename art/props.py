@@ -146,8 +146,8 @@ def common():
             fan += [tube([o + V((0, 0.42, 0.2 * s)), o + V((-0.12, 0.85 if up else 0.2, 0.33 * s))], 0.055, sm if not up else hm, 5, 1, cap=False) for s in (-1, 1)]
             ph = 0.05 + 0.10 * R.random()
             parts += [sway(join(fan), lambda q: ph)]
-    parts += [tube([(6.6, -1, z), (6.6, 7.4, z)], 0.14, wd, 10) for z in (-9.8, -3.3, 3.3, 9.8)]
-    parts += [tube([(6.6, 7.3, z), (3.0, 7.75, z), (-0.8, 7.35, z)], 0.10, wd, 8) for z in (-9.8, -3.3, 3.3, 9.8)]
+    parts += [tube([(5.95, -1, z), (5.95, 7.4, z)], 0.14, wd, 10) for z in (-9.8, -3.3, 3.3, 9.8)]
+    parts += [tube([(6.6, 7.3, z), (5.95, 7.4, z), (3.0, 7.75, z), (-0.8, 7.35, z)], 0.10, wd, 8) for z in (-9.8, -3.3, 3.3, 9.8)]
     n = 14
     vs = [(-1.0 + 7.8 * i / 6, 7.45 + 0.42 * math.sin(math.pi * i / 6) + h, -10.6 + 21.2 * j / n) for h in (0, 0.12) for i in range(7) for j in range(n + 1)]
     q = 7 * (n + 1)
@@ -295,7 +295,7 @@ def coast():
     for k in range(16):
         a, e = rr(0, TAU), rr(0.25, 1.2)
         d = V((math.cos(a) * math.cos(e), math.sin(e), math.sin(a) * math.cos(e)))
-        c = V((0, 0.5, 0)) + V((d.x * 1.15, d.y * 0.78, d.z * 0.85))
+        c = land(parts[:3], (0, 0.4, 0), d)
         parts += [ell(c + V((0.07 * math.cos(j * 1.256), 0, 0.07 * math.sin(j * 1.256))), (0.075, 0.03, 0.075), M('hibiscus', 0xFF4F7B, 0.6), None, 6) for j in range(5)] + [ell(c + V((0, 0.03, 0)), 0.035, M('pollen', 0xFFC21A, 0.6), None, 6)]
     G('bush', parts, far=0.3)
     for k, col in enumerate((0xE94F37, 0x2B9EB3, 0xFCAB10)):
@@ -337,7 +337,7 @@ def coast():
     lw, lr = M('stucco', 0xF7F3EA, 0.8), M('light red', 0xD93A2B, 0.6)
     t = lathe([(2.6, -4), (2.6, 0), (2.35, 0.6)] + [(2.3 - 0.7 * y / 12.4, 0.6 + y) for y in (0.9, 0.95, 3.2, 3.25, 5.5, 5.55, 7.8, 7.85, 10.1, 10.15)] + [(1.6, 13), (1.6, 13.3), (2.3, 13.6), (2.3, 13.9), (0.001, 13.9)], lw, 'y', 40)
     tint(t, lambda p, n, c: lin(0xD93A2B) if any(a < p.y < b for a, b in ((1.52, 3.82), (6.12, 8.42), (10.72, 12.99))) else c)
-    parts = [t, lathe([(1.05, 13.9), (1.05, 15.8)], glass_(), 'y', 24), ell((0, 14.9, 0), 0.62, lamp_glow('beacon', 0xFFE9A8, 8), None, 18), lathe([(1.45, 15.8), (1.3, 16.1), (0.5, 17.1), (0.1, 17.4), (0.06, 18.6), (0.001, 18.6)], lr, 'y', 32), torus((0, 14.7, 0), 2.2, 0.05, lr, None, 40, 6)]
+    parts = [t, lathe([(1.05, 13.9), (1.05, 15.8)], glass_(), 'y', 24), ell((0, 14.9, 0), 0.62, lamp_glow('beacon', 0xFFE9A8, 8), None, 18), tube([(0, 13.8, 0), (0, 14.5, 0)], 0.22, dark(), 12), lathe([(0.001, 15.78), (1.45, 15.8), (1.3, 16.1), (0.5, 17.1), (0.1, 17.4), (0.06, 18.6), (0.001, 18.6)], lr, 'y', 32), torus((0, 14.7, 0), 2.2, 0.05, lr, None, 40, 6)]
     parts += [tube([(2.2 * math.cos(a), 13.9, 2.2 * math.sin(a)), (2.2 * math.cos(a), 14.7, 2.2 * math.sin(a))], 0.035, lr, 5, cap=False) for a in [TAU * k / 16 for k in range(16)]]
     parts += [box((0, 0.95, -2.45), (0.55, 1.0, 0.25), wood, 0.1, None, 3)] + [box((0, 3.6 + 3.2 * k, -2.18 + 0.24 * k), (0.28, 0.42, 0.2), glass_(), 0.12, None, 3) for k in range(3)]
     G('lighthouse', parts, far=0.3, ao=2.5)
@@ -351,8 +351,9 @@ def coast():
             for y in (0.5, 3.0):
                 parts += [box((x, y, -2.62), (0.62, 0.68, 0.06), tm_, 0.03), box((x, y, -2.67), (0.48, 0.54, 0.05), glass_(), 0.01), box((x, y, -2.71), (0.03, 0.54, 0.04), tm_, 0)]
                 parts += both(lambda s: box((x + 0.86 * s, y, -2.64), (0.2, 0.68, 0.05), rf, 0.03))
-        parts += [box((0, 0.0, -2.62), (0.62, 1.2, 0.08), rf, 0.05), ell((0.35, 0, -2.74), 0.06, M('gold', 0xF7C948, 0.2, 1.0), None, 8), box((0, 1.65, -3.5), (3.3, 0.07, 1.0), rf, 0.03, rot(10, 0, 0))]
+        parts += [box((0, 0.0, -2.62), (0.62, 1.2, 0.08), rf, 0.05), ell((0.35, 0, -2.74), 0.06, M('gold', 0xF7C948, 0.2, 1.0), None, 8), box((0, 1.65, -3.5), (3.3, 0.07, 1.0), rf, 0.03, rot(-10, 0, 0))]
         parts += [tube([(x, -1.2, -4.3), (x, 1.5, -4.3)], 0.08, tm_, 8) for x in (-3, -1, 1, 3)] + [box((0, -1.25, -3.6), (3.4, 0.08, 1.0), wood, 0.02), box((1.9, 6.0, 0.8), (0.35, 0.9, 0.35), M('plinth', 0xC9BBA0, 0.9), 0.05)]
+        parts += behind(parts, -2.6, 2.6, 0.2)
         G(f'house{k}', parts, far=0.35, ao=1.8)
     # Ferris wheel: frame and rotor
     cw = M('wheel white', 0xF4F6FA, 0.4)
@@ -378,7 +379,8 @@ def coast():
     parts += [ell((1.55 * math.cos(a), 0.72, 1.55 * math.sin(a)), (0.45, 0.35, 0.45), M('foliage', 0xFFFFFF, 0.85), None, 10) for a in [TAU * k / 9 for k in range(9)]]
     for o in parts[2:]:
         tint(o, lambda p, n, c: lin(0x4FA544))
-    parts += [ell((1.5 * math.cos(a) + rr(-0.2, 0.2), 1.05, 1.5 * math.sin(a) + rr(-0.2, 0.2)), 0.12, M(f'bloom{k % 3}', (0xFF4F7B, 0xFFD23F, 0xFFFFFF)[k % 3], 0.6), None, 8) for k, a in enumerate([TAU * k / 18 for k in range(18)])]
+    leaves = parts[2:]
+    parts += [ell(land(leaves, (1.55 * math.cos(a), 0.72, 1.55 * math.sin(a)), (rr(-0.6, 0.6), 1, rr(-0.6, 0.6))), 0.12, M(f'bloom{k % 3}', (0xFF4F7B, 0xFFD23F, 0xFFFFFF)[k % 3], 0.6), None, 8) for k, a in enumerate([TAU * (k // 3) / 9 for k in range(27)])]
     parts += [tube([(0.45 * math.cos(a), 3.1, 0.45 * math.sin(a)), (0.75 * math.cos(a), 3.2, 0.75 * math.sin(a)), (0.95 * math.cos(a), 2.35, 0.95 * math.sin(a))], 0.05, M('water jet', 0xBFEFFF, 0.1), 6, 4) for a in [TAU * k / 8 for k in range(8)]]
     G('block', parts, ao=1.2)
     crab()
@@ -410,7 +412,7 @@ def awning(c, w, d, a, b, n=8, drop=0.55):
     for k in range(n):
         x0 = c[0] - w / 2 + w * k / n
         q = w / n
-        o = box((x0 + q / 2, c[1] - drop / 2, c[2] - d / 2), (q / 2, 0.03, math.hypot(d, drop) / 2), (a, b)[k % 2], 0.01, rot(math.degrees(math.atan2(drop, d)), 0, 0))
+        o = box((x0 + q / 2, c[1] - drop / 2, c[2] - d / 2), (q / 2, 0.03, math.hypot(d, drop) / 2), (a, b)[k % 2], 0.01, rot(-math.degrees(math.atan2(drop, d)), 0, 0))
         out += [o, lathe([(0.001, -0.03), (q / 2, -0.03), (q / 2, 0.03), (0.001, 0.03)], (a, b)[k % 2], 'z', 14, (x0 + q / 2, c[1] - drop, c[2] - d))]
     return out
 
@@ -518,7 +520,7 @@ def harbour():
         return h
     h = hullof(M('row hull', 0x2B9EB3, 0.4), 2.3, 0.85, 0.75, -0.1)
     tint(h, lambda p, n, c: lin(0xFFFFFF) if p.y > 0.5 else c)
-    G('rowboat', [h] + [box((0, 0.42, z), (0.72, 0.04, 0.16), wood, 0.02) for z in (-0.9, 0.2, 1.3)] + both(lambda s: tube([(0.3 * s, 0.55, 0.9), (1.35 * s, 0.62, -0.4)], [0.03, 0.03], tr_, 6)) + both(lambda s: box((1.42 * s, 0.62, -0.5), (0.1, 0.02, 0.32), tr_, 0.02, rot(0, 40 * s, 0))), far=0.35, ao=0.8)
+    G('rowboat', [h] + [box((0, 0.42, z), (0.78, 0.04, 0.16), wood, 0.02) for z in (-0.9, 0.2, 1.1)] + both(lambda s: tube([(0.3 * s, 0.55, 0.9), (1.35 * s, 0.62, -0.4)], [0.03, 0.03], tr_, 6)) + both(lambda s: box((1.42 * s, 0.62, -0.5), (0.1, 0.02, 0.32), tr_, 0.02, rot(0, 40 * s, 0))), far=0.35, ao=0.8)
     h = hullof(M('trawl hull', 0xD94A36, 0.4), 4.6, 1.6, 1.7, -0.5)
     tint(h, lambda p, n, c: lin(0x24333D) if p.y < 0.15 else (lin(0xFFFFFF) if p.y > 1.0 else c))
     cb = M('cabin', 0xFBF6EA, 0.5)
@@ -607,7 +609,7 @@ def seaside():
                 w = 3.3 * (1 - max(0, (-z - 2) / 7.5) ** 2) * (1 - 0.25 * max(0, z / 8))
                 pts.append((s * (w * min(1, 0.82 + 0.1 * y) + 0.14), y + 0.02 * z * z, z))
             parts.append(tube(pts, 0.27, (old, pale)[j % 2], 6, 2, flat=0.3))
-    parts += [tube([(0, 0, -0.5), (0.5, 10.5, 1.2)], [0.32, 0.18], pale, 10), tube([(-3.4, 7.6, 0.4), (3.8, 8.4, 1.0)], 0.13, old, 8), tube([(0, 1.5, -8), (0, 4.4, -12.5)], [0.24, 0.1], pale, 8)]
+    parts += [tube([(0, 0, -0.5), (0.5, 10.5, 1.2)], [0.32, 0.18], pale, 10), tube([(-3.4, 7.6, 0.4), (3.8, 8.4, 1.0)], 0.13, old, 8), tube([(0, -0.8, -7.2), (0, 1.5, -8.4), (0, 4.4, -12.5)], [0.26, 0.24, 0.1], pale, 8), tube([(0, -0.9, -8.6), (0, -0.9, 7.4)], 0.3, old, 8)]
     sm = M('torn sail', 0xEFE3C8, 0.9)
     vs = [(-3.0 + 6.4 * i / 8, 7.7 + 0.09 * i - (4.6 - 2.2 * abs(math.sin(i * 2.1))) * j / 6, 0.7 + 0.8 * math.sin(math.pi * j / 6)) for j in range(7) for i in range(9)]
     o = mk(vs, [(j * 9 + i, j * 9 + i + 1, (j + 1) * 9 + i + 1, (j + 1) * 9 + i) for j in range(6) for i in range(8) if (i * 5 + j * 3) % 11 > 1], sm)
@@ -645,6 +647,7 @@ def seaside():
     parts += [box((0, y, 1.12), (1.7, 0.04, 0.16), wood, 0.01) for y in (1.3, 1.9)] + [lathe([(0.001, 0), (0.07, 0), (0.07, 0.24), (0.028, 0.32), (0.028, 0.42), (0.001, 0.42)], M(f'bottle{j % 4}', (0x3BB273, 0xE94F37, 0xFFC93A, 0x4DA8DA)[j % 4], 0.12), 'y', 10, (-1.5 + 0.25 * j, 1.34 if j % 2 else 1.94, 1.1)) for j in range(13)]
     parts += [q for x in (-1.3, 0, 1.3) for q in (lathe([(0.24, 0.72), (0.24, 0.8), (0.001, 0.8)], M('awning0', 0xE94F37, 0.8), 'y', 14, (x, 0, -2.2)), tube([(x, -0.2, -2.2), (x, 0.74, -2.2)], 0.05, wood, 7))]
     parts += [ell((-1.9 + 3.8 * j / 10, 2.42 - 0.25 * math.sin(math.pi * j / 10), -1.55), 0.09, lamp_glow(f'bulb{j % 3}', (0xFF5A7A, 0xFFD23F, 0x4DE0FF)[j % 3], 5), None, 7) for j in range(11)]
+    parts += [tube([(-1.9 + 3.8 * j / 10, 2.47 - 0.25 * math.sin(math.pi * j / 10), -1.55) for j in range(11)], 0.02, dark(), 5, 2)] + both(lambda s: tube([(1.9 * s, 2.47, -1.55), (1.9 * s, 2.5, -1.3)], 0.03, dark(), 5))
     parts += [lathe([(0.12, 1.12), (0.2, 1.32), (0.17, 1.32), (0.001, 1.16)], M('coconut', 0x5E3A1E, 0.6), 'y', 12, (x, 0, -1.5)) for x in (-0.7, 0.9)]
     G('tikibar', parts, far=0.3, ao=1.4)
     # Surfboards in a rack
@@ -652,7 +655,7 @@ def seaside():
     for j, (a, b) in enumerate(((0xFF6B4A, 0xFFFFFF), (0x29B6CE, 0xFFE066), (0xFFD23F, 0xE94F37), (0xFFFFFF, 0x7B5CD6), (0x57C785, 0xFFFFFF))):
         o = deform(ell((0, 0, 0), (0.27, 1.25, 0.05), M(f'board{j}', 0xFFFFFF, 0.2), None, 24), lambda p: V((p.x * (1 - 0.18 * p.y), p.y, p.z + 0.06 * p.y * p.y)))
         tint(o, lambda p, n, c: lin(b) if abs(p.x) < 0.05 or abs(p.y + 0.3 - 0.5 * abs(p.x)) < 0.13 else lin(a))
-        deform(o, lambda p: rot(9, 0, 0) @ p + V((-1.3 + 0.65 * j, 1.18, -0.1)))
+        deform(o, lambda p: rot(9, 0, 0) @ p + V((-1.3 + 0.65 * j, 1.18, -0.02)))
         parts.append(o)
     G('boards', parts, far=0.35, ao=0.7)
     # Lifeguard tower
@@ -753,7 +756,7 @@ def canyon():
     tn = M('tin', 0x9C5A3C, 0.5, 0.6)
     parts += [box((0, 10.3, 0.2), (0.25, 0.25, 0.7), st, 0.08), plate([(0.8, -0.1), (2.6, -0.7), (2.8, 0.0), (2.6, 0.7), (0.8, 0.1)], 0.04, tn, rot(0, -90, 0), (0, 10.3, 0), 0.01), lathe([(1.5, -1.0), (1.5, 1.1), (1.4, 1.1), (1.35, 0.8), (0.001, 0.8)], wood, 'y', 24, (3.2, 0, 0))]
     G('windmill', parts, far=0.35)
-    parts = [box(rot(0, 0, 20 * k) @ V((1.35, 0, 0)), (0.75, 0.16, 0.02), tn, 0.01, rot(0, 0, 20 * k) @ rot(28, 0, 0), 1, (1, 1)) for k in range(18)] + [torus((0, 0, 0), 1.95, 0.04, st, rot(90, 0, 0), 36, 6), torus((0, 0, 0), 0.75, 0.04, st, rot(90, 0, 0), 28, 6), ell((0, 0, 0), 0.2, st, None, 12)]
+    parts = [box(rot(0, 0, 20 * k) @ V((1.35, 0, 0)), (0.75, 0.16, 0.02), tn, 0.01, rot(0, 0, 20 * k) @ rot(28, 0, 0), 1, (1, 1)) for k in range(18)] + [torus((0, 0, 0), 1.95, 0.04, st, rot(90, 0, 0), 36, 6), torus((0, 0, 0), 0.75, 0.04, st, rot(90, 0, 0), 28, 6), ell((0, 0, 0), 0.2, st, None, 12)] + [tube([rot(0, 0, 60 * k) @ V((x, 0, 0)) for x in (-1.95, 1.95)], 0.035, st, 6, 1) for k in range(3)]
     G('windmill.rotor', parts, far=0.4, ao=0)
     # Steam train, runs on a trestle
     bk, rd, br = M('loco', 0x23262F, 0.35, 0.4), M('loco red', 0xC8321F, 0.4), M('brass', 0xE8B64A, 0.25, 1.0)
@@ -763,7 +766,7 @@ def canyon():
     p += both(lambda s: [box((1.27 * s, 3.2, 2.0), (0.03, 0.5, 0.55), lamp_glow('warm window', 0xFFD79A, 1.2), 0.02)] + [lathe([(0.001, 0.09), (0.12, 0.09), (0.5, 0.05), (r, 0.09), (r, -0.09), (0.001, -0.09)], rd, 'x', 20, (0.95 * s, r, z)) for z, r in ((-2.9, 0.45), (-1.9, 0.45), (-0.5, 0.75), (1.1, 0.75), (2.5, 0.75))] + [tube([(1.08 * s, 0.75, -0.5), (1.08 * s, 0.75, 2.5)], 0.07, br, 6)])
     p += [plate([(-1.2, 0.05), (-0.5, 1.0), (0.5, 1.0), (1.2, 0.05)], 0.9, rd, rot(-22, 0, 0), (0, 0.2, -3.9), 0.05)]
     G('train', p, far=0.35, ao=1)
-    p = [box((0, 1.0, 0), (1.15, 0.2, 2.6), bk, 0.05), box((0, 1.9, 0), (1.25, 0.8, 2.6), wood, 0.05), rock((0, 2.7, 0), (1.05, 0.55, 2.3), M('ore', 0xD8A23A, 0.35, 0.6), 4, 18)] + both(lambda s: [lathe([(0.001, 0.09), (0.45, 0.09), (0.45, -0.09), (0.001, -0.09)], rd, 'x', 18, (0.95 * s, 0.45, z)) for z in (-1.7, 1.7)] + [box((1.27 * s, 1.9, z), (0.04, 0.85, 0.1), st, 0.02) for z in (-2, 0, 2)])
+    p = [box((0, 1.0, 0), (1.15, 0.2, 2.6), bk, 0.05), box((0, 1.9, 0), (1.25, 0.8, 2.6), wood, 0.05), deform(rock((0, 2.6, 0), (1.0, 0.55, 2.3), M('ore', 0xD8A23A, 0.35, 0.6), 4, 18), lambda q: V((max(-1.12, min(1.12, q.x)), max(1.8, q.y), max(-2.45, min(2.45, q.z)))))] + both(lambda s: [lathe([(0.001, 0.09), (0.45, 0.09), (0.45, -0.09), (0.001, -0.09)], rd, 'x', 18, (0.95 * s, 0.45, z)) for z in (-1.7, 1.7)] + [box((1.27 * s, 1.9, z), (0.04, 0.85, 0.1), st, 0.02) for z in (-2, 0, 2)])
     G('wagon', p, far=0.35, ao=1)
     # Trestle section, 8 m long along Z, deck top at y = 0
     p = [box((0, -0.28, 0), (1.7, 0.14, 4), wood, 0.03), box((0.8, -0.05, 0), (0.06, 0.07, 4), steel(), 0.01), box((-0.8, -0.05, 0), (0.06, 0.07, 4), steel(), 0.01)] + [box((0, -0.12, -3.6 + 0.8 * k), (1.5, 0.07, 0.14), wood, 0.02) for k in range(10)]
@@ -771,7 +774,9 @@ def canyon():
     G('trestle', p, far=0.4, ao=1.5)
     p = [strata(rock((0, 1.0, 0), (2.2, 2.9, 2.2), rm, 5.3, 28), 1.9)] + [strata(rock((1.3, 0.4, 1.4), (1.1, 1.0, 1.0), rm, 8.3, 18), 1.9), tube([(-0.6, 3.0, 0.3), (-0.7, 4.0, 0.2)], [0.2, 0.17], cg, 12)]
     tint(p[-1], lambda q, n, c: lin(0x5E9A50))
-    p += [box((0, 1.5 + 0.5 * k, -2.25), (1.2, 0.17, 0.05), M(f'sign{k}', (0xF5B324, 0x22242C)[k], 0.5), 0.03) for k in range(2)]
+    p += both(lambda s: [box((1.0 * s, 0.9, -2.85), (0.09, 1.7, 0.09), M('trunk', 0x7A5636, 0.9), 0.02), box((1.0 * s, 0.1, -2.55), (0.09, 0.09, 0.7), M('trunk', 0x7A5636, 0.9), 0.02)])
+    for y in (1.25, 2.05):
+        p += [box((0, y, -2.98), (1.45, 0.3, 0.05), M('sign0', 0xF5B324, 0.5), 0.03)] + [plate([(-0.17, -0.27), (0.05, -0.27), (0.19, 0), (0.05, 0.27), (-0.17, 0.27), (-0.03, 0)], 0.04, M('sign1', 0x22242C, 0.5), None, (-0.96 + 0.48 * j, y, -3.04), 0) for j in range(5)]
     G('block', p, ao=1.5)
     # Tumbleweed boulder: rolling thorn ball
     o = rock((0, 0, 0), 0.95, rm, 6.1, 24, 0.3, 9)
@@ -840,7 +845,8 @@ def neon():
            [plate([(-1.2, 1.6), (1.2, 1.6), (0.8, -1.9), (-0.8, -1.9)], 0.06, c1, None, (0, 0, -0.2), 0), plate([(-1.0, 0.8), (1.0, 0.8), (0.72, -1.7), (-0.72, -1.7)], 0.06, c3, None, (0, 0, -0.26), 0), tube([(0.2, 0.4, -0.3), (1.1, 2.6, -0.3)], 0.12, c2, 6)] + [ell((3.2 * s, y, -0.2), 0.3, c2, None, 12) for s in (-1, 1) for y in (-1.5, 0, 1.5)],
            [plate([((2.2 if k % 2 == 0 else 1.0) * math.cos(TAU * k / 10 + math.pi / 2), (2.2 if k % 2 == 0 else 1.0) * math.sin(TAU * k / 10 + math.pi / 2)) for k in range(10)], 0.06, c3, None, (0, 0, -0.2), 0)] + [box((x, y, -0.2), (0.7, 0.1, 0.04), c1, 0.02) for x in (-3.7, 3.7) for y in (-1.6, -0.8, 0, 0.8, 1.6)]]
     for k in range(3):
-        G(f'billboard{k}', fr() + art[k], ao=0)
+        back = [box((x, 0, 0.24), (0.14, 3.0, 0.14), md, 0.03) for x in (-4.4, -1.5, 1.5, 4.4)] + [box((0, y, 0.42), (5.0, 0.1, 0.08), md, 0.03) for y in (-2.2, 0, 2.2)] + [box((0, y, 0.51), (4.6, 0.04, 0.02), (c1, c2, c3)[k], 0, None, 1) for y in (-2.2, 2.2)] + [box((0, -1.1, 0.4), (0.9, 0.6, 0.3), dark(), 0.06)]
+        G(f'billboard{k}', fr() + back + art[k], ao=0)
     # Flying traffic
     for k, (c, g) in enumerate(((0x3FA7FF, c1), (0xFF6A3D, c3))):
         cm = M(f'flyer{k}', c, 0.25, 0.3)
@@ -917,7 +923,8 @@ def frost():
     for x in (-1.8, 1.8):
         p += [box((x, 0.95, -2.72), (0.62, 0.58, 0.08), M('house trim', 0xFFF8EC, 0.6), 0.04), box((x, 0.95, -2.79), (0.5, 0.46, 0.05), gl, 0.01), box((x, 0.95, -2.85), (0.03, 0.46, 0.03), M('house trim', 0xFFF8EC, 0.6), 0), box((x, 0.95, -2.85), (0.5, 0.03, 0.03), M('house trim', 0xFFF8EC, 0.6), 0), box((x, 0.40, -2.9), (0.68, 0.08, 0.18), sn, 0.06)]
     p += [box((1.9, 5.2, 0.8), (0.42, 1.3, 0.42), M('chimney', 0x6D6A72, 0.9), 0.06), box((1.9, 6.55, 0.8), (0.5, 0.12, 0.5), sn, 0.09)]
-    p += [ell((-3.9 + 0.56 * k, 2.35 + abs(k - 7) * -0.0 + 2.6 * (1 - abs(k - 7) / 7), -3.36), 0.085, lamp_glow(f'xm{k % 4}', (0xFF4B3A, 0xFFD23F, 0x4DE07A, 0x4DB8FF)[k % 4], 5), None, 8) for k in range(15)]
+    p += [ell((-3.9 + 0.56 * k, 5.40 - 0.775 * abs(-3.9 + 0.56 * k), -3.34), 0.085, lamp_glow(f'xm{k % 4}', (0xFF4B3A, 0xFFD23F, 0x4DE07A, 0x4DB8FF)[k % 4], 5), None, 8) for k in range(15)]
+    p += behind(p, -2.68, 2.72, 0, 2.2)
     G('cabin', p, far=0.35, ao=1.6)
     cl, hat = M('coal', 0x17181D, 0.8), M('hat', 0x23252E, 0.7)
     p = [ell((0, 0.6, 0), (0.85, 0.75, 0.82), sn, None, 22), ell((0, 1.6, 0), (0.6, 0.55, 0.58), sn, None, 20), ell((0, 2.32, 0), 0.42, sn, None, 18), tube([(0, 2.32, -0.38), (0, 2.28, -0.85)], [0.07, 0.01], M('carrot', 0xF57F20, 0.6), 8), lathe([(0.55, 0), (0.55, 0.05), (0.33, 0.06), (0.31, 0.5), (0.001, 0.52)], hat, 'y', 22, (0, 2.62, 0.02), rot(4, 0, 6)), torus((0, 2.72, 0.02), 0.325, 0.045, M('scarf', 0xE8432F, 0.85), rot(4, 0, 6), 22, 6), torus((0, 1.98, 0), 0.4, 0.1, M('scarf', 0xE8432F, 0.85), None, 24, 8)]
@@ -1018,7 +1025,7 @@ def jungle():
     p = [mossy(fuse([box((0, 1.6, 0), (2.0, 2.1, 1.7), st, 0.5, None, 4), ell((0, 0.9, -1.4), (1.7, 0.75, 0.9), st), box((0, 2.9, -1.35), (1.75, 0.35, 0.5), st, 0.2)] + both(lambda s: [ell((1.05 * s, 3.2, -0.7), (0.75, 0.8, 0.75), st), ell((2.1 * s, 1.8, 0.2), (0.35, 0.9, 0.6), st)]), st, 0.09, 4, 4000))]
     p += both(lambda s: [ell((1.05 * s, 3.25, -1.62), (0.44, 0.40, 0.26), lamp_glow('jade', 0x49FFC0, 5), None, 16)]) + [tube([(-1.35, 0.95, -1.85), (-0.7, 0.75, -2.2), (0, 0.7, -2.32), (0.7, 0.75, -2.2), (1.35, 0.95, -1.85)], 0.09, M('crack', 0x35352A, 0.95), 6, 3), carved((0, -0.4, 0), (2.6, 0.6, 2.3))]
     G('guardian', p, far=0.35, ao=1.8)
-    p = [tube([(0, -0.6, 0), (0, 2.6, 0)], [0.16, 0.11], bark, 8), lathe([(0.001, 2.5), (0.2, 2.55), (0.36, 2.95), (0.3, 2.95), (0.001, 2.8)], M('iron', 0x4A4038, 0.6, 0.6), 'y', 14)] + [ell((rr(-0.06, 0.06), 3.0 + 0.17 * k, rr(-0.06, 0.06)), (0.24 - 0.06 * k, 0.26, 0.24 - 0.06 * k), lamp_glow(f'flame{k}', (0xFF6A1A, 0xFFA02A, 0xFFE07A)[k], 5 + k), None, 8) for k in range(3)]
+    p = [tube([(0, -0.6, 0), (0, 2.6, 0)], [0.16, 0.11], bark, 8), lathe([(0.001, 2.5), (0.2, 2.55), (0.36, 2.95), (0.3, 2.95), (0.001, 2.8)], M('iron', 0x4A4038, 0.6, 0.6), 'y', 14)] + flame((0, 2.86, 0), 0.27, 0.95, (0xFF5A14, 0xFFA02A, 0xFFE07A))
     for o in p[2:]:
         sway(o, lambda q: 0.12 * max(0, q.y - 2.9))
     G('torch', p, far=0.5, ao=0)
@@ -1115,6 +1122,7 @@ def cups():
         return [
             lathe([(0.001, 0), (0.52, 0), (0.55, 0.05), (0.52, 0.2), (0.44, 0.24), (0.001, 0.24)], ink, 'y', 40),
             lathe([(0.001, 0.24), (0.36, 0.24), (0.3, 0.32), (0.11, 0.42), (0.1, 0.56), (0.2, 0.66), (0.44, 0.8), (0.6, 1.08), (0.66, 1.36), (0.7, 1.4), (0.62, 1.42), (0.5, 1.1), (0.001, 0.95)], gold, 'y', 48),
+            tube([(0, 0.9, 0), (0, 1.75, 0)], [0.09, 0.07], gold, 12),
             lathe([(0.545, 0.94), (0.625, 1.0), (0.69, 1.22), (0.655, 1.3)], c, 'y', 48),
             *[tube([(s * 0.6, 1.3, 0), (s * 0.98, 1.34, 0), (s * 1.02, 1.02, 0), (s * 0.74, 0.8, 0), (s * 0.4, 0.8, 0)], [0.075, 0.08, 0.08, 0.075, 0.06], gold, 12, 5) for s in (-1, 1)],
         ]

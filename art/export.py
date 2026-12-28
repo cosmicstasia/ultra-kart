@@ -22,7 +22,7 @@ LIVE = ('karts ferris tux gopher konqi zero godette gnu wilber duke suzanne fenn
 
 
 def finish(m):
-    """(rgb, roughness byte, code byte). Codes: 0-100 metal %, 110 paint, 120 trim, 200 glow."""
+    """(rgb, roughness byte, code byte). Codes: 0-100 metal %, 110 paint, 120 trim, 130 wheel rims, 200 glow."""
     b = next(n for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED')
     r, me, g = (b.inputs[k].default_value for k in ('Roughness', 'Metallic', 'Emission Strength'))
     col = m.diffuse_color[:3]
@@ -35,6 +35,8 @@ def finish(m):
         return (1, 1, 1), int(r * 255), 110
     if m.name.startswith('TRIM'):
         return (1, 1, 1), int(r * 255), 120
+    if m.name.startswith('RIM'):
+        return (1, 1, 1), int(r * 255), 130
     if g > 0:
         return col, int(min(g / 12, 1) * 255), 200
     return col, int(r * 255), int(me * 100)

@@ -21,14 +21,14 @@ def coil(a, b, r, m, turns=5):
     return tube([a + (b - a) * (k / n) + (x * math.cos(TAU * k / 8) + y * math.sin(TAU * k / 8)) * r for k in range(n + 1)], 0.012, m, 5, 1)
 
 
-def chassis(pan=0.5):
+def chassis(pan=0.5, axles=((-0.78, 0.30, 0.60), (0.72, 0.35, 0.62))):
     p = [box((0, 0.225, 0.0), (pan, 0.045, 1.0), dark(), 0.04, None, 2, (0.92, 0.97)),
          box((0, 0.42, 0.36), (0.27, 0.05, 0.22), seatm(), 0.04, rot(-6, 0, 0), 3),
          box((0, 0.70, 0.49), (0.26, 0.30, 0.055), seatm(), 0.05, rot(12, 0, 0), 4),
          box((0, 0.70, 0.445), (0.15, 0.25, 0.03), trim(), 0.025, rot(12, 0, 0), 3),
          tube([(0, 0.46, -0.52), (0, 0.72, -0.24)], 0.026, steel(), 10)]
     for s in (-1, 1):
-        for z, y, w in ((-0.78, 0.30, 0.60), (0.72, 0.35, 0.62)):
+        for z, y, w in axles:
             p += [tube([(0.2 * s, y - 0.06, z + d), (w * s, y - 0.02, z)], 0.022, steel(), 8) for d in (-0.14, 0.14)]
             p += [tube([(0.2 * s, y + 0.08, z), (w * s, y + 0.05, z)], 0.02, steel(), 8), coil((0.42 * s, y + 0.15, z), (0.57 * s, y + 0.01, z), 0.036, trim(), 4)]
             p += [lathe([(0.001, 0.02), (0.15, 0.02), (0.15, -0.02), (0.001, -0.02)], M('brake disc', 0x8F949C, 0.3, 1.0), 'x', 24, ((w - 0.03) * s, y, z)),
@@ -58,17 +58,49 @@ def engine(z=0.80, y=0.5, w=0.24, heads=3):
     return p
 
 
-def number(c, r_, s=0.15):
-    return [lathe([(0.001, 0.008), (s * 0.96, 0.008), (s, 0), (s * 0.9, -0.01)], M('roundel', 0xF7F7F2, 0.35), 'z', 28, c, r_ @ rot(0, 180, 0)),
-            lathe([(s * 0.97, 0.004), (s * 1.12, 0.004), (s * 1.12, -0.008), (s * 0.97, -0.008)], black(), 'z', 28, c, r_ @ rot(0, 180, 0), closed=True)]
+def facing(n, z):
+    """Turn something that looks along -Z to look along n, the right way up for whoever is on that side."""
+    n = V(n).normalized()
+    up = V((0, 1, 0)) if n.y < 0.8 else V((0, 0, 1 if z < 0 else -1))
+    up = (up - n * up.dot(n)).normalized()
+    return Matrix((up.cross(-n), up, -n)).transposed()
 
 
-def on_top(body, z, s):
+def spot(name, p, n, size=0.1):
+    """A tiny triangle that tells the game where something goes, which way it faces and how big it is.
+    Its first corner points along X, and lies a hundredth of the size away."""
+    q = facing(n, p[2])
+    o = mk([q @ V((size * 0.01 * math.cos(a), size * 0.01 * math.sin(a), 0)) for a in (0, 2.1, 4.2)], [(0, 2, 1)], black(), False)
+    group(name, [o])
+    o.location = C @ V(p)
+
+
+def plate_at(name, p, n, s):
+    """A race number roundel, which only shows on karts that have a number. s is its radius."""
+    n = V(n).normalized()
+    q = facing(n, p[2]) @ rot(0, 180, 0)
+    c = V(p) + n * 0.012
+    group(f'plate.{name}', [lathe([(0.001, 0.008), (s * 0.96, 0.008), (s, 0), (s * 0.9, -0.01)], M('roundel', 0xF7F7F2, 0.35), 'z', 28, c, q),
+                            lathe([(s * 0.97, 0.004), (s * 1.12, 0.004), (s * 1.12, -0.008), (s * 0.97, -0.008)], black(), 'z', 28, c, q, closed=True)])
+    spot(f'spot.{name}', c + n * 0.012, n, s)
+
+
+def hit(body, name, c, d, s):
+    """Number roundel where a line towards c from far out along d meets the body."""
+    p = land([body], c, d)
+    ok, _, n, _ = body.ray_cast(C @ (V(c) + V(d).normalized() * 20), C @ -V(d).normalized())
+    plate_at(name, p, Ci @ n, s)
+
+
+def on_top(body, z, s, name):
     """Number roundel lying on a body's upper surface."""
-    hit = body.ray_cast(C @ V((0, 3, z)), C @ V((0, -1, 0)))
-    p, n = Ci @ hit[1], Ci @ hit[2]
-    q = V((0, 0, -1)).rotation_difference(n).to_matrix()
-    return number(p + n * 0.012, q, s)
+    hit(body, name, (0, 0.3, z), (0, 1, 0), s)
+    return []
+
+
+def mast(name, p):
+    """Where the aerial stands."""
+    spot(f'mast.{name}', p, (0, 1, 0))
 
 
 def cockpit(z0=-0.62, z1=0.46, w=0.36, y=0.75, d=0.42):
@@ -96,10 +128,10 @@ def dart():
         p += [box((0.55 * s, 0.245, 0.03), (0.2, 0.018, 0.46), trim(), 0.015, None, 3)]
         p += pipe([(0.2 * s, 0.55, 0.9), (0.33 * s, 0.50, 1.02), (0.36 * s, 0.56, 1.18), (0.36 * s, 0.63, 1.32)], 0.052)
         p += [ell((0.205 * s, 0.405, -1.14), (0.062, 0.045, 0.06), lamp(), rot(0, -s * 25, 0), 16), tube([(0.13 * s, 0.445, -1.19), (0.215 * s, 0.462, -1.15), (0.285 * s, 0.425, -1.07)], 0.016, dark(), 8),
-              tube([(0.40 * s, 0.66, -0.36), (0.50 * s, 0.75, -0.38)], 0.012, steel(), 6), ell((0.53 * s, 0.77, -0.38), (0.07, 0.045, 0.03), trim(), None, 16), ell((0.53 * s, 0.77, -0.36), (0.058, 0.035, 0.025), chrome(), None, 14),
+              tube([(0.38 * s, 0.60, -0.36), (0.44 * s, 0.70, -0.37), (0.53 * s, 0.765, -0.375)], 0.014, steel(), 6), ell((0.53 * s, 0.77, -0.38), (0.07, 0.045, 0.03), trim(), None, 16), ell((0.53 * s, 0.77, -0.36), (0.058, 0.035, 0.025), chrome(), None, 14),
               ell((0.23 * s, 0.53, 1.09), (0.055, 0.035, 0.03), tail(), None, 12)]
     p += pods
-    p += on_top(b, -0.92, 0.13)
+    p += on_top(b, -0.92, 0.13, 'dart')
     # Front wing with end plates
     p += [loft([(-0.10, 0, 0.62, 0.006, 0.7), (-0.05, 0.012, 0.64, 0.022, 0.7), (0.06, 0.016, 0.64, 0.018, 0.7), (0.13, 0.024, 0.60, 0.004, 0.7)], trim(), 28, 3)]
     move(p[-1], (0, 0.20, -1.30))
@@ -107,6 +139,7 @@ def dart():
     p += both(lambda s: box((0.12 * s, 0.26, -1.30), (0.015, 0.06, 0.05), dark(), 0.008))
     # Roll hoop
     p += [tube([(-0.25, 0.62, 0.62), (-0.23, 1.02, 0.63), (0, 1.13, 0.64), (0.23, 1.02, 0.63), (0.25, 0.62, 0.62)], 0.03, chrome(), 12)]
+    mast('dart', (0.24, 0.64, 0.74))
     return group('body.dart', p)
 
 
@@ -137,6 +170,8 @@ def brute():
     p += [box((0, 0.80, 0.80), (0.28, 0.05, 0.2), dark(), 0.03)] + engine(0.80, 0.72, 0.2, 4)
     p += [tube([(-0.36, 0.66, 0.55), (-0.34, 1.12, 0.60), (0.34, 1.12, 0.60), (0.36, 0.66, 0.55)], 0.036, dark(), 12)] + [lathe([(0.001, 0.03), (0.05, 0.02), (0.06, -0.03)], lamp(), 'z', 18, (0.13 * k, 1.17, 0.58), rot(0, 180, 0)) for k in (-1.5, -0.5, 0.5, 1.5)]
     p += pipe([(0.2, 0.32, 0.9), (0.24, 0.28, 1.05), (0.24, 0.28, 1.2)], 0.06) + pipe([(-0.2, 0.32, 0.9), (-0.24, 0.28, 1.05), (-0.24, 0.28, 1.2)], 0.06)
+    hit(b, 'brute', (0, 0.60, 1.0), (0, 1.2, 1), 0.11)
+    mast('brute', (0.40, 0.72, 0.66))
     return group('body.brute', p)
 
 
@@ -154,6 +189,7 @@ def comet():
             o = cut(o, lathe([(0.001, 0.4), (r * 1.04, 0.4), (r * 1.04, -0.4), (0.001, -0.4)], dark(), 'x', 32, (0.78 * s, y - 0.06, z)), 30, 0.01)
             o = cut(o, box((0.74 * s, y - 0.5, z), (0.4, 0.42, 1.2), dark(), 0), 30, 0.01)
             p.append(o)
+            p.append(tube([(0.36 * s, y + 0.10, z), (0.72 * s, y + r * 0.86, z)], 0.028, chrome(), 10, 1))
             p.append(loft([(z - 0.16, y + 0.02, 0.1, 0.022, 0.2, 0.52 * s), (z - 0.05, y + 0.02, 0.17, 0.045, 0.2, 0.52 * s), (z + 0.14, y + 0.02, 0.17, 0.014, 0.2, 0.52 * s)], trim(), 18, 3))
         p += [ell((0.27 * s, 0.445, -1.18), (0.075, 0.03, 0.12), lamp(), rot(-10, -s * 32, 0), 18)]
         p += [lathe([(0.13, -0.30), (0.17, -0.2), (0.18, 0.05), (0.15, 0.22), (0.12, 0.22), (0.12, 0.05), (0.03, 0.0), (0.001, -0.02)], chrome(), 'z', 28, (0.27 * s, 0.72, 0.98)),
@@ -161,7 +197,8 @@ def comet():
               ell((0.27 * s, 0.72, 0.68), (0.10, 0.10, 0.13), dark(), None, 16)]
         p += [tube([(0.44 * s, 0.50, -0.55), (0.475 * s, 0.53, 0.0), (0.42 * s, 0.57, 0.6)], [0.004, 0.02, 0.004], trim(), 8)]
     p += [ell((0, 0.61, 1.1), (0.1, 0.05, 0.12), tail(), None, 16), tube([(0, 0.76, 0.56), (0, 0.80, 0.8), (0, 0.66, 1.18)], [0.1, 0.09, 0.01], paint(), 16)]
-    p += on_top(b, -0.98, 0.15)
+    p += on_top(b, -0.98, 0.15, 'comet')
+    mast('comet', (0.33, 0.70, 0.52))
     return group('body.comet', p)
 
 
@@ -180,15 +217,16 @@ def bubble():
             o = ell((0.68 * s, y + 0.05, z), (w * 1.35, r * 0.98, r * 1.25), trim(), None, 32)
             o = cut(o, lathe([(0.001, 0.4), (r * 0.98, 0.4), (r * 0.98, -0.4), (0.001, -0.4)], dark(), 'x', 32, (0.84 * s, y - 0.03, z)), 30, 0.012)
             o = cut(o, box((0.7 * s, y - 0.45, z), (0.5, 0.42, 1), dark(), 0), 30, 0.01)
-            p.append(o)
+            p += [o, tube([(0.36 * s, y + 0.12, z), (0.62 * s, y + r * 0.98, z)], 0.024, chrome(), 10, 1)]
         p += [lathe([(0.02, 0.16), (0.07, 0.10), (0.10, 0.02), (0.105, -0.03), (0.09, -0.04)], paint(), 'z', 24, (0.33 * s, 0.66, -1.0)), lathe([(0.001, 0.035), (0.05, 0.03), (0.088, 0.0)], lamp(), 'z', 24, (0.33 * s, 0.66, -1.04), rot(0, 180, 0)), torus((0.33 * s, 0.66, -1.035), 0.097, 0.016, chrome(), rot(90, 0, 0), 28, 8)]
         p += [box((0.60 * s, 0.24, -0.02), (0.13, 0.022, 0.36), rubber(), 0.02, None, 3), box((0.60 * s, 0.262, -0.02), (0.10, 0.008, 0.30), chrome(), 0.004)]
         p += [lathe([(0.001, 0.05), (0.04, 0.045), (0.055, 0.0)], tail(), 'z', 18, (0.30 * s, 0.52, 1.02)), torus((0.30 * s, 0.52, 1.03), 0.056, 0.012, chrome(), rot(90, 0, 0), 20, 6)]
         p += pipe([(0.16 * s, 0.30, 0.85), (0.18 * s, 0.27, 1.05), (0.18 * s, 0.27, 1.22)], 0.05)
-    p += on_top(b, -0.84, 0.13)
+    p += on_top(b, -0.84, 0.13, 'bubble')
     # Little windscreen and spare wheel
     p += [tube([(0.30 * math.cos(a), 0.68 + 0.17 * math.sin(a), -0.55 + 0.05 * math.sin(a)) for a in [math.pi * k / 12 for k in range(13)]], 0.016, chrome(), 8, 2), ell((0, 0.68, -0.55), (0.29, 0.165, 0.012), glass(), rot(-14, 0, 0), 24)]
     p += [torus((0, 0.70, 0.92), 0.15, 0.06, rubber(), rot(68, 0, 0), 28, 10), ell((0, 0.70, 0.92), (0.10, 0.03, 0.10), chrome(), rot(68, 0, 0), 18)]
+    mast('bubble', (0.36, 0.72, 0.60))
     return group('body.bubble', p)
 
 
@@ -207,38 +245,41 @@ def nuts(x, r, n=5):
     return [lathe([(0.001, 0.03), (0.028, 0.03), (0.034, 0)], steel(), 'x', 6, (x, r * math.cos(TAU * k / n), r * math.sin(TAU * k / n))) for k in range(n)]
 
 
+def rim(): return M('RIM', 0xD9DEE6, 0.2, 1.0)
+
+
 def wheels():
     # Street: five split spokes
-    p = [tyre(), barrel(chrome())]
+    p = [tyre(), barrel(rim())]
     p += [box(rot(360 * k / 24, 0, 0) @ V((x, 0.995, 0)), (0.13, 0.012, 0.018), dark(), 0.004, rot(360 * k / 24, 0, 0) @ rot(0, 28 * (1 if x > 0 else -1), 0), 1) for k in range(24) for x in (-0.17, 0.17)]
-    p += [tube([rot(72 * k + d * 9, 0, 0) @ V((0.30, 0.10, 0)), rot(72 * k + d * 13, 0, 0) @ V((0.37, 0.38, 0)), rot(72 * k + d * 15, 0, 0) @ V((0.33, 0.68, 0))], [0.07, 0.05, 0.055], chrome(), 8, 3) for k in range(5) for d in (-1, 1)]
+    p += [tube([rot(72 * k + d * 9, 0, 0) @ V((0.30, 0.10, 0)), rot(72 * k + d * 13, 0, 0) @ V((0.37, 0.38, 0)), rot(72 * k + d * 15, 0, 0) @ V((0.33, 0.68, 0))], [0.07, 0.05, 0.055], rim(), 8, 3) for k in range(5) for d in (-1, 1)]
     p += [lathe([(0.001, 0.13), (0.09, 0.12), (0.15, 0.04), (0.17, -0.05)], trim(), 'x', 24, (0.30, 0, 0))] + nuts(0.37, 0.2)
     p += [torus((0.435, 0, 0), 0.86, 0.012, trim(), rot(0, 0, 90), 48, 6, 1.0)]
     group('wheel.street', p)
     # Mudder: chunky lugs and a beadlock ring
-    p = [tyre(0.50, 0.10, 0.66), barrel(dark(), 0.64, 0.46)]
+    p = [tyre(0.50, 0.10, 0.66), barrel(rim(), 0.64, 0.46)]
     for k in range(16):
         q = rot(360 * k / 16, 0, 0)
         p += [box(q @ V((0.27 * s, 1.0, 0.09 * s)), (0.20, 0.055, 0.105), rubber(), 0.025, q @ rot(0, 14 * s, 0), 1, (0.88, 0.8)) for s in (-1, 1)]
         p += [box(q @ V((0.53 * s, 0.90, 0.09 * s)), (0.028, 0.09, 0.10), rubber(), 0.02, q, 1) for s in (-1, 1)]
     p += [lathe([(0.56, 0.0), (0.69, 0.0), (0.70, 0.05), (0.66, 0.08), (0.58, 0.07)], paint(), 'x', 40, (0.42, 0, 0), None, closed=True)]
-    p += [lathe([(0.001, 0.02), (0.02, 0.02), (0.026, 0)], chrome(), 'x', 6, (0.495, 0.625 * math.cos(TAU * k / 14), 0.625 * math.sin(TAU * k / 14))) for k in range(14)]
+    p += [lathe([(0.001, 0.02), (0.02, 0.02), (0.026, 0)], rim(), 'x', 6, (0.495, 0.625 * math.cos(TAU * k / 14), 0.625 * math.sin(TAU * k / 14))) for k in range(14)]
     p += [box(rot(60 * k, 0, 0) @ V((0.36, 0.36, 0)), (0.05, 0.27, 0.11), steel(), 0.035, rot(60 * k, 0, 0), 2, (1, 1.3)) for k in range(6)]
     p += [lathe([(0.001, 0.16), (0.1, 0.15), (0.16, 0.08), (0.18, -0.04)], trim(), 'x', 24, (0.36, 0, 0))]
     group('wheel.mudder', p)
     # Turbine: swept blades under a rim band
-    p = [tyre(0.40, 0.10, 0.78), barrel(steel(), 0.76, 0.38)]
-    p += [tube([rot(30 * k, 0, 0) @ V((0.29, 0.14, 0)), rot(30 * k + 14, 0, 0) @ V((0.36, 0.42, 0)), rot(30 * k + 34, 0, 0) @ V((0.30, 0.74, 0))], [0.05, 0.085, 0.10], chrome() if k % 2 else trim(), 8, 4, flat=0.35) for k in range(12)]
-    p += [lathe([(0.001, 0.2), (0.06, 0.18), (0.14, 0.09), (0.18, 0.0)], paint(), 'x', 28, (0.30, 0, 0)), torus((0.37, 0, 0), 0.765, 0.03, chrome(), rot(0, 0, 90), 48, 8)]
+    p = [tyre(0.40, 0.10, 0.78), barrel(rim(), 0.76, 0.38)]
+    p += [tube([rot(30 * k, 0, 0) @ V((0.29, 0.14, 0)), rot(30 * k + 14, 0, 0) @ V((0.36, 0.42, 0)), rot(30 * k + 34, 0, 0) @ V((0.30, 0.74, 0))], [0.05, 0.085, 0.10], rim() if k % 2 else trim(), 8, 4, flat=0.35) for k in range(12)]
+    p += [lathe([(0.001, 0.2), (0.06, 0.18), (0.14, 0.09), (0.18, 0.0)], paint(), 'x', 28, (0.30, 0, 0)), torus((0.37, 0, 0), 0.765, 0.03, rim(), rot(0, 0, 90), 48, 8)]
     p += [lathe([(0.999, x - 0.02), (0.985, x), (0.999, x + 0.02)], dark(), 'x', 40) for x in (-0.2, 0, 0.2)]
     group('wheel.turbine', p)
     # Halo: hubless ring of light
     g = M('halo glow', 0x4DE8FF, 0.3, 0, 5)
     p = [tyre(0.38, 0.12, 0.80), barrel(dark(), 0.78, 0.36)]
-    p += [torus((0.385, 0, 0), 0.70, 0.035, g, rot(0, 0, 90), 48, 8), torus((-0.385, 0, 0), 0.70, 0.03, g, rot(0, 0, 90), 40, 6)]
+    p += [torus((0.385, 0, 0), 0.70, 0.035, g, rot(0, 0, 90), 48, 8), torus((-0.36, 0, 0), 0.735, 0.03, g, rot(0, 0, 90), 40, 6)]
     p += [box(rot(120 * k, 0, 0) @ V((0.27, 0.36, 0)), (0.045, 0.36, 0.075), paint(), 0.03, rot(120 * k, 0, 0), 3, (1, 0.6)) for k in range(3)]
     p += [box(rot(120 * k, 0, 0) @ V((0.325, 0.40, 0)), (0.008, 0.24, 0.016), g, 0.006, rot(120 * k, 0, 0), 1) for k in range(3)]
-    p += [lathe([(0.001, 0.09), (0.10, 0.08), (0.17, 0.02), (0.18, -0.06)], chrome(), 'x', 28, (0.30, 0, 0)), torus((0.375, 0, 0), 0.115, 0.016, g, rot(0, 0, 90), 28, 6)]
+    p += [lathe([(0.001, 0.09), (0.10, 0.08), (0.17, 0.02), (0.18, -0.06)], rim(), 'x', 28, (0.30, 0, 0)), torus((0.375, 0, 0), 0.115, 0.016, g, rot(0, 0, 90), 28, 6)]
     p += [box(rot(360 * k / 30, 0, 0) @ V((0, 0.997, 0)), (0.26, 0.01, 0.015), dark(), 0.004, rot(360 * k / 30, 0, 0), 1) for k in range(30)]
     group('wheel.halo', p)
 
@@ -273,7 +314,8 @@ def wings():
     p = [move(loft([(-0.12, 0, 0.40, 0.02, 0.4), (0.0, 0.02, 0.45, 0.04, 0.4), (0.14, 0.08, 0.47, 0.03, 0.4), (0.20, 0.11, 0.46, 0.008, 0.4)], paint(), 28, 5), (0, 0.70, 0.98))]
     p += [tube([(0.46 * math.cos(a), 0.795 + 0.012 * math.sin(a), 1.175) for a in [math.pi * k / 10 for k in range(11)]], 0.012, trim(), 8, 1), box((0, 0.74, 1.13), (0.20, 0.018, 0.012), tail(), 0.008)]
     p += both(lambda s: tube([(0.14 * s, 0.66, 1.0), (0.14 * s, 0.72, 1.02)], 0.03, dark(), 8))
-    p += [tube([(0.36, 0.66, 0.85), (0.40, 1.2, 0.98), (0.42, 1.62, 1.12)], [0.012, 0.008, 0.006], chrome(), 6), plate([(0, 0), (0.30, -0.07), (0.0, -0.17)], 0.012, trim(), rot(0, -78, 0), (0.42, 1.60, 1.12), 0.004)]
+    import garage
+    p += garage.rubber_duck((0, 0.90, 1.03), 1.0)
     group('wing.duck', p)
 
 
@@ -313,41 +355,14 @@ def glider():
 
 
 if __name__ == '__main__':
-    a = sys.argv[sys.argv.index('--') + 1:]
     reset()
-    for f in (dart, brute, comet, bubble, wheels, wings, steering, glider):
+    sys.modules['karts'] = sys.modules['__main__']
+    import garage
+    for f in (dart, brute, comet, bubble, wheels, wings, steering, glider, garage.everything):
         f()
-    D = bpy.data.objects
-    for o in D:
+    for o in bpy.data.objects:
         if o.name.startswith('body'):
             o['ao'] = 0.55
+        if o.name.startswith(('digit', 'spot', 'mast', 'plate')):
+            o['ao'] = 0.0
     save('karts')
-    if len(a) > 0:
-        ps = [(0xF2541B, 0xFFE9C9), (0x2B62D9, 0xFFC21A), (0xE5348B, 0x54F0C4), (0x16B3A6, 0xFFF4E2)]
-        bs, ws, sp = ['dart', 'brute', 'comet', 'bubble'], ['street', 'mudder', 'turbine', 'halo'], ['blade', 'duck', 'fins', 'jet']
-        for o in D:
-            o.hide_render = True
-        studio((760, 560), (0, 0, 0), (0, 0, 1), 60, 24, False, 1.2)
-        g = bpy.data.objects.new('floor', bpy.data.meshes.new('floor'))
-        fl = box((0, -0.05, 0), (30, 0.05, 30), M('floor', 0x9DB7C9, 0.8), 0)
-        for i in range(4):
-            for m, c in (('PAINT', ps[i][0]), ('TRIM', ps[i][1])):
-                mx = next(n for n in D and bpy.data.materials[m].node_tree.nodes if n.type == 'MIX')
-                [k for k in mx.inputs if k.type == 'RGBA'][0].default_value = (*lin(c), 1)
-            show = [D['body.' + bs[i]], D['wing.' + sp[i]]]
-            st = D['steering'].copy(); st.location = C @ V((0, 0.75, -0.21)); bpy.context.scene.collection.objects.link(st)
-            st.rotation_euler = (math.radians(-38), 0, 0)
-            show.append(st)
-            for x, z, r in ((-0.72, -0.78, 0.3), (0.72, -0.78, 0.3), (-0.76, 0.72, 0.36), (0.76, 0.72, 0.36)):
-                w = D['wheel.' + ws[i]].copy()
-                bpy.context.scene.collection.objects.link(w)
-                w.location, w.scale = C @ V((x, r, z)), (r, r, r)
-                if x < 0:
-                    w.rotation_euler = (0, 0, math.pi)
-                show.append(w)
-            for o in show:
-                o.hide_render = False
-            aim((2.6, 1.9, -3.4), (0, 0.5, 0)); shoot(f'{a[0]}/kart{i}f.png')
-            aim((-2.4, 1.9, 3.5), (0, 0.55, 0)); shoot(f'{a[0]}/kart{i}b.png')
-            for o in show:
-                o.hide_render = True
