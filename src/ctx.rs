@@ -227,6 +227,50 @@ impl Ctx<'_, '_, '_> {
             }
         }
     }
+    /// Lamps along both sides, and light from every other pair.
+    pub fn street(&mut self, name: &str, (a, b): (f32, f32), step: f32, light: Option<([f32; 3], f32)>) {
+        let a = self.s(a);
+        let len = (self.s(b) - a).rem_euclid(self.t.len);
+        let n = (len / step).max(1.) as usize;
+        for i in 0..n {
+            let s = a + len * (i as f32 + 0.5) / n as f32;
+            if self.t.flight(s).is_some() {
+                continue;
+            }
+            let f = self.t.frame(s);
+            for side in [-1f32, 1.] {
+                let p = self.t.point(s, side * (f.hw + self.t.shoulder + 1.1));
+                // On a deck they stand on its edge
+                self.place(name, at(p - Vec3::Y * 0.1).with_rotation(turned(yaw_of(f.right * -side))));
+            }
+            if let Some((c, lumens)) = light
+                && i % 2 == 0
+            {
+                self.lamp(f.pos + Vec3::Y * 6., c, lumens, 34.);
+            }
+        }
+    }
+    /// Buildings in rows along both sides of a stretch, nearest first.
+    pub fn town(&mut self, names: &[&str], stretch: (f32, f32), rows: usize, off: f32, scale: f32) {
+        let wide = names.iter().map(|n| self.shapes[*n].foot).fold(0., f32::max) * scale;
+        for r in 0..rows {
+            let k = r * 2 % names.len();
+            let turn: Vec<&str> = names[k..].iter().chain(&names[..k]).copied().collect();
+            self.row(&turn, stretch, wide * 1.75, 0., off + r as f32 * wide * 2.3, scale);
+        }
+    }
+    /// A model with a part called `NAME.rotor` that turns about `hub`.
+    pub fn turning(&mut self, name: &str, tr: Transform, hub: Vec3, rate: f32) {
+        self.place(name, tr);
+        self.moving(&format!("{name}.rotor"), Transform { translation: tr.transform_point(hub), ..tr }, Motion::Spin { axis: Vec3::Z, rate });
+    }
+    /// Something enormous far away, seen from everywhere: a compass direction, distance and height.
+    pub fn horizon(&mut self, name: &str, toward: f32, far: f32, y: f32, scale: f32) {
+        let (lo, hi) = self.t.bounds();
+        let mid = (lo + hi) / 2.;
+        let p = Vec3::new(mid.x + toward.cos() * far, y, mid.y + toward.sin() * far);
+        self.place(name, at(p).with_rotation(turned(yaw_of(Vec3::new(mid.x - p.x, 0., mid.y - p.z)))).with_scale(Vec3::splat(scale)));
+    }
     /// Something that spans the road, stretched to its width. Models are built for a half-width of 13.
     pub fn over(&mut self, name: &str, at_: f32, tall: f32) {
         let s = self.s(at_);

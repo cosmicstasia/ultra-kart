@@ -187,7 +187,7 @@ pub const BASE: Look = Look {
     weather: CALM,
     dust: [0.6, 0.5, 0.35],
     roll: Roll::Ball,
-    rocky: &["rock", "stack", "crag"],
+    rocky: &["rock", "stack", "crag", "cave"],
 };
 
 fn v4((h, k): (u32, f32)) -> Vec4 {

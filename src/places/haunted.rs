@@ -1,0 +1,164 @@
+//! A fair that never closed, and the moor behind it.
+use super::*;
+
+pub const LOOK: Look = Look {
+    packs: &["haunted"],
+    top: (0x140A30, 1.),
+    horizon: (0x7A3A8E, 0.85),
+    below: (0x1E1438, 0.8),
+    sun: Vec3::new(0.45, 0.38, -0.7),
+    disc: 0.9955,
+    sun_col: (0xFFE6B0, 1.1),
+    cloud: (0x4A2E6E, 0.7),
+    cover: 0.5,
+    stars: 1.4,
+    light: (4800., 0xC8B4FF),
+    fog: 0x46286A,
+    fog_sun: (0xFFB868, 0.15),
+    fog_far: 480.,
+    env: 4200.,
+    saturation: 1.1,
+    exposure: 0.25,
+    bloom: 0.26,
+    land: [skin(DIRT, 0x6E5A70, 0x584660, 5.), skin(GRASS, 0x5E7E6A, 0x46604E, 4.), skin(ROCK, 0x6E6488, 0x524A6E, 11.), skin(STONE, 0x8078A0, 0x645C84, 4.).joint(1.)],
+    grow: (-50., -49., 0.85),
+    way: [skin(STONE, 0x7E7698, 0x68607E, 4.2).joint(1.), skin(PLANKS, 0x7E5E78, 0x64485E, 3.4), skin(DIRT, 0x6E5A70, 0x584660, 5.), skin(LEAVES, 0x9A5E4A, 0x7E4640, 4.)],
+    blow: 0.8,
+    paint: Paint::None,
+    kerb: Kerb::Glow([4.5, 1.6, 0.2], [1.2, 4.2, 0.6]),
+    rail: Rail::Boards(0x5A3A8E, 0xD8722A, 0x2E2640, 0x5A3A8E),
+    deck: 0x4A3E5E,
+    weather: Weather { rate: 22., col: [0.8, 2.2, 0.5, 0.6], ..FIREFLIES },
+    dust: [0.45, 0.38, 0.5],
+    ..look::BASE
+};
+
+pub const CARNIVAL: TrackDef = TrackDef {
+    name: "Haunted Carnival",
+    blurb: "Last ride of the night: falling coffins and rolling pumpkins",
+    path: Path::Corners(1.0, &[
+        (190., 0., 36., 7.),
+        (245., 102., 34., 8.),
+        (150., 192., 34., 11.),
+        (42., 132., 34., 17.),
+        (42., -122., 34., 19.),
+        (-62., -190., 36., 17.),
+        (-152., -112., 30., 13.),
+        (-232., -178., 34., 10.),
+        (-308., -92., 36., 8.),
+        (-252., 0., 36., 7.),
+    ]),
+    land: Land::Hills(11., 42.),
+    look: &LOOK,
+    place: carnival,
+    tune: Tune { bpm: 144., root: 57., minor: true, chords: [0., 5., 7., 0., 8., 5., 7., 0.], seed: 181, kick: &[0, 4, 8, 12], bass: &[0, 4, 8, 12], lead: Lead::Organ, perc: Perc::Shaker, ..BASE_TUNE },
+    ramps: &[kicker(4.5, 0.4), kicker(16.5, -0.4)],
+    blocks: &[(2.5, 0.), (12.6, 0.)],
+    movers: &[(6.4, 0.8, 1.), (6.7, 0.8, 1.3), (14.5, 0.8, 1.2), (0.7, 0.8, 1.1)],
+    machines: &[machine(8.18, -0.5, Act::Stomp(3.2), 3.8, 0.), machine(8.3, 0.5, Act::Stomp(3.2), 3.8, 0.5), machine(18.35, -0.5, Act::Stomp(3.2), 4., 0.), machine(18.65, 0.5, Act::Stomp(3.2), 4., 0.5), machine(8.85, 0., Act::Spring, 1., 0.)],
+    gaps: &[(10.4, 11.)],
+    bridges: &[(8.36, 8.7, 11.), (10.25, 10.8, 9.)],
+    arches: &[1.5, 7.5, 11.5, 15.5],
+    surf: &[(7.5, 11.5, 1)],
+    ..BASE
+};
+
+fn carnival(x: &mut Ctx) {
+    x.arches("arch", 1.);
+    // The big wheel still turns
+    if let Some(&(p, r)) = x.clearings(1, true).first() {
+        let q = x.facing(p);
+        let k = (r / 7.).min(2.2);
+        x.keep.push((p, 7. * k));
+        x.place("carousel", at(p).with_rotation(q).with_scale(Vec3::splat(k)));
+        x.lamp(p + Vec3::Y * 9. * k, [1., 0.6, 0.25], 6_000_000., 50.);
+    }
+    x.landmarks(&["tent", "carousel", "tent"], true, 1.8);
+    x.landmarks(&["mansion", "tent", "carousel", "tent"], false, 1.8);
+    x.row(&["tent"], (17.6, 2.), 26., 0., 5., 1.);
+    x.street("lamp", (0., 20.), 24., Some(([1., 0.5, 0.18], 1_700_000.)));
+    x.strings((18., 2.), 24., &[0xFFB040, 0x7CFF6A, 0xB07CFF], 2.8);
+    spooks(x, 26);
+}
+
+fn spooks(x: &mut Ctx, ghosts: usize) {
+    x.row(&["pumpkin0", "pumpkin1"], (0.2, 19.9), 13., 0., 1.3, 0.8);
+    x.wild(&["deadtree"], 150, (4., 80.), (0.8, 1.6));
+    x.wild(&["grave0", "grave1", "grave2"], 170, (2.4, 40.), (0.8, 1.3));
+    x.wild(&["pumpkin0", "pumpkin1"], 110, (1.8, 50.), (0.5, 1.7));
+    x.wild(&["rock0", "rock1"], 60, (2., 60.), (0.5, 2.));
+    x.hang(&["ghost"], ghosts, (1.5, 18.), (1.4, 5.), (1., 1.7));
+    for k in 0..9 {
+        let f = x.t.frame(k as f32 / 9. * x.t.len);
+        x.flock("bat", 5, f.pos + Vec3::Y * 15., 9., (8., 18.), 1.3);
+    }
+    x.grass(330, 14., 0.5, (0x2A3E3E, 0x7E9A7A), &[0xB07CFF, 0x7CFF9A]);
+}
+
+const MOOR: Look = Look {
+    top: (0x1A2A40, 0.9),
+    horizon: (0x7E9A94, 0.7),
+    below: (0x26343A, 0.8),
+    sun: Vec3::new(-0.5, 0.3, 0.6),
+    disc: 0.993,
+    sun_col: (0xE0FFF0, 0.9),
+    cloud: (0x5E767E, 0.7),
+    cover: 0.68,
+    stars: 0.5,
+    light: (5200., 0xC4E0E0),
+    fog: 0x5E7E7E,
+    fog_sun: (0xD0F0E0, 0.3),
+    fog_far: 250.,
+    env: 3000.,
+    saturation: 0.98,
+    land: [skin(DIRT, 0x5E5448, 0x4A4238, 5.), skin(GRASS, 0x7E8A54, 0x5A7050, 4.), skin(ROCK, 0x6A7478, 0x505A60, 11.), skin(STONE, 0x7E8688, 0x646C70, 4.).joint(1.)],
+    grow: (0.4, 1.6, 0.85),
+    way: [skin(STONE, 0x7E8482, 0x666C6C, 4.2).joint(1.), skin(PLANKS, 0x7E6A56, 0x645242, 3.4), skin(DIRT, 0x5E5040, 0x4A4034, 5.), skin(DIRT, 0x5E5448, 0x4A4238, 5.)],
+    kerb: Kerb::Stripes(0x5E6E6A, 0x8E9A92),
+    rail: Rail::Rope(0x4A4038, 0x8E8470),
+    liquid: Some(Liquid { kind: Fluid::Goo, deep: 0x1E3A2A, shallow: 0x4E7E4E }),
+    weather: Weather { rate: 30., col: [0.5, 2., 1.4, 0.6], ..FIREFLIES },
+    ..LOOK
+};
+
+pub const WRAITH: TrackDef = TrackDef {
+    name: "Wraithmoor",
+    blurb: "Lost in the fog: broken causeways, clinging mud, and the wind",
+    path: Path::Corners(1.05, &[
+        (-145., 0., 55., 6.),
+        (-242., 65., 45., 8.),
+        (-215., 168., 45., 12.),
+        (-92., 155., 38., 16.),
+        (-62., 262., 40., 18.),
+        (62., 285., 48., 14.),
+        (102., 178., 40., 10.),
+        (212., 200., 45., 8.),
+        (245., 78., 45., 6.),
+        (150., 0., 50., 6.),
+    ]),
+    land: Land::Pools(1.8),
+    look: &MOOR,
+    place: wraith,
+    tune: Tune { bpm: 120., root: 52., minor: true, chords: [0., 1., 8., 7., 0., 3., 1., 7.], seed: 191, kick: &[0, 6], bass: &[0, 6, 8], lead: Lead::Organ, perc: Perc::None, ..BASE_TUNE },
+    ramps: &[kicker(18.5, 0.4)],
+    blocks: &[(4.6, 0.), (14.5, 0.)],
+    movers: &[(6.4, 0.8, 1.), (6.7, 0.8, 1.2), (16.5, 0.8, 1.1)],
+    machines: &[machine(4.35, 0., Act::Bolt, 5., 0.), machine(19.4, -0.4, Act::Bolt, 5., 0.3), machine(19.6, 0.4, Act::Bolt, 5., 0.8)],
+    zones: &[zone(2.2, 2.8, (0., 1.), Does::Bog(0.6)), zone(12.3, 12.8, (-1., 0.), Does::Bog(0.6)), zone(16.1, 16.85, (-1., 1.), Does::Wind(8.))],
+    gaps: &[(10.25, 11.), (8.45, 10.)],
+    bridges: &[(8.3, 8.85, 8.), (10.1, 10.75, 8.)],
+    arches: &[0.6, 7.5, 13.5],
+    surf: &[(8., 11., 1), (2.1, 2.9, 2), (12.2, 12.9, 2)],
+    tide: (4., 4.),
+    ..BASE
+};
+
+fn wraith(x: &mut Ctx) {
+    x.arches("arch", 1.);
+    x.landmarks(&["mansion"], true, 1.5);
+    x.landmarks(&["mansion", "mansion"], false, 1.8);
+    x.street("lamp", (0., 20.), 34., Some(([0.75, 1., 0.5], 1_500_000.)));
+    x.row(&["fence"], (19.2, 1.), 3.8, 0., 0.7, 1.);
+    x.row(&["fence"], (12.9, 14.), 3.8, 0., 0.7, 1.);
+    spooks(x, 40);
+}

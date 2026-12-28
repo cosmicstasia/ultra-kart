@@ -847,6 +847,9 @@ mod tests {
                 k.step(&t, 1. / 120.);
                 // Over a flight, the wing may carry even a crawling kart across
                 fell |= k.ev.fell || k.ev.wing;
+                if fell && k.grounded && k.progress > start + 20. {
+                    break;
+                }
             }
             assert!(fell && k.progress > start + 20. && k.grounded, "{} {fell} {} {} {}", t.def().name, k.progress - start, k.grounded, k.glide);
         }
@@ -892,6 +895,7 @@ mod tests {
 
     #[test]
     fn flights_land_whatever_the_player_does() {
+        let mut bad = vec![];
         for i in 0..TRACKS.len() {
             for g in Track::new(i).glides {
                 for racer in 0..RACERS.len() {
@@ -900,13 +904,16 @@ mod tests {
                         if racer == 0 {
                             println!("{:14} lift {lift} steer {steer} falls {falls} hoops {hoops} air {air:.1}s top {top:.1}", TRACKS[i].name);
                         }
-                        assert!(falls == 0 && air > 2., "{} racer {racer} lift {lift} steer {steer}: falls {falls} air {air}", TRACKS[i].name);
+                        if falls > 0 || air <= 2. {
+                            bad.push(format!("{} racer {racer} lift {lift} steer {steer}: falls {falls} air {air}", TRACKS[i].name));
+                        }
                     }
                     // Being hit in the air costs height, and at worst one rescue
                     assert!(fly(i, racer, g, 0., 0., true).0 <= 1);
                 }
             }
         }
+        assert!(bad.is_empty(), "{bad:#?}");
     }
 
     #[test]

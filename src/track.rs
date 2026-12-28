@@ -5,12 +5,15 @@ use bevy::prelude::*;
 /// Control point: x, z, height, half-width, has guard rail.
 pub type Cp = (f32, f32, f32, f32, bool);
 
-/// One piece of a lap laid out as a list of turns.
+/// A corner on the map: x, z, how wide it is rounded in metres, and height.
+pub type Corner = (f32, f32, f32, f32);
+
+/// One piece of a lap, once its corners are rounded.
 #[derive(Clone, Copy, Debug)]
-pub enum Seg {
+enum Seg {
     /// Straight on: metres, and the height it ends at.
     S(f32, f32),
-    /// A bend: radius, degrees (right is positive), and the height it ends at.
+    /// A bend: radius, radians (right is positive), and the height it ends at.
     C(f32, f32, f32),
 }
 
@@ -19,12 +22,13 @@ pub enum Seg {
 pub enum Path {
     /// Control points to curve through, and a scale for x and z.
     Points(f32, &'static [Cp]),
-    /// Straights and bends. They need only roughly meet: straights are stretched to close the lap.
-    /// The whole number of an `at` then counts segments, so 3.5 is halfway along the fourth.
-    Turns(&'static [Seg]),
+    /// Corners joined by straights, and a scale for x and z. The lap starts halfway between the last
+    /// corner and the first. An `at` then counts pieces: 0 is the run to the first corner, 1 that
+    /// corner, 2 the next straight, so 4.5 is halfway from the second corner to the third.
+    Corners(f32, &'static [Corner]),
 }
 
-/// Places (`at`) are 0..1 around the lap, or count segments on a `Path::Turns`;
+/// Places (`at`) are 0..1 around the lap, or count segments on a `Path::Corners`;
 /// `lat` is -1..1 across the road.
 #[derive(Clone, Copy)]
 pub struct RampDef {
@@ -174,7 +178,7 @@ pub struct TrackDef {
     pub look: &'static crate::look::Look,
     pub place: fn(&mut crate::ctx::Ctx),
     pub tune: crate::audio::Tune,
-    /// Half-width of a `Path::Turns`, and stretches that differ: from, to, half-width.
+    /// Half-width of a `Path::Corners`, and stretches that differ: from, to, half-width.
     pub width: f32,
     pub widths: &'static [(f32, f32, f32)],
     /// Stretches without a guard rail.
@@ -216,7 +220,7 @@ pub struct TrackDef {
 pub const BASE: TrackDef = TrackDef {
     name: "",
     blurb: "",
-    path: Path::Turns(&[]),
+    path: Path::Corners(1., &[]),
     land: Land::Flat,
     look: &crate::look::BASE,
     place: |_| {},
@@ -296,14 +300,12 @@ pub struct Track {
     pub ice: Vec<bool>,
     /// Depth below the deck, or 0 on solid ground.
     pub bridge: Vec<f32>,
-    /// Arches over the road, as fractions of the lap.
-    pub arches: Vec<f32>,
     pub tidal: Vec<Tidal>,
     /// From and to in metres, and which surface.
     pub surf: Vec<(f32, f32, u8)>,
     pub paved: Vec<(f32, f32)>,
     pub gravity: f32,
-    /// Where each segment of a `Path::Turns` starts, as a fraction of the lap.
+    /// Where each segment of a `Path::Corners` starts, as a fraction of the lap.
     pub starts: Vec<f32>,
 }
 #[derive(Clone, Copy)]
@@ -382,10 +384,32 @@ fn curve(scale: f32, cps: &[Cp]) -> Line {
     Line { pts, starts: vec![] }
 }
 
-/// Follow a list of straights and bends, stretching the straights until the ends meet.
+/// The straights and bends between corners.
+fn round_off(scale: f32, corners: &[Corner]) -> Vec<Seg> {
+    let n = corners.len();
+    let p = |i: usize| Vec2::new(corners[i % n].0, corners[i % n].1) * scale;
+    // How far each bend turns, and how much of the straights it uses up
+    let bend: Vec<(f32, f32)> = (0..n)
+        .map(|i| {
+            let a = (p(i) - p(i + n - 1)).angle_to(p(i + 1) - p(i));
+            (a, corners[i].2 * (a.abs() / 2.).tan())
+        })
+        .collect();
+    let first = p(n - 1).distance(p(0)) / 2.;
+    let mut out = vec![];
+    for i in 0..n {
+        let run = if i == 0 { first } else { p(i - 1).distance(p(i)) - bend[i - 1].1 };
+        out.push(Seg::S((run - bend[i].1).max(6.), corners[i].3));
+        out.push(Seg::C(corners[i].2, bend[i].0, corners[i].3));
+    }
+    out.push(Seg::S((first - bend[n - 1].1).max(6.), (corners[n - 1].3 + corners[0].3) / 2.));
+    out
+}
+
+/// Follow straights and bends, easing in and out and stretching the straights until the ends meet.
 fn turns(segs: &[Seg], d: &TrackDef) -> Line {
-    let turn: f32 = segs.iter().map(|s| if let Seg::C(_, a, _) = s { a.to_radians() } else { 0. }).sum();
-    let mut lens: Vec<f32> = segs.iter().map(|s| match *s { Seg::S(l, _) => l, Seg::C(r, a, _) => r * a.to_radians().abs() }).collect();
+    let turn: f32 = segs.iter().map(|s| if let Seg::C(_, a, _) = s { *a } else { 0. }).sum();
+    let mut lens: Vec<f32> = segs.iter().map(|s| match *s { Seg::S(l, _) => l, Seg::C(r, a, _) => r * a.abs() }).collect();
     let mut starts = vec![];
     let mut line: Vec<Vec2> = vec![];
     for round in 0..12 {
@@ -402,11 +426,11 @@ fn turns(segs: &[Seg], d: &TrackDef) -> Line {
                 from += lens[k];
                 starts.push(from / total);
                 if let Seg::C(_, a, _) = segs[k] {
-                    base += a.to_radians();
+                    base += a;
                 }
                 k += 1;
             }
-            head.push(base + if let Seg::C(_, a, _) = segs[k] { a.to_radians() * (s - from) / lens[k] } else { 0. });
+            head.push(base + if let Seg::C(_, a, _) = segs[k] { a * (s - from) / lens[k] } else { 0. });
         }
         const EASE: usize = 9;
         let soft: Vec<f32> = (0..n)
@@ -442,7 +466,7 @@ fn turns(segs: &[Seg], d: &TrackDef) -> Line {
         for s in segs {
             dirs.push(if let Seg::S(..) = s { Vec2::from_angle(heading) } else { Vec2::ZERO });
             if let Seg::C(_, a, _) = s {
-                heading += a.to_radians();
+                heading += a;
             }
         }
         let m = dirs.iter().zip(&lens).fold(Mat2::ZERO, |m, (d, l)| m + Mat2::from_cols(*d * d.x, *d * d.y) * *l);
@@ -494,7 +518,7 @@ impl Track {
         let d = &TRACKS[index];
         let Line { pts: mut dense, starts } = match d.path {
             Path::Points(k, cps) => curve(k, cps),
-            Path::Turns(segs) => turns(segs, d),
+            Path::Corners(k, c) => turns(&round_off(k, c), d),
         };
         dense.push(dense[0]);
         let mut cum = vec![0.];
@@ -623,7 +647,6 @@ impl Track {
                     bridges.iter().find(|b| within(x, b.0, b.1)).map_or(under, |b| b.2)
                 })
                 .collect(),
-            arches: d.arches.iter().map(|a| w(*a)).collect(),
             surf: d.surf.iter().map(|z| (w(z.0) * len, w(z.1) * len, z.2)).collect(),
             paved: d.paved.iter().map(|z| (w(z.0) * len, if z.1 - z.0 == 1. { w(z.0) + 1. } else { w(z.1) } * len)).collect(),
             gravity: d.gravity,
@@ -1078,22 +1101,26 @@ mod tests {
 
     #[test]
     fn features_leave_room_to_race() {
+        let mut bad = vec![];
         for i in 0..TRACKS.len() {
             let t = Track::new(i);
             let name = t.def().name;
             for (s, d) in &t.blocks {
-                assert!(t.frame(*s).hw - d.abs() - BLOCK_R > 2.5, "{name}: no way past the block at {s}");
-            }
-            for r in &t.ramps {
-                assert!(t.blocks.iter().all(|b| t.delta(r.s, b.0).abs() > 30.), "{name}: block too near a ramp");
+                if t.frame(*s).hw - d.abs() - BLOCK_R <= 2.5 {
+                    bad.push(format!("{name}: no way past the block at {s}"));
+                }
+                if let Some(r) = t.ramps.iter().find(|r| t.delta(r.s, *s).abs() <= 30.) {
+                    bad.push(format!("{name}: the block at {s} is too near the ramp at {}", r.s));
+                }
             }
             for g in (0..t.n).filter(|g| t.gap[*g] && !t.gap[g - 1]) {
-                let s = g as f32 * t.ds;
+                let s = (g as f32 + 0.1) * t.ds;
                 let r = t.ramps.iter().find(|r| (0. ..4.).contains(&t.delta(r.s + r.len, s)));
                 assert!(r.is_some_and(|r| r.half >= t.frame(s).hw + t.shoulder - 0.3), "{name}: gap at {s} has no full-width ramp");
                 assert!(!t.gap[t.at(t.past_gap(s).unwrap())]);
             }
         }
+        assert!(bad.is_empty(), "{bad:#?}");
     }
 
     #[test]

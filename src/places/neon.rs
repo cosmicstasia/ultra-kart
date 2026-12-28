@@ -42,6 +42,7 @@ pub const SKYWAY: TrackDef = TrackDef {
     land: Land::Void,
     look: &LOOK,
     place: skyway,
+    tune: Tune { bpm: 154., root: 54., minor: true, chords: [0., 8., 3., 10., 0., 8., 5., 7.], seed: 90, kick: FOUR, bass: OFFBEAT, busy: true, lead: Lead::Saws, ..BASE_TUNE },
     path: Path::Points(1.35, &[
         (0., 0., 20., 9., true),
         (90., 0., 20., 9., true),
@@ -140,5 +141,83 @@ fn rings(x: &mut Ctx, n: usize) {
         m.torus(f.pos + Vec3::Y * 1.5, q, f.hw + x.t.shoulder + 2.6, Vec2::splat(0.16), 1., c, (56, 8));
         x.glow(m);
         x.lamp(f.pos + Vec3::Y * 7., [c[0] / 5., c[1] / 5., c[2] / 5.], 1_100_000., 34.);
+    }
+}
+
+const STREET: Look = Look {
+    packs: &["neon", "metro"],
+    top: (0x080A22, 1.),
+    horizon: (0x4E2A86, 0.7),
+    fog: 0x2A1E58,
+    fog_far: 420.,
+    sun: Vec3::new(-0.4, 0.6, 0.6),
+    stars: 0.7,
+    aurora: 0.,
+    cover: 0.6,
+    land: [skin(TILES, 0x4B5078, 0x3C4066, 4.).joint(0.8), skin(TILES, 0x4B5078, 0x3C4066, 4.).joint(0.8), skin(CONCRETE, 0x3A3E60, 0x2C3050, 8.), skin(TILES, 0x565C88, 0x444A72, 3.5).joint(1.)],
+    way: [skin(ASPHALT, 0x4A4E68, 0x3C4058, 3.), skin(METAL, 0x5A6088, 0x484E74, 3.), skin(TILES, 0x565C88, 0x444A72, 4.), skin(ASPHALT, 0x4A4E68, 0x3C4058, 3.)],
+    gloss: (0.22, 0.15),
+    paint: Paint::Lines(0xDCE4F8, 0xFFD23F),
+    kerb: Kerb::Glow([0.1, 2.6, 4.2], [4.2, 0.35, 3.]),
+    weather: Weather { rate: 150., ..RAIN },
+    ..LOOK
+};
+
+pub const METRO: TrackDef = TrackDef {
+    name: "Midnight Metro",
+    blurb: "Rain-slick streets, square corners, and trains that will not stop",
+    path: Path::Corners(1.12, &[
+        (210., 0., 27., 12.),
+        (210., 112., 25., 8.),
+        (62., 112., 27., 1.),
+        (62., -108., 27., 1.),
+        (-48., -108., 25., 3.),
+        (-48., -198., 25., 6.),
+        (-150., -198., 25., 8.),
+        (-150., -102., 25., 8.),
+        (-240., -102., 25., 10.),
+        (-240., 0., 27., 12.),
+    ]),
+    land: Land::Flat,
+    look: &STREET,
+    place: metro,
+    tune: Tune { bpm: 138., root: 53., minor: true, chords: [0., 3., 8., 10., 0., 3., 5., 7.], seed: 109, kick: FOUR, bass: OFFBEAT, lead: Lead::Pulse, perc: Perc::Shaker, ..BASE_TUNE },
+    width: 9.,
+    arches: &[],
+    paved: &[(0., 1.)],
+    ramps: &[kicker(6.25, -0.4), kicker(18.5, 0.4)],
+    blocks: &[(12.6, 0.), (4.7, 0.)],
+    movers: &[(2.5, 0.8, 1.1), (10.5, 0.8, 1.2), (14.5, 0.75, 1.3)],
+    machines: &[machine(4.4, 0., Act::Cross, 6., 0.), machine(8.5, 0., Act::Cross, 6., 0.5), machine(12.35, 0., Act::Cross, 7., 0.3), machine(6.75, 0., Act::Spring, 1., 0.)],
+    gaps: &[(16.45, 10.)],
+    bridges: &[(0.12, 0.66, 11.), (16.3, 16.85, 6.)],
+    surf: &[(6., 10., 2)],
+    ..BASE
+};
+
+fn metro(x: &mut Ctx) {
+    x.town(&["shop0", "shop1", "shop2"], (0., 20.), 2, 2.4, 1.15);
+    x.tunnel(&["frame"], (8.1, 9.9), 10., 1., Some([0.55, 0.75, 1.]));
+    x.over("frame", 0.6, 1.);
+    x.over("frame", 14.2, 1.);
+    x.street("lamp", (0., 20.), 25., Some(([0.6, 0.6, 1.], 1_500_000.)));
+    x.row(&["holotree", "vending", "holotree"], (0.1, 19.9), 17., 0., 0.7, 1.);
+    billboards(x, 9);
+    x.traffic("flyer0", 7, 17., 15., 12., 1.2);
+    x.traffic("flyer1", 7, -15., -15., 15., 1.2);
+    // The city behind, street after street
+    let (lo, hi) = x.t.bounds();
+    let mut stood: Vec<Vec3> = vec![];
+    for _ in 0..1100 {
+        let p = Vec3::new(x.rng.range(lo.x - 240., hi.x + 240.), 0., x.rng.range(lo.y - 240., hi.y + 240.));
+        if stood.iter().any(|q| q.distance(p) < 30.) || !x.fits(p, 15., 40.) {
+            continue;
+        }
+        stood.push(p);
+        let k = x.rng.index(3);
+        let d = x.t.nearest(p.x, p.z).0;
+        let sunk = x.rng.range(20., 50.) * smooth(200., 40., d);
+        let q = turned(x.rng.index(4) as f32 * PI / 2.);
+        x.place(["tower0", "tower1", "tower2"][k], at(p - Vec3::Y * sunk).with_rotation(q));
     }
 }

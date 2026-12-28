@@ -311,3 +311,86 @@ fn wild(x: &mut Ctx) {
     x.balloons(5);
     x.grass(480, 14., 0.44, (0x2F7A2C, 0xA6D957), &[0xFF5D73, 0xFFD23F, 0xFFFFFF, 0xC77DFF]);
 }
+
+const NIGHT: Look = Look {
+    top: (0x0C1438, 1.),
+    horizon: (0x6A4A9A, 0.85),
+    below: (0x142244, 0.8),
+    sun: Vec3::new(0.5, 0.34, -0.62),
+    disc: 0.9965,
+    sun_col: (0xFFF2D0, 1.1),
+    cloud: (0x4A3E78, 0.7),
+    cover: 0.42,
+    stars: 1.8,
+    light: (5200., 0xC4CCFF),
+    fog: 0x3E3A78,
+    fog_sun: (0xE0D0FF, 0.2),
+    fog_far: 700.,
+    env: 4000.,
+    exposure: 0.25,
+    bloom: 0.24,
+    gloss: (0.6, 0.),
+    liquid: Some(Liquid { kind: Fluid::Water, deep: 0x0A1E4E, shallow: 0x2E7EA8 }),
+    weather: Weather { rate: 12., ..FIREFLIES },
+    ..LOOK
+};
+
+pub const MARINA: TrackDef = TrackDef {
+    name: "Moonlit Marina",
+    blurb: "Race round the harbour by lamplight and jump the open drawbridge",
+    path: Path::Corners(1.1, &[
+        (-188., 0., 44., 4.),
+        (-188., 112., 32., 5.),
+        (-92., 112., 28., 6.),
+        (-92., 205., 38., 9.),
+        (62., 205., 42., 9.),
+        (62., 95., 32., 6.),
+        (182., 95., 42., 4.),
+        (182., 0., 42., 4.),
+    ]),
+    land: Land::Coast { cliffs: 99. },
+    look: &NIGHT,
+    place: marina,
+    tune: Tune { bpm: 124., root: 62., chords: [0., 9., 5., 7., 4., 9., 2., 7.], seed: 107, kick: &[0, 8, 10], bass: &[0, 6, 8, 14], lead: Lead::MusicBox, perc: Perc::Shaker, ..BASE_TUNE },
+    ramps: &[kicker(6.5, 0.4), kicker(14.5, -0.4)],
+    blocks: &[(4.6, 0.), (12.4, 0.)],
+    movers: &[(2.4, 0.8, 0.9), (2.7, 0.8, 1.1), (10.6, 0.8, 1.)],
+    machines: &[machine(12.65, 0.45, Act::Spring, 1., 0.)],
+    gaps: &[(8.42, 12.)],
+    bridges: &[(8.3, 8.8, 10.)],
+    arches: &[],
+    surf: &[(16., 2.9, 2), (8.25, 8.85, 1), (10., 12., 1)],
+    paved: &[(13.6, 3.6)],
+    tide: (0.4, 0.4),
+    ..BASE
+};
+
+fn marina(x: &mut Ctx) {
+    let level = x.level();
+    x.town(&["shop0", "house0", "shop1", "house1", "shop2", "house2"], (13.8, 3.4), 2, 7., 1.15);
+    x.street("lamp", (0., 17.), 24., Some(([1., 0.66, 0.34], 1_900_000.)));
+    x.strings((14., 3.), 30., &[0xFFB040, 0xFF6A5A, 0x6AC8FF, 0xFFE08A], 2.8);
+    x.row(&["stall0", "crates", "stall1", "nets"], (14.2, 3.), 15., 0., 1.2, 1.);
+    x.landmarks(&["lighthouse"], false, 1.6);
+    if let Some(&(p, r)) = x.clearings(1, true).first() {
+        let k = (r / 9.).clamp(1., 2.);
+        let q = x.facing(p);
+        x.keep.push((p, 12. * k));
+        x.turning("ferris", at(p).with_rotation(q).with_scale(Vec3::splat(k)), Vec3::Y * 12.5, 0.16);
+    }
+    // Boats all along the front, and a few riding at anchor
+    for k in 0..46 {
+        let at_ = x.t.to_at((k as f32 + 0.5) / 46.);
+        let f = x.t.frame(x.s(at_));
+        let p = (f.pos - f.right * (f.hw + x.t.shoulder + 22. + 14. * (k % 3) as f32)).with_y(level);
+        if x.t.terrain(p.x, p.z) > level - 1.2 || !x.fits(p, 5., 6.) {
+            continue;
+        }
+        x.keep.push((p, 6.));
+        let yaw = yaw_of(f.right) + x.rng.range(-0.4, 0.4);
+        x.moving(["trawler", "rowboat", "boat"][k % 3], at(p), Motion::Float { base: p.with_y(0.), yaw, rate: 0.9 });
+    }
+    x.afloat(&["boat", "buoy", "rowboat", "trawler"], 60, (8., 90.), (0.9, 1.3));
+    x.leapers("dolphin", 4, 0.6, -1., 40., 1.);
+    wild(x);
+}

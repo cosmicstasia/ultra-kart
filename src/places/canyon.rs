@@ -38,6 +38,7 @@ pub const EMBER: TrackDef = TrackDef {
     land: Land::Mesas(13.),
     look: &LOOK,
     place: ember,
+    tune: Tune { bpm: 132., root: 57., minor: true, chords: [0., 0., 10., 8., 0., 3., 10., 7.], seed: 64, kick: &[0, 6, 10], bass: &[0, 3, 6, 8, 11, 14], lead: Lead::Twang, ..BASE_TUNE },
     path: Path::Points(1.25, &[
         (0., 0., 8., 8.5, true),
         (80., 5., 8., 8.5, true),
@@ -119,4 +120,72 @@ fn dry_land(x: &mut Ctx) {
     x.wild(&["deadtree"], 30, (2.4, 40.), (0.9, 1.5));
     x.balloons(8);
     x.grass(130, 16., 0.5, (0x8A6A35, 0xE2C36F), &[]);
+}
+
+const GULCH_LOOK: Look = Look {
+    packs: &["canyon", "western"],
+    top: (0x3E7AC8, 0.9),
+    horizon: (0xFFD8A0, 1.05),
+    sun: Vec3::new(0.62, 0.4, 0.4),
+    fog: 0xE8C49A,
+    way: [skin(DIRT, 0xC08A5A, 0xA8744A, 5.), skin(PLANKS, 0xB07F50, 0x8E6240, 3.4), skin(DIRT, 0x8E6A52, 0x74543E, 5.), skin(SAND, 0xDDA468, 0xC98850, 5.)],
+    paint: Paint::None,
+    ..LOOK
+};
+
+pub const GULCH: TrackDef = TrackDef {
+    name: "Prospector's Gulch",
+    blurb: "Through the old gold mine, and mind the trains",
+    path: Path::Corners(0.86, &[
+        (230., 0., 40., 8.),
+        (230., 96., 30., 10.),
+        (-20., 96., 30., 17.),
+        (-20., 190., 30., 20.),
+        (230., 190., 30., 26.),
+        (230., 284., 38., 28.),
+        (-112., 284., 44., 19.),
+        (-112., 160., 40., 14.),
+        (-196., 130., 40., 11.),
+        (-196., 0., 44., 8.),
+    ]),
+    land: Land::Mesas(12.),
+    look: &GULCH_LOOK,
+    place: gulch,
+    tune: Tune { bpm: 148., root: 55., chords: [0., 0., 5., 0., 7., 5., 0., 7.], seed: 103, kick: &[0, 4, 8, 12], bass: &[0, 4, 8, 12], lead: Lead::Twang, perc: Perc::Wood, ..BASE_TUNE },
+    ramps: &[kicker(4.3, 0.4), kicker(16.5, -0.4)],
+    blocks: &[(4.7, 0.), (14.5, 0.)],
+    movers: &[(8.3, 0.8, 1.), (8.6, 0.8, 1.2)],
+    machines: &[machine(0.7, 0., Act::Cross, 8., 0.), machine(12.8, 0., Act::Cross, 7., 0.4), machine(18.5, 0., Act::Cross, 8., 0.6), machine(4.5, 0., Act::Vent, 4., 0.)],
+    gaps: &[(12.3, 13.)],
+    bridges: &[(12.22, 12.46, 18.)],
+    arches: &[7.5, 15.5],
+    surf: &[(12.1, 12.6, 1), (6., 10., 2)],
+    ..BASE
+};
+
+fn gulch(x: &mut Ctx) {
+    x.arches("arch", 1.05);
+    x.town(&["shop0", "shop1", "shop2"], (17.8, 1.2), 1, 5., 1.2);
+    x.tunnel(&["timber"], (8.08, 8.92), 9., 1., Some([1., 0.55, 0.22]));
+    x.strings((19., 0.6), 34., &[0xD8482E, 0xFFF3DC, 0x2B78A0], 0.);
+    for (k, at_) in [1.5, 5.2, 11.5, 13.4, 15.2].into_iter().enumerate() {
+        x.prop("watertower", at_, if k % 2 == 0 { 1. } else { -1. }, 3., 1.1, 0.);
+    }
+    x.row(&["gold"], (6., 11.), 12., 0., 1.4, 0.9);
+    if let Some(&(p, r)) = x.clearings(1, true).first() {
+        ore_train(x, p, r - 5.);
+        x.place("mine", at(p).with_rotation(turned(0.7)).with_scale(Vec3::splat(1.3)));
+    }
+    // Rails where the trains go over
+    for m in x.t.def().machines.iter().filter(|m| m.act == Act::Cross) {
+        let f = x.t.frame(x.s(m.at));
+        let mut rails = Mb::new();
+        let w = f.hw + x.t.shoulder;
+        for side in [-0.95f32, 0.95] {
+            rails.tube(&[x.t.point(x.s(m.at) + side, -w) + Vec3::Y * 0.04, x.t.point(x.s(m.at) + side, w) + Vec3::Y * 0.04], &[0.07], hex(0x9AA2AE), 6);
+        }
+        x.solid(rails, 0.3, 0.9);
+    }
+    windmills(x, 6);
+    dry_land(x);
 }

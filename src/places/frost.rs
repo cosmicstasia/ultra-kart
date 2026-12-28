@@ -36,6 +36,7 @@ pub const FROSTFALL: TrackDef = TrackDef {
     land: Land::Ridges(88.),
     look: &LOOK,
     place: frostfall,
+    tune: Tune { bpm: 138., root: 62., chords: [0., 5., 9., 7., 0., 5., 2., 7.], seed: 33, kick: &[0, 8, 11], lead: Lead::Bells, perc: Perc::Sleigh, ..BASE_TUNE },
     path: Path::Points(1.22, &[
         (0., 0., 12., 8.5, true),
         (80., 0., 12., 8.5, true),
@@ -165,4 +166,88 @@ fn woods(x: &mut Ctx, pines: usize) {
             m.sq(p, Vec3::new(s * 1.5, s * 0.5, s * 1.3), (1., 1.), Quat::IDENTITY, hex(0xFAFCFF), 9);
         }
     });
+}
+
+const FLOE_LOOK: Look = Look {
+    packs: &["frost", "polar"],
+    top: (0x12306E, 0.95),
+    horizon: (0x8ED0E8, 0.95),
+    below: (0x3E7EA8, 0.7),
+    sun: Vec3::new(-0.6, 0.24, 0.55),
+    sun_col: (0xFFD8B0, 1.2),
+    cloud: (0xE8D8F4, 1.1),
+    cover: 0.34,
+    stars: 0.6,
+    aurora: 0.9,
+    light: (7600., 0xFFE4D2),
+    fog: 0x9FCBE4,
+    fog_far: 900.,
+    env: 1400.,
+    exposure: 0.05,
+    grow: (0.4, 1.4, 0.9),
+    way: [skin(SNOW, 0xDCE8F6, 0xC4D8EE, 5.), skin(SLATE, 0x9FD0F0, 0xC8E8FA, 5.), skin(PLANKS, 0x9A7450, 0x7C5A3C, 3.4), skin(SNOW, 0xF2F6FF, 0xE2ECFA, 6.)],
+    gloss: (0.6, 0.),
+    paint: Paint::None,
+    rail: Rail::Rope(0xE8432F, 0xF4F8FF),
+    liquid: Some(Liquid { kind: Fluid::Water, deep: 0x0A3E6E, shallow: 0x58C0E0 }),
+    weather: Weather { rate: 45., ..SNOWFALL },
+    roll: Roll::Roam,
+    ..LOOK
+};
+
+pub const FLOE: TrackDef = TrackDef {
+    name: "Penguin Floe",
+    blurb: "Hop between the floes and dodge the locals on their bellies",
+    path: Path::Corners(1.05, &[
+        (-165., -10., 55., 4.),
+        (-238., 88., 44., 4.),
+        (-142., 158., 38., 6.),
+        (-182., 262., 45., 9.),
+        (-45., 298., 48., 11.),
+        (32., 198., 42., 7.),
+        (148., 238., 46., 5.),
+        (222., 138., 46., 4.),
+        (128., 72., 28., 4.),
+        (165., -10., 34., 4.),
+    ]),
+    land: Land::Islands(-7.),
+    look: &FLOE_LOOK,
+    place: floe,
+    tune: Tune { bpm: 142., root: 64., chords: [0., 5., 0., 7., 9., 5., 2., 7.], seed: 111, kick: &[0, 8, 11], bass: &[0, 4, 8, 12], lead: Lead::Bells, perc: Perc::Sleigh, ..BASE_TUNE },
+    width: 9.,
+    ramps: &[kicker(6.5, 0.4)],
+    blocks: &[(14.5, 0.)],
+    movers: &[(2.4, 0.8, 0.9), (2.7, 0.8, 1.2), (10.4, 0.8, 1.), (18.5, 0.75, 1.1)],
+    machines: &[machine(12.4, 0., Act::Vent, 4., 0.), machine(10.7, -0.45, Act::Vent, 4., 0.5)],
+    gaps: &[(4.4, 11.), (12.6, 11.)],
+    glides: &[(8.12, 9.25)],
+    ice: &[(5.1, 5.9), (13., 14.), (16.2, 16.8)],
+    bridges: &[(4.25, 4.8, 9.), (12.5, 12.95, 9.)],
+    arches: &[1.5, 7.5, 15.5],
+    surf: &[(5., 6., 1), (12.9, 14.1, 1), (16.1, 16.9, 1)],
+    tide: (0., 0.),
+    ..BASE
+};
+
+fn floe(x: &mut Ctx) {
+    x.arches("arch", 1.);
+    let level = x.level();
+    // Bergs and drifting ice all round
+    for (k, p) in x.spots(120, 10., 130., |p| p.y < level - 3.).into_iter().enumerate() {
+        let size = x.rng.range(0.7, 2.2);
+        if !x.fits(p, 5. * size, 9. * size) {
+            continue;
+        }
+        x.keep.push((p, 5. * size));
+        let q = turned(x.rng.range(0., TAU));
+        x.place(if k % 2 == 0 { "berg0" } else { "berg1" }, at(p.with_y(level - 0.5)).with_rotation(q).with_scale(Vec3::splat(size)));
+    }
+    x.afloat(&["floe"], 150, (3., 80.), (0.8, 2.2));
+    x.leapers("tail", 1, 2.5, 1., 34., 1.);
+    x.row(&["igloo"], (19.2, 0.9), 26., 0., 4., 1.3);
+    x.row(&["sign"], (0.1, 19.9), 95., 1., 0.8, 1.);
+    x.row(&["penguin0", "penguin1", "penguin1"], (0., 20.), 9., 0., 1.6, 1.);
+    x.wild(&["penguin0", "penguin1"], 110, (2., 26.), (0.8, 1.2));
+    x.wild(&["crystal0", "crystal1"], 60, (2., 30.), (0.8, 2.4));
+    woods(x, 40);
 }

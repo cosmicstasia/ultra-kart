@@ -346,3 +346,41 @@ pub fn tide(race: Res<Race>, shore: Option<Res<Shoreline>>, mut q: Query<&mut Tr
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+
+    /// Every track finds its models, and nothing in its builder fails.
+    #[test]
+    fn every_world_builds() {
+        let mut w = World::new();
+        w.init_resource::<Assets<Mesh>>();
+        w.init_resource::<Assets<StandardMaterial>>();
+        w.init_resource::<Assets<ModelMaterial>>();
+        w.init_resource::<Assets<Image>>();
+        w.init_resource::<Assets<SkyMaterial>>();
+        w.init_resource::<Assets<GroundMaterial>>();
+        w.init_resource::<Assets<SeaMaterial>>();
+        w.run_system_once(crate::materials::setup).unwrap();
+        w.run_system_once(items::setup_art).unwrap();
+        let mut bad = vec![];
+        for i in 0..crate::tracks::TRACKS.len() {
+            #[allow(clippy::type_complexity)]
+            let one = move |mut c: Commands, mut a: ResMut<Assets<Mesh>>, mut b: ResMut<Assets<StandardMaterial>>, mut d: ResMut<Assets<Image>>, mut e: ResMut<Assets<SkyMaterial>>, kit: Res<Kit>, art: Res<items::ItemArt>, mut f: ResMut<Assets<GroundMaterial>>, mut g: ResMut<Assets<SeaMaterial>>| {
+                build(&mut c, &mut a, &mut b, &mut d, &mut e, &kit, &art, &Track::new(i), &mut f, &mut g);
+            };
+            let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| w.run_system_once(one).unwrap()));
+            let parts: Vec<Entity> = w.query_filtered::<Entity, With<WorldPart>>().iter(&w).collect();
+            println!("{:20} {} parts", crate::tracks::TRACKS[i].name, parts.len());
+            if ok.is_err() || parts.len() < 150 {
+                bad.push(crate::tracks::TRACKS[i].name);
+            }
+            parts.into_iter().for_each(|e| {
+                w.despawn(e);
+            });
+        }
+        assert!(bad.is_empty(), "{bad:?}");
+    }
+}

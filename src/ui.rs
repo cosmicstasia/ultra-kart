@@ -1,5 +1,5 @@
 //! Menus, HUD, pause sheet and results. Laid out for 1280x800 and scaled from there.
-use crate::{audio::*, items::Item, kart::*, materials::texture, pad::*, race::*, racers::*, track::*, util::*, view::{STEPS, region}};
+use crate::{audio::*, items::Item, kart::*, materials::texture, pad::*, race::*, racers::*, track::*, tracks::CUPS, util::*, view::{STEPS, region}};
 use bevy::{
     asset::RenderAssetUsages,
     image::{CompressedImageFormats, ImageSampler, ImageType},

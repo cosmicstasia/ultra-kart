@@ -1,5 +1,5 @@
 //! Race flow: settings, starting grid, ranking and finishing.
-use crate::{ai, audio::*, fx, items::*, kart::*, materials::*, pad::*, racers::*, track::*, util::*, view::Rigs, visual, world};
+use crate::{ai, audio::*, fx, items::*, kart::*, materials::*, pad::*, racers::*, track::*, tracks::CUPS, util::*, view::Rigs, visual, world};
 use bevy::{
     input::gamepad::{GamepadRumbleIntensity, GamepadRumbleRequest},
     prelude::*,
@@ -172,14 +172,6 @@ impl Settings {
 }
 
 /// A cup: four races, one after another.
-pub struct CupDef {
-    pub name: &'static str,
-    pub tracks: [usize; 4],
-}
-pub const CUPS: [CupDef; 2] = [
-    CupDef { name: "Kernel Cup", tracks: [0, 1, 4, 2] },
-    CupDef { name: "Compiler Cup", tracks: [3, 2, 1, 0] },
-];
 pub const POINTS: [u32; FIELD] = [12, 10, 8, 6, 4, 3, 2, 1];
 
 /// The Grand Prix under way.
