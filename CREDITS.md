@@ -22,6 +22,11 @@ endorse Ultra Kart.
 
 Fennick, Cog, Zib, Lottie, Finley and Trixie are original to Ultra Kart.
 
+## Ground textures
+
+From [Poly Haven](https://polyhaven.com/), all [CC0](https://polyhaven.com/license): Aerial Beach 01, Leafy Grass, Cliff Side,
+Asphalt Track, Weathered Planks and Cobblestone Pavement. `art/textures.py` fetches and packs them.
+
 ## Font
 
 Lilita One, under the [SIL Open Font License](src/fonts/OFL.txt).

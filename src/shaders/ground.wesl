@@ -1,0 +1,186 @@
+// Land and road surfaces: four textures blended by vertex weights, painted lines, wet sand and caustics.
+import bevy_pbr::render::{
+    pbr_fragment::pbr_input_from_standard_material,
+    mesh_view_bindings::{globals, view},
+    forward_io::{VertexOutput, FragmentOutput},
+    pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
+};
+
+struct Ground {
+    // rgb colour, a texture number
+    tint: array<vec4<f32>, 4>,
+    // rgb colour it drifts towards, a metres per repeat
+    tint2: array<vec4<f32>, 4>,
+    // sea level, 1 if there is a sea, 1 for road
+    tide: vec4<f32>,
+    // corner x, z, 1 / size of the area map
+    area: vec4<f32>,
+}
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var colours: texture_2d_array<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(101) var colours_s: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(102) var bumps: texture_2d_array<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(103) var bumps_s: sampler;
+// Height of the land, and how open it is to the sky
+@group(constants::MATERIAL_BIND_GROUP) @binding(104) var area: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(105) var area_s: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(106) var<uniform> g: Ground;
+
+struct Layer { col: vec3<f32>, n: vec2<f32>, rough: f32 }
+
+fn pick(i: i32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> Layer {
+    let k = 1.0 / g.tint2[i].a;
+    let l = i32(g.tint[i].a + 0.5);
+    let c = textureSampleGrad(colours, colours_s, uv * k, l, dx * k, dy * k).rgb;
+    let b = textureSampleGrad(bumps, bumps_s, uv * k, l, dx * k, dy * k).rgb;
+    return Layer(c * 2.0, b.xy * 2.0 - 1.0, b.z);
+}
+
+fn caustic(p0: vec2<f32>, t: f32) -> f32 {
+    var p = p0;
+    var v = 0.0;
+    for (var i = 0; i < 3; i++) {
+        let a = f32(i) * 1.7;
+        p += vec2(sin(p.y * 1.3 + t + a), cos(p.x * 1.2 - t * 0.8 + a)) * 0.55;
+        v += abs(sin(p.x + p.y * 0.4) * cos(p.y - p.x * 0.3));
+    }
+    return pow(1.0 - v / 3.0, 5.0) * 3.0;
+}
+
+@fragment
+fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
+    var pbr = pbr_input_from_standard_material(in, is_front);
+    let p = in.world_position.xyz;
+    let N = normalize(in.world_normal);
+    let road = g.tide.z > 0.5;
+    let dpx = dpdx(p);
+    let dpy = dpdy(p);
+    let away = distance(p, view.world_position);
+
+    var uv = p.xz;
+    var w = in.color;
+    if road {
+        uv = in.uv;
+        w = vec4(in.color.rgb, max(1.0 - in.color.r - in.color.g - in.color.b, 0.0));
+    }
+    let dx = dpdx(uv);
+    let dy = dpdy(uv);
+    let pdx = dpx.xz;
+    let pdy = dpy.xz;
+    // Broad patches, so nothing repeats at a glance
+    let m1 = textureSampleGrad(bumps, bumps_s, p.xz * 0.011, 2, pdx * 0.011, pdy * 0.011).xy;
+    let m2 = textureSampleGrad(bumps, bumps_s, p.zx * 0.047, 1, pdx * 0.047, pdy * 0.047).xy;
+    let broad = clamp(0.5 + (m1.x - 0.5) * 1.1 + (m2.y - 0.5) * 0.8, 0.0, 1.0);
+    if road {
+        // Sand blows in over the edges
+        let e = abs(in.color.a - 0.5) * 2.0;
+        let blown = smoothstep(0.78, 1.12, e + (broad - 0.5) * 0.75);
+        w = mix(w, vec4(0.0, 0.0, 0.0, 1.0), blown * 0.92);
+    }
+
+    var col = vec3(0.0);
+    var bump = vec3(0.0);
+    var rough = 0.0;
+    var total = 0.0;
+    // Along the surface, for bending the normal
+    var T = vec3(1.0, 0.0, 0.0);
+    var B = vec3(0.0, 0.0, -1.0);
+    if road {
+        let det = dx.x * dy.y - dx.y * dy.x;
+        let s = select(-1.0, 1.0, det > 0.0);
+        T = normalize((dpx * dy.y - dpy * dx.y) * s + vec3(1e-6, 0.0, 0.0));
+        B = -normalize((dpy * dx.x - dpx * dy.x) * s + vec3(0.0, 0.0, 1e-6));
+    }
+    for (var i = 0; i < 4; i++) {
+        if w[i] < 0.015 {
+            continue;
+        }
+        var l: Layer;
+        var n = vec3(0.0);
+        if i == 2 && !road {
+            // Cliffs are textured from the side
+            let a = pow(abs(N), vec3(5.0));
+            let k = a / (a.x + a.y + a.z);
+            l = Layer(vec3(0.0), vec2(0.0), 0.0);
+            if k.x > 0.04 {
+                let q = pick(i, vec2(p.z, -p.y), vec2(dpx.z, -dpx.y), vec2(dpy.z, -dpy.y));
+                l.col += q.col * k.x; l.rough += q.rough * k.x;
+                n += vec3(0.0, q.n.y, q.n.x) * k.x;
+            }
+            if k.y > 0.04 {
+                let q = pick(i, p.xz, pdx, pdy);
+                l.col += q.col * k.y; l.rough += q.rough * k.y;
+                n += vec3(q.n.x, 0.0, -q.n.y) * k.y;
+            }
+            if k.z > 0.04 {
+                let q = pick(i, vec2(p.x, -p.y), vec2(dpx.x, -dpx.y), vec2(dpy.x, -dpy.y));
+                l.col += q.col * k.z; l.rough += q.rough * k.z;
+                n += vec3(q.n.x, q.n.y, 0.0) * k.z;
+            }
+        } else {
+            if road && i == 1 {
+                // Boards lie across the way
+                l = pick(i, uv.yx, dx.yx, dy.yx);
+                n = T * l.n.y + B * l.n.x;
+            } else {
+                l = pick(i, uv, dx, dy);
+                n = T * l.n.x + B * l.n.y;
+            }
+        }
+        // The rougher surface pokes through where two meet
+        let k = pow(w[i], 1.5) * (0.25 + l.col.g * l.col.g);
+        let tint = mix(g.tint[i].rgb, g.tint2[i].rgb, smoothstep(0.25, 0.75, broad));
+        var c = tint * l.col;
+        if i32(g.tint[i].a + 0.5) == 5 {
+            // Deeper joints between the setts, and no two quite alike
+            c *= mix(0.45, 1.12, smoothstep(0.2, 0.62, l.col.g));
+        }
+        if road && i == 0 {
+            // Painted lines, chipped by the grain of the asphalt
+            let u = in.color.a;
+            let aa = fwidth(u) + 0.0015;
+            let side = smoothstep(0.012 + aa, 0.012 - aa, abs(abs(u - 0.5) - 0.452));
+            let mid = smoothstep(0.009 + aa, 0.009 - aa, abs(u - 0.5)) * step(fract(uv.y / 8.0), 0.5);
+            let chip = smoothstep(0.55, 0.85, l.col.g + (broad - 0.35) * 0.5);
+            c = mix(c, vec3(0.86, 0.85, 0.80), side * chip);
+            c = mix(c, vec3(0.95, 0.66, 0.12), mid * chip);
+            // Darker where everybody drives
+            let line = smoothstep(0.26, 0.05, abs(abs(u - 0.5) - 0.2));
+            c *= 1.0 - 0.16 * line * broad;
+        }
+        col += c * k;
+        bump += n * k;
+        rough += l.rough * k;
+        total += k;
+    }
+    // Models of rock carry their own shade: their weights add up to less than one
+    let shade = select(min(w.x + w.y + w.z + w.a, 1.0), 1.0, road);
+    let inv = 1.0 / max(total, 1e-4);
+    col *= inv;
+    rough *= inv;
+    bump *= inv * smoothstep(140.0, 25.0, away);
+
+    let map = textureSampleLevel(area, area_s, (p.xz - g.area.xy) * g.area.z, 0.0).xy;
+    let open = mix(0.42, 1.0, map.y);
+    var wet = 0.0;
+    if g.tide.y > 0.5 {
+        let t = globals.time;
+        let swash = g.tide.x + 0.10 * sin(t * 0.7 + p.x * 0.05 + p.z * 0.04) + (m2.x - 0.5) * 0.16;
+        let over = p.y - swash;
+        wet = smoothstep(0.95, 0.08, over + (broad - 0.5) * 0.5) * mix(0.55, 1.0, smoothstep(0.5, 0.8, N.y));
+        if over < 0.0 {
+            let deep = min(-over, 6.0);
+            col *= 1.0 + caustic(p.xz * 0.9, t * 1.1) * 0.75 * smoothstep(0.0, 0.35, deep) * exp(-deep * 0.4) * smoothstep(90.0, 30.0, away);
+        }
+    }
+    col *= mix(1.0, 0.58, wet);
+    pbr.N = normalize(N + bump * mix(0.85, 0.3, wet));
+    pbr.material.base_color = vec4(col * mix(1.0, open, 0.55) * mix(1.0, shade, 0.5), 1.0);
+    pbr.material.perceptual_roughness = clamp(mix(rough, 0.16, wet * 0.9), 0.08, 1.0);
+    pbr.material.reflectance = vec3(mix(0.25, 0.5, wet));
+    pbr.diffuse_occlusion = vec3(open * mix(0.35, 1.0, shade));
+
+    var out: FragmentOutput;
+    out.color = apply_pbr_lighting(pbr);
+    out.color = main_pass_post_lighting_processing(pbr, out.color);
+    return out;
+}

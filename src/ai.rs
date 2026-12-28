@@ -35,7 +35,7 @@ pub fn hazards(t: &Track, k: &Kart, clock: f32, loose: &[(f32, f32)]) -> Vec<(f3
 }
 
 /// `hazards` are (s, lateral, radius) of things to dodge; `goodies` are things worth aiming at.
-pub fn drive(b: &mut Brain, k: &Kart, t: &Track, hazards: &[(f32, f32, f32)], goodies: &[(f32, f32)], dt: f32) -> Input {
+pub fn drive(b: &mut Brain, k: &Kart, t: &Track, hazards: &[(f32, f32, f32)], goodies: &[(f32, f32)], tide: f32, dt: f32) -> Input {
     let mut i = Input { gas: 1., ..default() };
     b.lane_t -= dt;
     if b.lane_t < 0. {
@@ -63,7 +63,24 @@ pub fn drive(b: &mut Brain, k: &Kart, t: &Track, hazards: &[(f32, f32, f32)], go
             want = if dodge.abs() > room { h.1 - side * clear } else { dodge };
         }
     }
-    let aim = t.point(k.s + look, want.clamp(-room, room));
+    // Keep to one side of a split, and out of deep water
+    let mut span = (-room, room);
+    for ahead in [look, 34., 56.] {
+        // Still time to leave a side that is under water
+        let lat = if t.wall(k.s).is_none() && t.flooded(k.s + ahead, tide) { 0. } else { k.lat };
+        let (a, z) = t.dry(k.s + ahead, lat, tide);
+        if a > -t.frame(k.s + ahead).hw || z < t.frame(k.s + ahead).hw {
+            span = (span.0.max(a), span.1.min(z));
+        }
+    }
+    let here = t.dry(k.s, k.lat, tide);
+    if t.wall(k.s).is_some() {
+        span = (here.0.max(-room), here.1.min(room));
+    }
+    if span.0 > span.1 {
+        span = (span.1, span.1);
+    }
+    let aim = t.point(k.s + look, want.clamp(span.0, span.1));
     // Steer from the direction of travel, so slides are corrected for.
     let facing = k.yaw + wrap_angle(k.travel - k.yaw) * 0.5;
     let err = wrap_angle(facing - yaw_of(aim - k.pos));

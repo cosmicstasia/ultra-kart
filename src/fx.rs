@@ -151,6 +151,24 @@ pub fn emit(time: Res<Time>, t: Res<Track>, mut fx: ResMut<Particles>, mut m: Re
             m.last[k.slot] = None;
             continue;
         }
+        if k.grounded && k.wade > 0.03 && k.speed > 4. {
+            // Water thrown up from the front wheels, and a wake behind
+            let hard = (k.speed / 25.).min(1.2);
+            for s in [-1f32, 1.] {
+                for _ in 0..5 {
+                    if chance(&mut fx, 58. * hard) {
+                        let j = fx.rng.dir();
+                        let life = fx.rng.range(0.3, 0.65);
+                        let at = k.pos + Vec3::Y * (k.wade + 0.05) + f * fx.rng.range(-0.6, 1.) + r * s * 0.95;
+                        let size = fx.rng.range(0.05, 0.15);
+                        fx.add(P { pos: at, vel: v * 0.45 + r * s * (3.5 * hard) + Vec3::Y * (1.8 + 3.2 * hard) + j, size, grow: 0.1, col: [0.92, 1.05, 1.1, 1.], life, max: life, drag: 0.8, grav: 13., add: false, streak: 0.03 });
+                    }
+                }
+                if chance(&mut fx, 30. * hard) {
+                    fx.add(P { pos: k.pos + Vec3::Y * (k.wade + 0.04) - f * 0.9 + r * s * 0.7, vel: v * 0.08 + r * s * 1.6, size: 0.2, grow: 0.9, col: [0.95, 1., 1.02, 0.3], life: 0.5, max: 0.5, drag: 1.5, grav: 0., add: false, streak: 0. });
+                }
+            }
+        }
         let sliding = k.grounded && (k.drift_dir != 0. || k.spin_t > 0.3) && k.speed > 5.;
         if sliding {
             let tier = k.tier();

@@ -1,6 +1,7 @@
 //! Ultra Kart: an original arcade kart racer.
 mod ai;
 mod audio;
+mod coast;
 mod fx;
 mod geom;
 mod items;
@@ -93,7 +94,7 @@ fn main() {
                 (view::apply_look, view::resolution),
                 (ui::hud_update.run_if(in_state(Screen::Race)), ui::scale, ui::hints, ui::overlay),
                 (audio::music, audio::loops, audio::play),
-                (world::animate, world::detail),
+                (world::animate, world::detail, world::tide),
                 fullscreen,
             )
                 .chain()

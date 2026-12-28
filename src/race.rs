@@ -226,6 +226,8 @@ pub enum Cheer {
     Clean,
     Link(u8),
     Block,
+    /// The first or second surge of the tide.
+    Tide(u8),
 }
 
 /// How the race is going for one player.
@@ -252,6 +254,9 @@ pub struct Race {
     /// Seconds since the start; negative during the countdown.
     pub clock: f32,
     pub paused: bool,
+    /// Sea level now, and which surge has been called out.
+    pub tide: f32,
+    surge: u8,
     pub rng: Rng,
     pub done_t: Option<f32>,
     pub new_best: bool,
@@ -263,6 +268,8 @@ impl Default for Race {
         Self {
             clock: -4.2,
             paused: false,
+            tide: 0.,
+            surge: 0,
             rng: Rng::new(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.subsec_nanos())),
             done_t: None,
             new_best: false,
@@ -294,6 +301,7 @@ pub fn load_track(
     mut waters: ResMut<Assets<WaterMaterial>>,
     art: Res<ItemArt>,
     kit: Res<Kit>,
+    (mut grounds, mut seas): (ResMut<Assets<GroundMaterial>>, ResMut<Assets<SeaMaterial>>),
 ) {
     if loaded.now == Some(loaded.want) {
         return;
@@ -303,7 +311,7 @@ pub fn load_track(
     }
     let t0 = std::time::Instant::now();
     let track = Track::new(loaded.want);
-    let mood = world::build(&mut c, &mut meshes, &mut mats, &mut images, &mut skies, &mut waters, &kit, &art, &track);
+    let mood = world::build(&mut c, &mut meshes, &mut mats, &mut images, &mut skies, &mut waters, &kit, &art, &track, &mut grounds, &mut seas);
     info!("built {} in {:.0} ms", track.def().name, t0.elapsed().as_secs_f32() * 1000.);
     c.insert_resource(track);
     c.insert_resource(mood);
@@ -429,6 +437,15 @@ pub fn simulate(
         sfx.play(if n == 0 { Sfx::Go } else { Sfx::Beep }, 0.9);
     }
     let go = before < 0. && race.clock >= 0.;
+    // The leader brings the tide in
+    let lead = q.iter().map(|k| k.1.progress).fold(0., f32::max) / t.len;
+    race.tide = t.sea(lead, set.laps as f32);
+    let surge = (lead / set.laps as f32 * 3.).clamp(0., 2.) as u8;
+    if !t.def().tidal.is_empty() && surge > race.surge {
+        race.surge = surge;
+        sfx.play(Sfx::Wind, 0.9);
+        race.me.iter_mut().for_each(|m| m.cheer = Some((Cheer::Tide(surge), 2.6)));
+    }
 
     let loose: Vec<_> = goo.iter().map(|g| (g.s, g.d)).collect();
     let crystals: Vec<_> = boxes.iter().filter(|b| b.off <= 0.).map(|b| (b.s, b.d)).collect();
@@ -455,7 +472,7 @@ pub fn simulate(
         } else {
             let good = if (k.item.is_none() || k.spare.is_none()) && k.roulette <= 0. { &crystals } else { &pads };
             let hazards = ai::hazards(&t, k, race.clock, &loose);
-            k.input = ai::drive(&mut b, k, &t, &hazards, good, dt);
+            k.input = ai::drive(&mut b, k, &t, &hazards, good, race.tide, dt);
             if k.finish.is_none() {
                 (k.input.item, k.input.item_held) = ai::use_item(&mut b, k, &t, gap(k.rank.saturating_sub(1), k.progress), gap(k.rank + 1, k.progress), dt);
             }
@@ -473,6 +490,7 @@ pub fn simulate(
                 k.boost(0.8);
             }
         }
+        k.wade = if t.def().tidal.is_empty() { 0. } else { (race.tide - k.pos.y).max(0.) };
         let n = (dt / (1. / 120.)).ceil() as u32;
         for _ in 0..n {
             k.step(&t, dt / n as f32);

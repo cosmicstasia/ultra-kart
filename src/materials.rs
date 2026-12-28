@@ -59,6 +59,144 @@ impl MaterialExtension for Water {
 }
 pub type WaterMaterial = ExtendedMaterial<StandardMaterial, Water>;
 
+/// Land and roads: four surfaces blended by vertex colour.
+#[derive(Asset, TypePath, AsBindGroup, Clone)]
+pub struct Ground {
+    #[texture(100, dimension = "2d_array")]
+    #[sampler(101)]
+    pub colours: Handle<Image>,
+    #[texture(102, dimension = "2d_array")]
+    #[sampler(103)]
+    pub bumps: Handle<Image>,
+    #[texture(104)]
+    #[sampler(105)]
+    pub area: Handle<Image>,
+    #[uniform(106)]
+    pub look: GroundLook,
+}
+#[derive(ShaderType, Clone, Copy, Default)]
+pub struct GroundLook {
+    /// Colour, and which surface.
+    pub tint: [Vec4; 4],
+    /// Colour it varies towards, and metres per repeat.
+    pub tint2: [Vec4; 4],
+    /// Sea level, whether there is a sea, whether this is road.
+    pub tide: Vec4,
+    /// Corner and 1 / size of the area map.
+    pub area: Vec4,
+}
+impl MaterialExtension for Ground {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://ultra_kart/shaders/ground.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+}
+pub type GroundMaterial = ExtendedMaterial<StandardMaterial, Ground>;
+
+#[derive(Asset, TypePath, AsBindGroup, Clone)]
+pub struct Sea {
+    #[texture(100)]
+    #[sampler(101)]
+    pub normals: Handle<Image>,
+    #[texture(102)]
+    #[sampler(103)]
+    pub area: Handle<Image>,
+    #[uniform(104)]
+    pub look: SeaLook,
+}
+#[derive(ShaderType, Clone, Copy)]
+pub struct SeaLook {
+    pub deep: Vec4,
+    pub reef: Vec4,
+    pub area: Vec4,
+}
+impl MaterialExtension for Sea {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://ultra_kart/shaders/sea.wesl".into()
+    }
+    fn enable_prepass() -> bool {
+        false
+    }
+    fn enable_shadows() -> bool {
+        false
+    }
+}
+pub type SeaMaterial = ExtendedMaterial<StandardMaterial, Sea>;
+
+/// Surfaces packed by `art/textures.py`. The order is what `GroundLook::tint` refers to.
+macro_rules! surfaces {
+    ($($n:literal),*) => { &[$([include_bytes!(concat!("../assets/textures/", $n, "_c.jpg")), include_bytes!(concat!("../assets/textures/", $n, "_n.jpg"))]),*] };
+}
+static SURFACES: &[[&[u8]; 2]] = surfaces!("sand", "grass", "rock", "asphalt", "planks", "stone");
+pub const SAND: f32 = 0.;
+pub const GRASS: f32 = 1.;
+pub const ROCK: f32 = 2.;
+pub const ASPHALT: f32 = 3.;
+pub const PLANKS: f32 = 4.;
+pub const STONE: f32 = 5.;
+
+/// Stack the colour (0) or bump (1) pictures into one texture array.
+fn stack(which: usize) -> Image {
+    let layers = par(SURFACES.len(), |i| {
+        let img = Image::from_buffer(
+            SURFACES[i][which],
+            bevy::image::ImageType::Extension("jpg"),
+            bevy::image::CompressedImageFormats::NONE,
+            false,
+            ImageSampler::Default,
+            RenderAssetUsages::all(),
+        )
+        .expect("bad surface picture");
+        let (w, h) = (img.width() as usize, img.height() as usize);
+        let mut level = img.data.expect("empty surface picture");
+        let (mut n, mut out) = (w, level.clone());
+        assert!(w == h && level.len() == w * h * 4, "surfaces are square, with four channels");
+        while n > 1 {
+            let half = n / 2;
+            level = (0..half * half * 4)
+                .map(|i| {
+                    let (x, y, k) = (i / 4 % half * 2, i / 4 / half * 2, i % 4);
+                    let g = |a: usize, b: usize| level[((y + b) * n + x + a) * 4 + k] as u32;
+                    ((g(0, 0) + g(1, 0) + g(0, 1) + g(1, 1) + 2) / 4) as u8
+                })
+                .collect();
+            n = half;
+            out.extend(&level);
+        }
+        (w, out)
+    });
+    let w = layers[0].0;
+    let mut img = Image::new_uninit(
+        Extent3d { width: w as u32, height: w as u32, depth_or_array_layers: layers.len() as u32 },
+        TextureDimension::D2,
+        TextureFormat::Rgba8Unorm,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    img.texture_descriptor.mip_level_count = w.ilog2() + 1;
+    img.data = Some(layers.into_iter().flat_map(|l| l.1).collect());
+    img.sampler = tiling();
+    img.texture_view_descriptor = Some(TextureViewDescriptor { dimension: Some(TextureViewDimension::D2Array), ..default() });
+    img
+}
+
+/// Two numbers per texel over an area of the map, smoothly interpolated.
+pub fn area_map(n: usize, v: &[[f32; 2]]) -> Image {
+    let mut img = Image::new_uninit(
+        Extent3d { width: n as u32, height: n as u32, depth_or_array_layers: 1 },
+        TextureDimension::D2,
+        TextureFormat::Rg16Float,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    img.data = Some(v.iter().flatten().flat_map(|x| signed_f16(*x).to_le_bytes()).collect());
+    img.sampler = ImageSampler::linear();
+    img
+}
+fn signed_f16(v: f32) -> u16 {
+    f16_bits(v.abs()) | if v < 0. { 0x8000 } else { 0 }
+}
+
 /// Colours and pattern of one kart. Meshes pick theirs with a `MeshTag`.
 #[derive(ShaderType, Clone, Copy, Default)]
 pub struct Livery {
@@ -92,10 +230,13 @@ pub struct Kit {
     pub leafy: Handle<ModelMaterial>,
     /// See-through, for phantoms.
     pub ghost: Handle<ModelMaterial>,
+    /// Colours and bumps of every ground surface.
+    pub surfaces: [Handle<Image>; 2],
 }
-pub fn setup(mut c: Commands, mut m: ResMut<Assets<ModelMaterial>>) {
+pub fn setup(mut c: Commands, mut m: ResMut<Assets<ModelMaterial>>, mut im: ResMut<Assets<Image>>) {
     let base = StandardMaterial { reflectance: 0.45, ..default() };
     c.insert_resource(Kit {
+        surfaces: [im.add(stack(0)), im.add(stack(1))],
         solid: m.add(ModelMaterial { base: base.clone(), extension: default() }),
         leafy: m.add(ModelMaterial { base: StandardMaterial { double_sided: true, cull_mode: None, reflectance: 0.25, ..default() }, extension: default() }),
         ghost: m.add(ModelMaterial { base: StandardMaterial { base_color: Color::srgba(0.7, 0.9, 1., 0.38), alpha_mode: AlphaMode::Blend, ..base }, extension: default() }),
@@ -105,12 +246,16 @@ pub fn setup(mut c: Commands, mut m: ResMut<Assets<ModelMaterial>>) {
 pub fn plugin(app: &mut App) {
     embedded_asset!(app, "shaders/sky.wesl");
     embedded_asset!(app, "shaders/water.wesl");
+    embedded_asset!(app, "shaders/ground.wesl");
+    embedded_asset!(app, "shaders/sea.wesl");
     embedded_asset!(app, "shaders/sway.wesl");
     embedded_asset!(app, "shaders/model.wesl");
     app.add_plugins((
         MaterialPlugin::<SkyMaterial>::default(),
         MaterialPlugin::<WaterMaterial>::default(),
         MaterialPlugin::<ModelMaterial>::default(),
+        MaterialPlugin::<GroundMaterial>::default(),
+        MaterialPlugin::<SeaMaterial>::default(),
     ));
 }
 
@@ -145,7 +290,11 @@ pub fn texture(w: usize, h: usize, srgb: bool, f: impl Fn(usize, usize) -> [f32;
     );
     img.texture_descriptor.mip_level_count = mips;
     img.data = Some(data);
-    img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+    img.sampler = tiling();
+    img
+}
+fn tiling() -> ImageSampler {
+    ImageSampler::Descriptor(ImageSamplerDescriptor {
         address_mode_u: ImageAddressMode::Repeat,
         address_mode_v: ImageAddressMode::Repeat,
         mag_filter: ImageFilterMode::Linear,
@@ -153,8 +302,7 @@ pub fn texture(w: usize, h: usize, srgb: bool, f: impl Fn(usize, usize) -> [f32;
         mipmap_filter: ImageFilterMode::Linear,
         anisotropy_clamp: 8,
         ..default()
-    });
-    img
+    })
 }
 
 /// Tangent-space normal map from a tiling height function.

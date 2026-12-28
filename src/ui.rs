@@ -1299,9 +1299,10 @@ pub fn hud_update(
                 match c {
                     Cheer::Clean => set_text(&mut s, "CLEAN EXIT!"),
                     Cheer::Block => set_text(&mut s, "BLOCKED!"),
+                    Cheer::Tide(n) => set_text(&mut s, if n == 1 { "THE TIDE IS COMING IN" } else { "HIGH TIDE!" }),
                     Cheer::Link(n) => set_text(&mut s, ["LINKED x2", "LINKED x3", "LINKED x4", "LINKED x5", "LINKED x6"][(n as usize).clamp(2, 6) - 2]),
                 }
-                put(&mut col, TextColor(if matches!(c, Cheer::Clean | Cheer::Block) { Color::srgb(0.5, 0.95, 1.) } else { HOT }));
+                put(&mut col, TextColor(if matches!(c, Cheer::Clean | Cheer::Block | Cheer::Tide(_)) { Color::srgb(0.5, 0.95, 1.) } else { HOT }));
                 // Pops in, then settles
                 put(&mut tr, UiTransform::from_scale(Vec2::splat(1. + 0.5 * smooth(0.95, 1.1, left))));
             }

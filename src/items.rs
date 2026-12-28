@@ -427,7 +427,7 @@ pub fn shots(
         s.age += dt;
         let old = tr.translation;
         let mut p = old;
-        let mut dead = s.life <= 0.;
+        let (mut dead, mut blocked) = (s.life <= 0., false);
         match s.kind {
             Seeker | Swarm => {
                 // Follow the road, then dive at the target when close
@@ -514,7 +514,7 @@ pub fn shots(
                 k.blades -= 1;
                 dead = true;
             } else if k.slot != s.owner && k.guard(p) {
-                dead = true;
+                (dead, blocked) = (true, true);
             } else if near < 2.4 && k.ghost_t <= 0. {
                 k.hit();
                 if s.kind == Swarm {
@@ -530,7 +530,7 @@ pub fn shots(
             }
         }
         if dead {
-            if s.kind != Twister {
+            if s.kind != Twister && !blocked {
                 fx.explode(p);
                 sfx.play(Sfx::Boom, ears.volume(p));
             }

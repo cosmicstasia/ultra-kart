@@ -249,7 +249,9 @@ pub fn animate(
         v.age += dt;
         let up = if k.grounded { t.normal(k.s, k.lat) } else { Vec3::Y };
         v.up = v.up.lerp(up, 1. - (-(if k.grounded { 16. } else { 1.5 }) * dt).exp()).normalize_or(Vec3::Y);
-        root.translation = k.pos;
+        // Karts float once the water is over their axles
+        let float = (k.wade - 0.4).max(0.);
+        root.translation = k.pos + Vec3::Y * (float * 0.92 + float.min(0.3) * 0.2 * (v.age * 3.1).sin());
         root.rotation = Quat::from_rotation_arc(Vec3::Y, v.up) * Quat::from_rotation_y(k.yaw);
         any_aura |= k.over_t > 0.;
 

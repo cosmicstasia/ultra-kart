@@ -91,6 +91,8 @@ pub struct Kart {
     pub trick_spin: f32,
     pub knock: Vec3,
     pub offroad: bool,
+    /// Depth of water at the wheels.
+    pub wade: f32,
     pub item: Option<Item>,
     pub item_n: u8,
     /// A second item waiting behind the first.
@@ -166,6 +168,7 @@ impl Kart {
             trick_spin: 0.,
             knock: Vec3::ZERO,
             offroad: false,
+            wade: 0.,
             item: None,
             item_n: 0,
             spare: None,
@@ -297,6 +300,9 @@ impl Kart {
         if self.offroad && !self.boosting() && self.grounded {
             top *= st.offroad;
         }
+        // Spray slows a kart a little, deep water a lot
+        let wet = if self.over_t > 0. || !self.grounded { 0. } else { self.wade };
+        top *= 1. - 0.06 * smooth(0.05, 0.3, wet) - 0.42 * smooth(0.35, 0.95, wet);
         if self.slow_t > 0. {
             top *= 0.62;
         }
@@ -318,7 +324,7 @@ impl Kart {
                 self.speed = (self.speed + 19. * st.accel * gas * (1.05 - x.powf(1.6)) * dt).min(top);
             }
             if self.speed > top {
-                self.speed = damp(self.speed, top, if self.offroad { 3. } else { 1.6 }, dt);
+                self.speed = damp(self.speed, top, if self.offroad || wet > 0.35 { 3. } else { 1.6 }, dt);
             }
             if inp.brake > 0.05 && gas < 0.9 {
                 if self.speed > 0.5 {
@@ -469,6 +475,31 @@ impl Kart {
                 }
             }
         }
+        // The wall down the middle of a split road
+        if let Some(half) = track.wall(self.s).filter(|_| self.ghost_t <= 0.) {
+            let off = self.lat - WALL_AT;
+            let room = half + RADIUS;
+            if off.abs() < room {
+                let side = if off < 0. { -1. } else { 1. };
+                let push = side * room - off;
+                self.pos += f.right * push;
+                self.lat += push;
+                let into = -(heading(self.travel) * self.speed + self.knock).dot(f.right) * side;
+                if into > 0. {
+                    self.ev.bump = self.ev.bump.max(into);
+                    self.speed *= 1. - (into / 40.).min(0.5);
+                    let turn = wrap_angle(yaw_of(f.tan) - self.travel);
+                    if turn.abs() < 1.5 {
+                        self.travel += turn;
+                        self.yaw += turn * 0.35;
+                    }
+                    self.knock = f.right * side * (into * 0.4).min(6.);
+                    if into > 9. {
+                        self.spoil();
+                    }
+                }
+            }
+        }
         // Road blocks shove karts aside
         for &(bs, bd) in &track.blocks {
             let x = track.delta(bs, self.s);
@@ -580,19 +611,34 @@ mod tests {
     /// A lone AI kart must lap every track quickly and without getting stuck.
     #[test]
     fn ai_laps_every_track() {
-        std::thread::scope(|s| (0..TRACKS.len()).for_each(|i| drop(s.spawn(move || laps(i)))));
+        std::thread::scope(|s| (0..TRACKS.len()).for_each(|i| drop(s.spawn(move || laps(i, 0.)))));
     }
-    fn laps(i: usize) {
+    /// With the tide in, they must also find the dry way round.
+    #[test]
+    fn ai_laps_with_the_tide_in() {
+        std::thread::scope(|s| {
+            for i in (0..TRACKS.len()).filter(|i| !TRACKS[*i].tidal.is_empty()) {
+                for x in [1.5, 2.9] {
+                    s.spawn(move || laps(i, x));
+                }
+            }
+        });
+    }
+    fn laps(i: usize, sea: f32) {
         {
             let t = Track::new(i);
+            let tide = if sea > 0. { t.sea(sea, 3.) } else { -99. };
             for racer in 0..RACERS.len() {
                 let mut k = Kart::new(racer, RACERS[racer].build, &t, racer % 8);
                 let mut brain = ai::Brain::new(racer as u32);
+                let mut soaked = 0;
                 let (mut time, mut falls, mut bumps, mut drifts, mut tiers) = (0., 0, 0, 0, 0);
                 while k.progress < 2. * t.len {
                     k.ev = default();
                     let was = k.drift_dir;
-                    k.input = ai::drive(&mut brain, &k, &t, &ai::hazards(&t, &k, time, &[]), &[], 1. / 60.);
+                    k.input = ai::drive(&mut brain, &k, &t, &ai::hazards(&t, &k, time, &[]), &[], tide, 1. / 60.);
+                    k.wade = (tide - k.pos.y).max(0.);
+                    soaked += (k.wade > 0.5) as i32;
                     k.step(&t, 1. / 120.);
                     falls += k.ev.fell as i32;
                     k.input.drift_pressed = false;
@@ -604,7 +650,8 @@ mod tests {
                     time += 1. / 60.;
                     assert!(time < 160., "{} {} stuck at s={} lat={}", t.def().name, racer, k.s, k.lat);
                 }
-                println!("{:14} racer {racer} lap {:.1}s falls {falls} bumps {bumps} drifts {drifts} tiers {tiers}", t.def().name, time / 2.);
+                println!("{:14} racer {racer} lap {:.1}s falls {falls} bumps {bumps} drifts {drifts} tiers {tiers} tide {sea} wet {:.1}s", t.def().name, time / 2., soaked as f32 / 60.);
+                assert!(soaked < 90, "{racer} spent {soaked} ticks in deep water");
                 assert!(falls <= 1 && tiers > 0 && bumps < 9);
             }
         }

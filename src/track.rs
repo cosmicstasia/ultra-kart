@@ -29,6 +29,26 @@ pub const FULL: f32 = 99.;
 /// Something rolling from side to side: place, reach across the road, and speed.
 type Mover = (f32, f32, f32);
 
+/// A stretch whose lower ground the tide covers.
+#[derive(Clone, Copy)]
+pub struct Tidal {
+    pub from: f32,
+    pub to: f32,
+    pub kind: Low,
+    /// How far the low ground sits beneath the road.
+    pub drop: f32,
+}
+#[derive(Clone, Copy, PartialEq)]
+pub enum Low {
+    /// Split by a wall: high on the left, low on the right.
+    Right,
+    /// A raised causeway with low ground on both sides.
+    Sides,
+}
+/// Half the thickness of the wall in a split road, and where it stands.
+pub const WALL: f32 = 1.1;
+pub const WALL_AT: f32 = 0.8;
+
 pub struct TrackDef {
     pub name: &'static str,
     pub blurb: &'static str,
@@ -50,47 +70,66 @@ pub struct TrackDef {
     pub bridges: &'static [(f32, f32, f32)],
     /// Set-piece arches over the road.
     pub arches: &'static [f32],
+    pub tidal: &'static [Tidal],
+    /// Sea level at low and high tide.
+    pub tide: (f32, f32),
 }
 
 pub static TRACKS: [TrackDef; 5] = [
     TrackDef {
         name: "Coral Coast",
-        blurb: "Sun, sand and sweeping cliffside bends",
+        blurb: "Race the tide, which swallows the low road lap by lap",
         theme: Theme::Coast,
-        scale: 1.25,
+        scale: 1.3,
         shoulder: 5.,
         cps: &[
-            (-60., 0., 4., 8.5, true),
-            (0., 0., 4., 8.5, true),
-            (70., 0., 4., 8.5, true),
-            (140., -8., 5., 8., true),
-            (190., -45., 7., 8., true),
-            (195., -100., 10., 8., true),
-            (155., -135., 13., 7.5, true),
-            (100., -125., 14., 7.5, true),
-            (60., -95., 13., 7.5, true),
-            (15., -90., 11., 8., true),
-            (-20., -125., 9., 8., true),
-            (-25., -180., 8., 8., true),
-            (-65., -215., 7., 8., true),
-            (-125., -205., 5., 8., true),
-            (-150., -160., 4., 8., true),
-            (-130., -110., 4., 8., true),
-            (-152., -62., 4., 8.5, true),
-            (-122., -14., 4., 8.5, true),
+            (-62., 2., 4., 9.5, true),
+            (0., 0., 4., 9.5, true),
+            (66., 0., 4.2, 9.5, true),
+            (122., -8., 5., 9., true),
+            (160., -42., 7.5, 9., true),
+            (164., -88., 10.5, 8.5, true),
+            (138., -120., 13., 8.5, true),
+            (150., -160., 15.5, 8.5, true),
+            (134., -200., 17., 8.5, true),
+            (96., -208., 17., 8.5, true),
+            (72., -180., 15.5, 8., true),
+            (76., -142., 12.5, 8., true),
+            (62., -104., 9., 8., true),
+            (24., -84., 6., 8., true),
+            (-14., -94., 3.8, 9., true),
+            (-34., -130., 2.8, 12., true),
+            (-42., -172., 2.6, 15., true),
+            (-66., -212., 2.6, 15., true),
+            (-108., -226., 2.7, 12.5, true),
+            (-150., -206., 3.6, 9., true),
+            (-168., -166., 4., 9., true),
+            (-152., -128., 3.6, 10., true),
+            (-160., -86., 3.2, 15., true),
+            (-168., -42., 3.2, 15., true),
+            (-156., -2., 3.4, 11.5, true),
+            (-116., 10., 3.8, 9.5, true),
         ],
         ramps: &[
-            RampDef { at: 0.63, lat: 0.45, half: 3.2, len: 9., h: 1.9 },
-            RampDef { at: 0.115, lat: -0.5, half: 3., len: 9., h: 1.7 },
+            RampDef { at: 0.555, lat: 0., half: 4., len: 9., h: 1.8 },
+            RampDef { at: 0.762, lat: -0.45, half: 3., len: 9., h: 1.8 },
+            // One on each side of the split
+            RampDef { at: 0.872, lat: -0.5, half: 3.4, len: 9., h: 1.7 },
+            RampDef { at: 0.868, lat: 0.62, half: 3.2, len: 10., h: 2.3 },
         ],
-        pads: &[(0.09, 0.4), (0.44, -0.4), (0.565, 0.), (0.9, 0.5)],
-        boxes: &[0.14, 0.4, 0.6, 0.83],
-        blocks: &[(0.345, 0.), (0.72, 0.)],
-        movers: &[(0.5, 0.75, 0.9), (0.52, 0.75, 1.1)],
+        pads: &[(0.085, 0.45), (0.2, -0.4), (0.47, -0.35), (0.605, 0.72), (0.645, 0.72), (0.622, 0.), (0.85, 0.55), (0.895, 0.6), (0.975, -0.4)],
+        boxes: &[0.13, 0.325, 0.525, 0.665, 0.84],
+        blocks: &[(0.105, 0.)],
+        movers: &[(0.255, 0.7, 0.8), (0.43, 0.7, 0.9), (0.455, 0.7, 1.15), (0.735, 0.75, 1.)],
         gaps: &[],
         ice: &[],
         bridges: &[],
         arches: &[],
+        tidal: &[
+            Tidal { from: 0.575, to: 0.695, kind: Low::Sides, drop: 1.95 },
+            Tidal { from: 0.825, to: 0.93, kind: Low::Right, drop: 2.72 },
+        ],
+        tide: (-0.35, 1.75),
     },
     TrackDef {
         name: "Ember Canyon",
@@ -129,6 +168,8 @@ pub static TRACKS: [TrackDef; 5] = [
         ice: &[],
         bridges: &[],
         arches: &[0.2, 0.5, 0.71],
+        tidal: &[],
+        tide: (0., 0.),
     },
     TrackDef {
         name: "Neon Skyway",
@@ -164,6 +205,8 @@ pub static TRACKS: [TrackDef; 5] = [
         ice: &[],
         bridges: &[],
         arches: &[],
+        tidal: &[],
+        tide: (0., 0.),
     },
     TrackDef {
         name: "Frostfall Peak",
@@ -202,6 +245,8 @@ pub static TRACKS: [TrackDef; 5] = [
         ice: &[(0.355, 0.42), (0.52, 0.585), (0.735, 0.775)],
         bridges: &[(0.445, 0.49, 24.)],
         arches: &[0.38, 0.55, 0.75],
+        tidal: &[],
+        tide: (0., 0.),
     },
     TrackDef {
         name: "Tanglewood Temple",
@@ -239,6 +284,8 @@ pub static TRACKS: [TrackDef; 5] = [
         ice: &[],
         bridges: &[(0.425, 0.545, 14.), (0.65, 0.7, 16.)],
         arches: &[0.08, 0.35, 0.6, 0.82],
+        tidal: &[],
+        tide: (0., 0.),
     },
 ];
 
@@ -366,9 +413,11 @@ impl Track {
             4,
         );
         let steep = if d.theme == Theme::Neon { 9. } else { 5. };
-        let bank = blur(&curv.iter().map(|c| (-c * steep).clamp(-0.26, 0.26)).collect::<Vec<_>>(), 6);
+        // Tidal stretches lie flat, so the water meets them evenly
+        let flat = |i: usize| d.tidal.iter().any(|w| (w.from - 0.02..w.to + 0.02).contains(&(i as f32 / n as f32)));
+        let bank = blur(&(0..n).map(|i| if flat(i) { 0. } else { (-curv[i] * steep).clamp(-0.26, 0.26) }).collect::<Vec<_>>(), 6);
         let line = blur(
-            &(0..n).map(|i| (curv[i] * 40.).clamp(-1., 1.) * hw[i] * 0.55).collect::<Vec<_>>(),
+            &(0..n).map(|i| if flat(i) { 0. } else { (curv[i] * 40.).clamp(-1., 1.) * hw[i] * 0.55 }).collect::<Vec<_>>(),
             10,
         );
         let at = |f: f32| (f * n as f32) as usize % n;
@@ -483,22 +532,72 @@ impl Track {
         }
         0.
     }
+    /// The tidal stretch around `s`, and how fully it has opened out there, 0..1.
+    pub fn tidal(&self, s: f32) -> Option<(&'static Tidal, f32)> {
+        self.def().tidal.iter().find_map(|w| {
+            let (a, b) = (self.delta(w.from * self.len, s), self.delta(s, w.to * self.len));
+            (a > 0. && b > 0.).then(|| (w, smooth(0., 26., a) * smooth(0., 26., b)))
+        })
+    }
+    /// How far below the road plane the surface lies.
+    pub fn low(&self, s: f32, d: f32) -> f32 {
+        self.tidal(s).map_or(0., |(w, k)| {
+            w.drop * k * match w.kind {
+                Low::Right => smooth(WALL_AT - WALL, WALL_AT + WALL, d),
+                Low::Sides => smooth(4.4, 9.4, d.abs()),
+            }
+        })
+    }
+    /// Half the thickness of the dividing wall here, if there is one.
+    pub fn wall(&self, s: f32) -> Option<f32> {
+        self.tidal(s).filter(|w| w.0.kind == Low::Right && w.1 > 0.6).map(|w| WALL * smooth(0.6, 0.8, w.1))
+    }
+    /// Sea level once the leader has covered `laps` of `total`.
+    pub fn sea(&self, laps: f32, total: f32) -> f32 {
+        let (low, high) = self.def().tide;
+        // Low for the first third, then two surges
+        let x = laps / total.max(1.) * 3.;
+        low + (high - low) * (0.52 * smooth(1., 1.3, x) + 0.48 * smooth(2., 2.3, x))
+    }
+    /// Whether the low road at `s` is too deep to be worth it.
+    pub fn flooded(&self, s: f32, tide: f32) -> bool {
+        self.tidal(s).is_some_and(|(w, _)| tide - (self.frame(s).pos.y - w.drop) > 0.35)
+    }
+    /// Which side of a split to take, and other lateral limits, with the sea at `tide`.
+    pub fn dry(&self, s: f32, lat: f32, tide: f32) -> (f32, f32) {
+        let hw = self.frame(s).hw;
+        let Some((w, k)) = self.tidal(s).filter(|w| w.1 > 0.02) else { return (-hw, hw) };
+        let depth = tide - (self.frame(s).pos.y - w.drop);
+        match w.kind {
+            Low::Sides if depth > 0.35 => (-4., 4.),
+            Low::Right if k > 0.6 && lat > WALL_AT => (WALL_AT + WALL + 1.2, hw),
+            Low::Right if k > 0.6 || depth > 0.35 => (-hw, WALL_AT - WALL - 1.2),
+            _ => (-hw, hw),
+        }
+    }
     /// Drivable surface height, or None over open air.
     pub fn ground(&self, s: f32, d: f32) -> Option<f32> {
         let f = self.frame(s);
         if d.abs() > f.hw + self.shoulder + 0.6 || self.gap[self.at(s)] {
             return None;
         }
-        Some(f.pos.y + d * f.bank + self.ramp_height(s, d))
+        Some(f.pos.y + d * f.bank - self.low(s, d) + self.ramp_height(s, d))
     }
     pub fn point(&self, s: f32, d: f32) -> Vec3 {
         let f = self.frame(s);
-        f.pos + f.right * d + Vec3::Y * d * f.bank
+        f.pos + f.right * d + Vec3::Y * (d * f.bank - self.low(s, d))
     }
     pub fn normal(&self, s: f32, d: f32) -> Vec3 {
         let f = self.frame(s);
         let g = f.grade + (self.ramp_height(s + 0.4, d) - self.ramp_height(s, d)).max(0.) / 0.4;
-        (f.right + Vec3::Y * f.bank).cross(f.tan + Vec3::Y * g).normalize()
+        let (mut g, mut bank) = (g, f.bank);
+        if self.tidal(s).is_some() {
+            g -= self.low(s + 0.5, d) - self.low(s - 0.5, d);
+            bank -= self.low(s, d + 0.5) - self.low(s, d - 0.5);
+        }
+        // The dividing wall itself is never driven on
+        let bank = bank.clamp(-0.6, 0.6);
+        (f.right + Vec3::Y * bank).cross(f.tan + Vec3::Y * g).normalize()
     }
     /// Distance to the nearest centreline sample, and its index.
     pub fn nearest(&self, x: f32, z: f32) -> (f32, usize) {
@@ -548,17 +647,27 @@ impl Track {
         let road = self.pos[i].y;
         let lat = (Vec3::new(x, 0., z) - self.pos[i]).dot(right_of(self.tan[i]));
         let edge = self.hw[i] + self.shoulder;
-        let base = road + lat.clamp(-edge, edge) * self.bank[i];
+        let flat = lat.clamp(-edge, edge);
+        let base = road + flat * self.bank[i] - self.low(i as f32 * self.ds, flat);
         let f = |k: f32, o: f32| fbm(x * k + o, z * k - o, 4, 0);
         let mut natural = match self.theme {
             Theme::Coast => {
+                let out = (dist - edge).max(0.);
+                // Crags crowd the high road; the low road runs between dunes and shallows
+                let high = smooth(6., 12., road);
                 if self.inside(x, z) {
-                    base + smooth(edge + 4., 90., dist) * (4. + 26. * f(0.014, 40.)) + 1.5 * f(0.06, 3.)
+                    let hills = smooth(edge + 6., 80., dist) * (3. + 30. * f(0.014, 40.));
+                    let crag = high * smooth(2., 11., out) * (5. + 9. * f(0.035, 13.));
+                    base + hills + crag + 1.2 * f(0.06, 3.) * smooth(0., 9., out)
                 } else {
-                    let out = dist - edge;
-                    let shore = 26. + 34. * f(0.02, 9.);
-                    let island = smooth(0.62, 0.8, fbm(x * 0.006 + 5., z * 0.006, 3, 0)) * 60. * smooth(90., 170., out);
-                    mix(base, -7., smooth(3., shore, out)) + island + (f(0.08, 1.) - 0.5) * 1.2
+                    // Cliffs drop sheer from the headland; beaches shelve gently
+                    let at = i as f32 / self.n as f32;
+                    // The harbour has a quay wall, with deep water right up to it
+                    let quay = smooth(0.955, 0.965, at).max(smooth(0.15, 0.135, at));
+                    let shore = mix(mix(30. + 34. * f(0.02, 9.), 9. + 7. * f(0.05, 9.), high), 12., quay);
+                    let island = smooth(0.62, 0.8, fbm(x * 0.006 + 5., z * 0.006, 3, 0)) * 60. * smooth(95., 175., out);
+                    let lip = high * smooth(1., 4., out) * smooth(9., 5., out) * 2.5 * f(0.09, 4.);
+                    mix(base, -8., smooth(mix(mix(3., 5., high), 9., quay), shore, out)) + island + lip + (f(0.08, 1.) - 0.5) * 1.1
                 }
             }
             Theme::Canyon => {
@@ -667,6 +776,30 @@ mod tests {
                 let (s2, d2) = t.locate(t.point(s, d), s + 5.);
                 assert!(t.delta(s, s2).abs() < 0.4 && (d - d2).abs() < 0.2, "{i} {s} {d} -> {s2} {d2}");
                 assert!(t.normal(s, d).y > 0.8);
+            }
+        }
+    }
+
+    #[test]
+    fn the_tide_takes_the_low_road() {
+        let t = Track::new(0);
+        assert!(t.sea(0.9, 3.) < t.sea(1.6, 3.) && t.sea(1.6, 3.) < t.sea(2.6, 3.));
+        for w in t.def().tidal {
+            let s = (w.from + w.to) / 2. * t.len;
+            let hw = t.frame(s).hw;
+            let (low, high) = (t.ground(s, hw - 2.).unwrap(), t.ground(s, if w.kind == Low::Right { -5. } else { 0. }).unwrap());
+            assert!(t.sea(0., 3.) < low, "dry at first");
+            assert!((0.05..0.5).contains(&(t.sea(1.5, 3.) - low)), "a splash in the middle: {}", t.sea(1.5, 3.) - low);
+            assert!(t.sea(2.5, 3.) - low > 0.8 && t.sea(2.5, 3.) < high - 0.2, "deep at the end, with a way past");
+        }
+        // Nothing else gets wet
+        for i in 0..t.n {
+            let s = i as f32 * t.ds;
+            if t.tidal(s).is_none() {
+                for d in [-1., 0., 1.] {
+                    let y = t.ground(s, d * (t.hw[i] + t.shoulder)).unwrap();
+                    assert!(y > t.sea(3., 3.) + 0.1, "{} floods: {y}", i as f32 / t.n as f32);
+                }
             }
         }
     }
