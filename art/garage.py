@@ -16,7 +16,9 @@ def wood(): return M('ash wood', 0xB57B46, 0.55)
 def arch(s, x, y, z, r, w, m, bulge=0.05):
     """A mudguard over a wheel, open below."""
     o = lathe([(r - 0.03, -w), (r, -w), (r + bulge, -w * 0.6), (r + bulge * 1.15, 0), (r + bulge, w * 0.6), (r, w), (r - 0.03, w)], m, 'x', 40, (x * s, y, z), None, closed=True)
-    return [cut(o, box((x * s, y - 0.44, z), (0.5, 0.48, 1), dark(), 0), 30, 0.008), tube([((x - w + 0.03) * s, y + r + 0.004, z), ((x - w - 0.03) * s, y + r * 0.9, z), (0.3 * s, y + 0.14, z)], 0.022, steel(), 8, 2)]
+    return [cut(o, box((x * s, y - 0.44, z), (0.5, 0.48, 1), dark(), 0), 30, 0.008), tube([((x - w + 0.03) * s, y + r + 0.004, z), ((x - w - 0.03) * s, y + r * 0.9, z), (0.3 * s, y + 0.14, z)], 0.022, steel(), 8, 2)] + [
+        tube([((x + w * e) * s, y + (r + 0.004) * math.cos(a), z + (r + 0.004) * math.sin(a)) for a in [math.radians(-84 + 8 * k) for k in range(22)]], 0.011, chrome(), 6, 1) for e in (-1, 1)] + [
+        ell(((x + w * 0.62) * s, y + (r + bulge) * math.cos(a), z + (r + bulge) * math.sin(a)), 0.013, chrome(), None, 6) for a in (-1.2, -0.6, 0, 0.6, 1.2)]
 
 
 def headlamp(c, r, m=None):
@@ -55,6 +57,7 @@ def hopper():
     p += [plate([(-0.36, -0.22), (0.36, -0.22), (0.30, 0.22), (-0.30, 0.22)], 0.02, trim(), rot(82, 0, 0), (0, 1.535, 0.42), 0.01)]
     on_top(b, -0.84, 0.12, 'hopper')
     mast('hopper', (0.37, 1.45, 0.6))
+    p += fitted(b, boot=0.6)
     return group('body.hopper', p)
 
 
@@ -77,6 +80,7 @@ def hauler():
         p += [tube([(0.42 * s, 0.74, -0.42), (0.52 * s, 0.80, -0.44)], 0.014, chrome(), 6, 1), box((0.57 * s, 0.86, -0.44), (0.055, 0.075, 0.02), paint(), 0.02, None, 3), box((0.57 * s, 0.86, -0.42), (0.043, 0.06, 0.006), chrome(), 0.01)]
     on_top(b, -0.93, 0.14, 'hauler')
     mast('hauler', (0.40, 0.74, -0.70))
+    p += fitted(b, boot=None)
     return group('body.hauler', p)
 
 
@@ -106,6 +110,7 @@ def teapot():
     plate_at('teapot', (0, 0.56, 1.335), (0, 0.15, 1), 0.10)
     p += [box((0, 0.55, 1.315), (0.05, 0.04, 0.02), gold(), 0.01)]
     mast('teapot', (0.30, 0.74, 0.52))
+    p += fitted(b, vents=False)
     return group('body.teapot', p)
 
 
@@ -136,6 +141,7 @@ def mainframe():
     p += [tube([(x, 0.70, 0.98), (x * 1.1, 0.88, 1.12), (x * 0.9, 0.62, 1.24), (x, 0.40, 1.02)], 0.016, M(f'wire {i}', c, 0.5), 8, 5) for i, (x, c) in enumerate(((-0.06, 0xE0352B), (0.0, 0xFFC21A), (0.06, 0x3FA7D6)))]
     on_top(b, -0.86, 0.11, 'mainframe')
     mast('mainframe', (0.36, 0.76, 0.86))
+    p += fitted(b)
     return group('body.mainframe', p)
 
 
@@ -164,6 +170,7 @@ def vintage():
     p += [plate([(-0.16, 0), (0.16, 0), (0.12, 0.13), (-0.12, 0.13)], 0.012, glass(), rot(-24, 0, 0), (0, 0.76, -0.54), 0.004), tube([(-0.165, 0.755, -0.54), (-0.125, 0.885, -0.60), (0.125, 0.885, -0.60), (0.165, 0.755, -0.54)], 0.01, chrome(), 6, 1)]
     hit(b, 'vintage', (0, 0.62, 0.95), (0, 1, 0.35), 0.10)
     mast('vintage', (0.26, 0.72, 0.60))
+    p += fitted(b)
     return group('body.vintage', p)
 
 
@@ -199,6 +206,7 @@ def wedge():
     p += [ws]
     on_top(b, -0.86, 0.13, 'wedge')
     mast('wedge', (0.36, 0.76, 1.08))
+    p += fitted(b)
     return group('body.wedge', p)
 
 
@@ -232,6 +240,7 @@ def banana():
     p += [box((0, 0.246, 0), (0.3, 0.02, 0.8), trim(), 0.015)]
     on_top(b, -0.80, 0.115, 'banana')
     mast('banana', (0.26, 0.68, 0.66))
+    p += fitted(b, bonnet=None, boot=None)
     return group('body.banana', p)
 
 
@@ -257,6 +266,7 @@ def saucer():
         p += [tube([(0.30 * s, 0.84, 0.62), (0.40 * s, 1.10, 0.74), (0.43 * s, 1.28, 0.80)], [0.02, 0.014, 0.012], chrome(), 8), ell((0.43 * s, 1.31, 0.81), 0.05, glo, None, 14), ell((0.52 * s, 0.655, 1.09), (0.05, 0.03, 0.04), tail(), None, 12)]
     on_top(b, -0.90, 0.12, 'saucer')
     mast('saucer', (0, 0.80, 0.66))
+    p += fitted(b, bonnet=None, boot=None, door=None)
     return group('body.saucer', p)
 
 
@@ -296,6 +306,7 @@ def bathtub():
     p += [tube([(0.33, 0.80, 0.46), (0.36, 0.80, 0.80)], [0.03, 0.022], wood(), 10, 1), box((0.33, 0.785, 0.40), (0.05, 0.03, 0.09), wood(), 0.02), box((0.33, 0.83, 0.40), (0.042, 0.024, 0.08), foam, 0.01)]
     hit(b, 'tub', (0, 0.60, 0.80), (0, 0.05, 1), 0.10)
     mast('tub', (-0.42, 0.79, 0.60))
+    p += fitted(b, bonnet=None, vents=False)
     return group('body.tub', p)
 
 
@@ -322,6 +333,7 @@ def rocket():
     p += [ell((0.43 * math.cos(a), 0.53 + 0.28 * math.sin(a), 0.42), 0.012, chrome(), None, 8) for a in [TAU * k / 22 for k in range(22)] if math.sin(a) < 0.55]
     on_top(b, -0.86, 0.12, 'rocket')
     mast('rocket', (0.24, 0.76, 0.62))
+    p += fitted(b, vents=False)
     return group('body.rocket', p)
 
 
@@ -357,6 +369,7 @@ def loco():
     p += [box((0, 0.76, 0.80), (0.38, 0.05, 0.13), iron, 0.02)] + [ell((R.uniform(-0.30, 0.30), 0.82 + R.uniform(0, 0.05), 0.80 + R.uniform(-0.09, 0.09)), (R.uniform(0.05, 0.08), 0.05, R.uniform(0.04, 0.06)), coal, rot(R.uniform(0, 90), R.uniform(0, 90), 0), 6) for _ in range(20)]
     plate_at('loco', (0, 0.60, 0.95), (0, 0, 1), 0.12)
     mast('loco', (0.40, 1.60, 0.92))
+    p += fitted(b, vents=False)
     return group('body.loco', p)
 
 
@@ -381,6 +394,7 @@ def tractor():
     p += [tube([(-0.24, 0.32, 1.32), (0.24, 0.32, 1.32)], 0.03, steel(), 10, 1), ell((0, 0.38, 1.32), 0.045, chrome(), None, 14), tube([(0, 0.33, 1.32), (0, 0.37, 1.32)], 0.025, steel(), 8, 1)]
     on_top(b, -0.72, 0.11, 'tractor')
     mast('tractor', (-0.62, 1.10, 1.0))
+    p += fitted(b)
     return group('body.tractor', p)
 
 

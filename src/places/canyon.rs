@@ -39,7 +39,7 @@ pub const EMBER: TrackDef = TrackDef {
     land: Land::Mesas(13.),
     look: &LOOK,
     place: ember,
-    tune: Tune { bpm: 132., root: 57., minor: true, chords: [0., 0., 10., 8., 0., 3., 10., 7.], seed: 64, kick: &[0, 6, 10], bass: &[0, 3, 6, 8, 11, 14], lead: Lead::Twang, ..BASE_TUNE },
+    tune: Tune { bpm: 132., root: 57., minor: true, chords: [0., 0., 10., 8., 0., 3., 10., 7.], seed: 64, kick: &[0, 6, 10], bass: &[0, 3, 6, 8, 11, 14], lead: Lead::Twang, mode: DORIAN, hook: &[(0, 0), (3, 2), (4, 3), (8, 4), (14, 3), (16, 2), (19, 3), (20, 4), (24, 6)], comp: Comp::Strum, beat: Drums::Half, low: Bassist::Slap, solo: Lead::Flute, ..BASE_TUNE },
     path: Path::Points(1.25, &[
         (0., 0., 8., 8.5, true),
         (80., 5., 8., 8.5, true),
@@ -152,7 +152,7 @@ pub const GULCH: TrackDef = TrackDef {
     land: Land::Mesas(12.),
     look: &GULCH_LOOK,
     place: gulch,
-    tune: Tune { bpm: 148., root: 55., chords: [0., 0., 5., 0., 7., 5., 0., 7.], seed: 103, kick: &[0, 4, 8, 12], bass: &[0, 4, 8, 12], lead: Lead::Twang, perc: Perc::Wood, ..BASE_TUNE },
+    tune: Tune { bpm: 148., root: 55., chords: [0., 0., 5., 0., 7., 5., 0., 7.], seed: 103, kick: &[0, 4, 8, 12], bass: &[0, 4, 8, 12], lead: Lead::Twang, perc: Perc::Wood, mode: MIXO, hook: &[(0, 0), (2, 1), (4, 2), (6, 4), (8, 5), (10, 4), (12, 2), (16, 6), (18, 5), (20, 4), (24, 2), (28, 0)], comp: Comp::Strum, beat: Drums::Train, low: Bassist::Upright, solo: Lead::Koto, busy: true, ..BASE_TUNE },
     ramps: &[kicker(4.3, 0.4), kicker(16.5, -0.4)],
     blocks: &[(4.7, 0.), (14.5, 0.)],
     movers: &[(8.3, 0.8, 1.), (8.6, 0.8, 1.2)],

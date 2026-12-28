@@ -75,6 +75,7 @@ pub const CORAL: TrackDef = TrackDef {
     surf: &[(0.947, 0.143, 2)],
     paved: &[(0.947, 0.143)],
     tide: (-0.35, 1.75),
+    tune: Tune { root: 60., chords: [0., 5., 7., 5., 9., 5., 2., 7.], seed: 21, kick: &[0, 6, 8, 14], bass: &[0, 3, 6, 8, 11, 14], lead: Lead::Bells, perc: Perc::Shaker, hook: &[(0, 4), (3, 5), (6, 4), (8, 2), (11, 4), (14, 5), (16, 7), (22, 6), (24, 4)], comp: Comp::Strum, beat: Drums::Clave, low: Bassist::Slap, solo: Lead::Flute, busy: true, ..BASE_TUNE },
     ..BASE
 };
 
@@ -353,7 +354,7 @@ pub const MARINA: TrackDef = TrackDef {
     land: Land::Coast { cliffs: 99. },
     look: &NIGHT,
     place: marina,
-    tune: Tune { bpm: 124., root: 62., chords: [0., 9., 5., 7., 4., 9., 2., 7.], seed: 107, kick: &[0, 8, 10], bass: &[0, 6, 8, 14], lead: Lead::MusicBox, perc: Perc::Shaker, ..BASE_TUNE },
+    tune: Tune { bpm: 124., root: 62., chords: [0., 9., 5., 7., 4., 9., 2., 7.], seed: 107, kick: &[0, 8, 10], bass: &[0, 6, 8, 14], lead: Lead::MusicBox, perc: Perc::Shaker, hook: &[(0, 7), (4, 6), (6, 4), (10, 5), (16, 4), (20, 2), (24, 3), (28, 4)], comp: Comp::Pluck, beat: Drums::Clave, low: Bassist::Upright, solo: Lead::Bells, swing: 0.2, ..BASE_TUNE },
     ramps: &[kicker(6.5, 0.4), kicker(14.5, -0.4)],
     blocks: &[(4.6, 0.), (12.4, 0.)],
     movers: &[(2.4, 0.8, 0.9), (2.7, 0.8, 1.1), (10.6, 0.8, 1.)],

@@ -8,8 +8,9 @@ kart, and you can take any of them apart in the garage.
 
 - **16 racers,** from Ferris, Tux and the Go gopher to a triceratops
 - **16 karts,** including a teapot, a bathtub, a steam engine and a flying saucer
-- **32 tracks in eight cups,** with jumps, gliding and rising tides
-- **14 items,** most of which can be aimed, dodged or blocked
+- **32 tracks in eight cups,** with jumps, gliding and rising tides, and a song for each
+- **Four speed classes,** from 50cc to 200cc, with trophies to win in each
+- **15 items,** most of which can be aimed, dodged or blocked
 - **Split screen for up to four,** on controllers or a shared keyboard
 - **One file to download,** with nothing to install and no account
 
@@ -70,6 +71,9 @@ If the prompts show A and B, set **Options > Button labels** to PlayStation.
 - **Glide:** blue ramps launch you into the air and a wing opens by itself. Climbing is slower and
   diving is faster. Steer through the gold hoops for a boost. Attacks still reach you up there, and
   a hit costs height.
+- **Coins:** each one you carry, up to ten, raises your top speed a little. Being hit knocks three out,
+  and anyone can pick them up.
+- **Slipstream:** tuck in close behind another kart for a moment and you are slung forward.
 - **Rocket start:** press the accelerator just before GO, during the last second.
 - **Guard:** hold the item button to drag a Bolt Disc, Seeker, Goo Trap or Decoy Crystal behind you.
   It blocks one attack from the rear and spins anyone who drives into it. Let go to use it.
@@ -88,7 +92,13 @@ If the prompts show A and B, set **Options > Button labels** to PlayStation.
 | ![Four players racing](docs/split.jpg) | ![The podium](docs/podium.jpg) |
 
 **Grand Prix** is a cup of four races for points, and ends on the podium. The eight cups run from gentle to
-fierce. **Split screen** seats two to four people, who each pick a racer and a kart.
+fierce. **Single Race** is one track of your choice. **Split screen** seats two to four people, who each pick a racer and a kart.
+
+Pick a speed class before you race. 50cc is gentle, 150cc is the standard, and 200cc is fast enough that you
+will need the brakes. Each cup has a trophy to win in every class, and best laps are kept for each one.
+
+**Rivals** sets how good the computer drivers are. All of them follow a racing line, drift, collect coins, use slipstreams
+and choose when to use an item. Better ones make fewer mistakes.
 
 In **Options**, two players can have their pictures stacked or side by side, and **Drift assist** helps newer
 players hold a slide.
@@ -116,11 +126,13 @@ Each racer keeps their own kart. Bodies, tyres and wings change how it drives. E
 
 ## Items
 
-You can hold two at once. The further back you are, the stronger they get.
+You can hold two at once. The further back you are, the stronger they get. When one of yours hits somebody, their
+face pops up on your screen.
 
 | Item | Effect |
 |---|---|
 | Turbo Cell, Triple Turbo | Speed burst |
+| Coin Stash | Three coins at once |
 | Bolt Disc | Flies straight and bounces off barriers |
 | Seeker | Chases the racer in front |
 | Orbit Blades | Circle your kart, hitting anyone close and stopping shots |
@@ -145,6 +157,9 @@ You can hold two at once. The further back you are, the stronger they get.
 | ![Frostfall Peak](docs/frost.jpg) | ![Tanglewood Temple](docs/jungle.jpg) |
 | **Coral Coast at high tide** | **Coral Coast's sea caves** |
 | ![High tide](docs/coast-tide.jpg) | ![Sea caves](docs/coast-caves.jpg) |
+
+Every track has its own song, and the menus have the main theme. The game plays them from notes written in the
+code, so there are no recordings to download.
 
 ## Graphics and speed
 
@@ -173,7 +188,7 @@ tracing, and a restart after choosing it.
 | `src/pad.rs` | Controllers and button names |
 | `src/view.rs` | Cameras, graphics quality and automatic resolution |
 | `src/ui.rs` | Menus and HUD |
-| `src/audio.rs` | Sound and music synthesis |
+| `src/audio.rs` | Sound effects, and the synthesiser that plays the music |
 
 `cargo test` checks the track geometry, the saved files and the models, and has every racer lap every track.
 
@@ -196,6 +211,8 @@ Python scripts beside it.
 
 Rebuild the game afterwards. The audit looks for loose points, lost colour, flickering or inside-out faces and
 parts that hang in the air.
+
+`art/detail.py` has the small parts that buildings share, such as roof tiles, brickwork, planks and thatch.
 
 To add a kart body, write a function for it in `art/garage.py`, then add a line to `BODIES` in `src/racers.rs`.
 Tyres, wings, gliders and aerials work the same way. Add new ones at the end of their list, because saved karts

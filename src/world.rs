@@ -152,6 +152,7 @@ pub fn build(
         })
         .collect();
     items::spawn_boxes(c, art, kit, track);
+    items::spawn_coins(c, art, kit, track);
 
     // The map of heights and shade is filled in once everything is standing
     let map = images.reserve_handle();

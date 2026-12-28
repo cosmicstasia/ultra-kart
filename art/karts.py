@@ -34,6 +34,16 @@ def chassis(pan=0.5, axles=((-0.78, 0.30, 0.60), (0.72, 0.35, 0.62))):
             p += [lathe([(0.001, 0.02), (0.15, 0.02), (0.15, -0.02), (0.001, -0.02)], M('brake disc', 0x8F949C, 0.3, 1.0), 'x', 24, ((w - 0.03) * s, y, z)),
                   box(((w - 0.03) * s, y + 0.11, z + 0.05), (0.035, 0.05, 0.07), M('caliper', 0xE0352B, 0.35), 0.015)]
         p.append(box((0.34 * s, 0.225, -0.02), (0.03, 0.05, 0.95), chrome(), 0.02))
+        # Bolstered seat with a harness, a finned diffuser and hose clips
+        p += [tube([(0.235 * s, 0.47, 0.20), (0.255 * s, 0.50, 0.38), (0.255 * s, 0.70, 0.45), (0.225 * s, 0.93, 0.51)], [0.03, 0.042, 0.042, 0.03], seatm(), 8, 3),
+              tube([(0.09 * s, 0.99, 0.50), (0.085 * s, 0.86, 0.44), (0.07 * s, 0.66, 0.395), (0.03 * s, 0.50, 0.33)], 0.02, M('harness', 0xC93A2E, 0.8), 6, 3, flat=0.4), box((0.083 * s, 0.80, 0.418), (0.026, 0.014, 0.008), chrome(), 0.004, rot(12, 0, 0), 1),
+              box((0.13 * s, 0.215, 1.03), (0.008, 0.05, 0.13), dark(), 0.004, None, 1), box((0.30 * s, 0.215, 1.03), (0.008, 0.05, 0.13), dark(), 0.004, None, 1),
+              tube([(0.14 * s, 0.30, 0.72), (0.30 * s, 0.29, 0.72)], 0.035, rubber(), 9, 1), tube([(0.10 * s, 0.24, -0.9), (0.16 * s, 0.17, -0.3), (0.16 * s, 0.17, 0.5)], 0.02, steel(), 7, 3)]
+    p += [box((0, 0.26, 1.03), (0.36, 0.014, 0.13), dark(), 0.008, rot(-8, 0, 0), 1), ell((0, 0.30, 0.72), (0.12, 0.10, 0.13), M('engine block', 0x3B3F49, 0.45, 0.7), None, 14), torus((0, 0.30, 0.72), 0.125, 0.014, steel(), rot(90, 0, 0), 18, 6)]
+    p += [box((0, 0.985, 0.535), (0.13, 0.06, 0.045), seatm(), 0.035, rot(12, 0, 0), 3)] + [box((0, 0.56 + 0.075 * k, 0.424 + 0.016 * k), (0.13, 0.005, 0.01), seatm(), 0.003, rot(12, 0, 0), 1) for k in range(5)]
+    # Dials for the driver, a gear lever and a tow eye
+    p += [box((0, 0.61, -0.45), (0.24, 0.055, 0.03), dark(), 0.02, rot(18, 0, 0), 2)] + [lathe([(0.001, 0.004), (0.034, 0.004), (0.038, 0.012), (0.044, 0.0)], m, 'z', 16, (x, 0.622, -0.418), rot(-18, 0, 0)) for x, m in ((-0.13, white()), (0, M('dial', 0xFFE6B0, 0.4, 0, 1.2)), (0.13, white()))] + [box((x, 0.625, -0.411), (0.003, 0.02, 0.003), M('needle', 0xE0352B, 0.4), 0, rot(-18, 0, a), 1) for x, a in ((-0.13, 40), (0, -50), (0.13, 20))]
+    p += [tube([(0.16, 0.24, 0.05), (0.18, 0.60, -0.02)], 0.011, chrome(), 7, 1), ell((0.18, 0.62, -0.025), 0.026, trim(), None, 10), torus((0.2, 0.24, 1.17), 0.032, 0.01, M('caliper', 0xE0352B, 0.35), rot(90, 0, 0), 14, 6)]
     return p
 
 
@@ -113,6 +123,69 @@ def rim_roll(w=0.36, y=0.6, z0=-0.62, z1=0.46, r=0.026):
     return tube(pts, r, rubber(), 8, 2)
 
 
+def on_skin(b, a, z, y=0.42):
+    """Where the painted skin lies at z, `a` degrees round from straight up, and which way it faces. None over the cockpit."""
+    d = V((math.sin(math.radians(a)), math.cos(math.radians(a)), 0))
+    ok, p, n, i = b.ray_cast(C @ (V((0, y, z)) + d * 5), C @ -d)
+    if not ok or not b.data.materials[b.data.polygons[i].material_index].name.startswith(('PAINT', 'TRIM')):
+        return None
+    return Ci @ p, (Ci @ n).normalized()
+
+
+def seam(b, path, r=0.0055):
+    """The gap between two panels, following the skin along a path of (angle, z)."""
+    out, run = [], []
+    for q in [*path, None]:
+        h = on_skin(b, *q) if q else None
+        if h and (not run or (h[0] - run[-1]).length < 0.12):
+            run.append(h[0])
+            continue
+        if len(run) > 2:
+            out.append(tube(run, r, M('seam', 0x0C0D11, 0.8), 5, 1, cap=False))
+        run = [h[0]] if h else []
+    return out
+
+
+def fitted(b, bonnet=(-1.02, -0.66), door=(-0.44, 0.28), boot=0.66, vents=True, side=74):
+    """Panel gaps, bolts, louvres, door handles and a fuel cap for a painted body."""
+    out, steps = [], lambda a, c, n: [a + (c - a) * i / n for i in range(n + 1)]
+    lines = []
+    if bonnet:
+        z0, z1 = bonnet
+        lines += [[(a, z1) for a in steps(-96, 96, 40)]] + [[(38 * s, z) for z in steps(z0, z1, 12)] for s in (-1, 1)] + [[(a, z0) for a in steps(-38, 38, 16)]]
+    if door:
+        z0, z1 = door
+        for s in (-1, 1):
+            lines += [[(a * s, z) for a in steps(42, 112, 20)] for z in (z0, z1)] + [[(112 * s, z) for z in steps(z0, z1, 16)]]
+    if boot:
+        lines += [[(a, boot) for a in steps(-100, 100, 40)]]
+    for l in lines:
+        out += seam(b, l)
+    def put(a, z, f):
+        h = on_skin(b, a, z)
+        return f(h[0], facing(h[1], z), h[1]) if h else []
+    bolt = lambda p, q, n: [lathe([(0.001, 0.007), (0.009, 0.006), (0.013, 0)], chrome(), 'z', 8, p, q)]
+    if bonnet:
+        for s in (-1, 1):
+            for z in (bonnet[0] + 0.05, bonnet[1] - 0.05):
+                out += put(31 * s, z, bolt)
+            if vents:
+                for k in range(4):
+                    out += put(60 * s, bonnet[1] - 0.09 - 0.055 * k, lambda p, q, n: [box(p, (0.05, 0.011, 0.004), black(), 0.003, q, 1), box(p + V((0, 0, -0.012)) + n * 0.004, (0.052, 0.006, 0.009), paint(), 0.004, q, 1)])
+    if door:
+        for s in (-1, 1):
+            out += put(side * s, door[1] - 0.09, lambda p, q, n: [box(p + n * 0.014, (0.045, 0.009, 0.007), chrome(), 0.005, q, 2), box(p + n * 0.004, (0.055, 0.017, 0.004), black(), 0.003, q, 1)])
+            for z in (door[0] - 0.035, door[1] + 0.035):
+                for a in (62, 80, 98):
+                    out += put(a * s, z, bolt)
+    if boot:
+        out += put(56, boot - 0.12, lambda p, q, n: [lathe([(0.001, 0.02), (0.018, 0.02), (0.02, 0.012), (0.036, 0.012), (0.042, 0.0)], chrome(), 'z', 20, p, q), torus(p, 0.046, 0.007, black(), q @ rot(90, 0, 0), 20, 6), box(p + n * 0.024, (0.02, 0.004, 0.005), chrome(), 0.002, q, 1)])
+        for s in (-1, 1):
+            for a in (28, 60, 86):
+                out += put(a * s, boot + 0.035, bolt)
+    return out
+
+
 def dart():
     b = loft([(-1.40, 0.30, 0.07, 0.05, 0.1), (-1.30, 0.32, 0.17, 0.085, 0.25), (-1.05, 0.37, 0.27, 0.13, 0.35), (-0.72, 0.43, 0.36, 0.18, 0.4),
               (-0.2, 0.47, 0.43, 0.215, 0.45), (0.3, 0.50, 0.42, 0.23, 0.45), (0.66, 0.53, 0.35, 0.22, 0.4), (0.92, 0.53, 0.26, 0.16, 0.35)], paint(), 32, 6)
@@ -140,6 +213,7 @@ def dart():
     # Roll hoop
     p += [tube([(-0.25, 0.62, 0.62), (-0.23, 1.02, 0.63), (0, 1.13, 0.64), (0.23, 1.02, 0.63), (0.25, 0.62, 0.62)], 0.03, chrome(), 12)]
     mast('dart', (0.24, 0.64, 0.74))
+    p += fitted(b, bonnet=(-1.0, -0.66))
     return group('body.dart', p)
 
 
@@ -172,6 +246,7 @@ def brute():
     p += pipe([(0.2, 0.32, 0.9), (0.24, 0.28, 1.05), (0.24, 0.28, 1.2)], 0.06) + pipe([(-0.2, 0.32, 0.9), (-0.24, 0.28, 1.05), (-0.24, 0.28, 1.2)], 0.06)
     hit(b, 'brute', (0, 0.60, 1.0), (0, 1.2, 1), 0.11)
     mast('brute', (0.40, 0.72, 0.66))
+    p += fitted(b)
     return group('body.brute', p)
 
 
@@ -199,6 +274,7 @@ def comet():
     p += [ell((0, 0.61, 1.1), (0.1, 0.05, 0.12), tail(), None, 16), tube([(0, 0.76, 0.56), (0, 0.80, 0.8), (0, 0.66, 1.18)], [0.1, 0.09, 0.01], paint(), 16)]
     p += on_top(b, -0.98, 0.15, 'comet')
     mast('comet', (0.33, 0.70, 0.52))
+    p += fitted(b, bonnet=(-1.1, -0.72))
     return group('body.comet', p)
 
 
@@ -227,6 +303,7 @@ def bubble():
     p += [tube([(0.30 * math.cos(a), 0.68 + 0.17 * math.sin(a), -0.55 + 0.05 * math.sin(a)) for a in [math.pi * k / 12 for k in range(13)]], 0.016, chrome(), 8, 2), ell((0, 0.68, -0.55), (0.29, 0.165, 0.012), glass(), rot(-14, 0, 0), 24)]
     p += [torus((0, 0.70, 0.92), 0.15, 0.06, rubber(), rot(68, 0, 0), 28, 10), ell((0, 0.70, 0.92), (0.10, 0.03, 0.10), chrome(), rot(68, 0, 0), 18)]
     mast('bubble', (0.36, 0.72, 0.60))
+    p += fitted(b, bonnet=(-1.0, -0.68))
     return group('body.bubble', p)
 
 

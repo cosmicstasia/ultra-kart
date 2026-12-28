@@ -1,7 +1,7 @@
 //! Development harness: plays the game with no window and saves screenshots.
 //!
 //! `ultra-kart --shots OUT_DIR --at 0.5,6,12 [--menu] [--track N] [--racer N] [--build 0,0,0,0,0,0,0,0,0,0,0,0]
-//! [--quality N] [--res N] [--laps N] [--labels N] [--give ITEM] [--keys TIME:KEY,...] [--moments NAME,...]
+//! [--quality N] [--class N] [--res N] [--laps N] [--labels N] [--give ITEM] [--keys TIME:KEY,...] [--moments NAME,...]
 //! [--players N] [--side] [--assist] [--short] [--live] [--watch] [--clean] [--zoom N]`
 use crate::{kart::TIERS, race::*, racers::*, track::TRACKS};
 use bevy::{
@@ -67,6 +67,7 @@ impl Plan {
             quality: num("--quality", 1).min(3),
             res: num("--res", 1).min(crate::view::STEPS.len()),
             laps: num("--laps", 3),
+            class: num("--class", 2).min(CLASS.len() - 1),
             labels: num("--labels", 0).min(4),
             ..default()
         };
@@ -209,7 +210,7 @@ pub fn drive(
     if let Some(g) = p.give {
         for (mut k, me) in &mut karts {
             if me && k.item.is_none() && p.frame % 180 == 0 {
-                k.item = Some(crate::items::Item::ALL[g % 14]);
+                k.item = Some(crate::items::Item::ALL[g % crate::items::Item::ALL.len()]);
                 k.item_n = if g == 1 { 3 } else { 1 };
             }
         }
@@ -225,6 +226,10 @@ pub fn drive(
             "drift" => k.drift_dir != 0. && k.tier() >= 1 && k.drift_charge > 1.,
             "tier" => k.drift_dir != 0. && k.tier() >= 2 && k.drift_charge > TIERS[1] + 0.2,
             "air" => k.air > 0.25,
+            // Just landed an item on someone
+            "strike" => race.me[0].strike.is_some_and(|s| s.t > 0.35),
+            "purse" => k.coins >= 6,
+            "draft" => k.draft > 0.7,
             "hit" => k.spin_t > 0. && k.spin_t < 0.9,
             "slow" => k.slow_t > 0. && k.slow_t < 3.3,
             "trail" => k.trail && k.throw_t > 0.5,

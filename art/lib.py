@@ -154,7 +154,7 @@ def box(c, h, m, bev=0.02, r_=None, seg=2, taper=(1, 1)):
     if bev:
         mod(o, 'BEVEL', width=min(bev, min(h) * 0.98), segments=seg, limit_method='NONE')
         bake(o)
-    return angle_shade(o, 40)
+    return angle_shade(o, 50)
 
 
 def spline(pts, n):

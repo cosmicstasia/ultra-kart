@@ -18,12 +18,13 @@ pub enum Item {
     Phantom,
     Swarm,
     Twister,
+    Coins,
 }
 use Item::*;
 
 impl Item {
-    pub const ALL: [Item; 14] =
-        [Turbo, TripleTurbo, Disc, Seeker, Goo, Shield, Pulse, Overdrive, Blades, Hook, Decoy, Phantom, Swarm, Twister];
+    pub const ALL: [Item; 15] =
+        [Turbo, TripleTurbo, Disc, Seeker, Goo, Shield, Pulse, Overdrive, Blades, Hook, Decoy, Phantom, Swarm, Twister, Coins];
     pub fn name(self) -> &'static str {
         match self {
             Turbo => "Turbo Cell",
@@ -40,6 +41,7 @@ impl Item {
             Phantom => "Phantom",
             Swarm => "Firefly Swarm",
             Twister => "Pocket Twister",
+            Coins => "Coin Stash",
         }
     }
     /// Can be held behind the kart to block what comes from there.
@@ -63,10 +65,10 @@ impl Item {
 /// Leaders get defence, backmarkers get speed.
 pub fn roll(rank: usize, field: usize, r: f32) -> Item {
     let t = (rank.max(1) - 1) as f32 / (field.max(2) - 1) as f32;
-    let front = [14., 0., 18., 3., 22., 18., 0., 0., 9., 0., 16., 0., 0., 0.];
-    let mid = [14., 12., 13., 15., 6., 8., 4., 1., 9., 9., 5., 5., 5., 7.];
-    let back = [5., 24., 1., 9., 0., 2., 12., 16., 3., 8., 0., 9., 12., 7.];
-    let w: [f32; 14] =
+    let front = [14., 0., 18., 3., 22., 18., 0., 0., 9., 0., 16., 0., 0., 0., 12.];
+    let mid = [14., 12., 13., 15., 6., 8., 4., 1., 9., 9., 5., 5., 5., 7., 5.];
+    let back = [5., 24., 1., 9., 0., 2., 12., 16., 3., 8., 0., 9., 12., 7., 0.];
+    let w: [f32; 15] =
         std::array::from_fn(|i| if t < 0.5 { mix(front[i], mid[i], t * 2.) } else { mix(mid[i], back[i], t * 2. - 1.) });
     let mut x = r * w.iter().sum::<f32>();
     for (i, w) in w.iter().enumerate() {
@@ -83,6 +85,15 @@ pub struct ItemBox {
     pub s: f32,
     pub d: f32,
     pub off: f32,
+}
+/// A coin on the road, or one knocked out of a kart: those fly, settle and fade.
+#[derive(Component)]
+pub struct Coin {
+    pub s: f32,
+    pub d: f32,
+    /// Seconds until it is back.
+    pub off: f32,
+    loose: Option<(Vec3, f32)>,
 }
 /// Karts are referred to by grid slot.
 #[derive(Component)]
@@ -168,6 +179,121 @@ pub fn spawn_boxes(c: &mut Commands, art: &ItemArt, kit: &Kit, t: &Track) {
     }
 }
 
+pub fn spawn_coins(c: &mut Commands, art: &ItemArt, kit: &Kit, t: &Track) {
+    for &(s, d, up) in &t.coins {
+        c.spawn((
+            WorldPart,
+            Coin { s, d, off: 0., loose: None },
+            art.get("coin"),
+            MeshMaterial3d(kit.solid.clone()),
+            Transform::from_translation(t.point(s, d) + Vec3::Y * (up + 0.75)),
+            NotShadowCaster,
+        ));
+    }
+}
+
+/// Turn the coins, let karts pick them up, and scatter those knocked loose.
+#[allow(clippy::too_many_arguments)]
+pub fn coins(
+    mut c: Commands,
+    time: Res<Time>,
+    t: Res<Track>,
+    art: Res<ItemArt>,
+    kit: Res<Kit>,
+    race: Res<Race>,
+    mut fx: ResMut<Particles>,
+    cams: Query<&Transform, With<crate::view::Eye>>,
+    mut q: Query<(Entity, &mut Coin, &mut Transform, &mut Visibility), Without<crate::view::Eye>>,
+    mut karts: Query<(&mut Kart, Has<Player>)>,
+) {
+    let (dt, now) = (time.delta_secs(), time.elapsed_secs());
+    for (k, _) in &karts {
+        for i in 0..k.ev.spill {
+            // Out to both sides and forwards, where they can be caught again
+            let side = (i as f32 - 1.) * 4.2 + fx.rng.range(-0.8, 0.8);
+            let f = heading(k.travel);
+            let vel = f * (k.speed * 0.5 + 9.) + f.cross(Vec3::Y) * side + Vec3::Y * fx.rng.range(6., 8.);
+            c.spawn((
+                RacePart,
+                Coin { s: k.s, d: k.lat, off: 0., loose: Some((vel, 0.)) },
+                art.get("coin"),
+                MeshMaterial3d(kit.solid.clone()),
+                Transform::from_translation(k.pos + Vec3::Y * 1.1),
+                NotShadowCaster,
+            ));
+        }
+    }
+    let eyes = Ears::new(karts.iter().filter(|k| k.1).map(|k| k.0.pos));
+    for (e, mut coin, mut tr, mut vis) in &mut q {
+        // All back for a new race
+        coin.off = if race.clock < 0. { 0. } else { (coin.off - dt).max(0.) };
+        let gone = coin.off > 0.;
+        if let Some((mut v, mut age)) = coin.loose {
+            age += dt;
+            v.y -= 24. * dt;
+            tr.translation += v * dt;
+            let (s, d) = t.locate(tr.translation, coin.s);
+            (coin.s, coin.d) = (s, d);
+            match t.ground(s, d) {
+                Some(g) if tr.translation.y < g + 0.75 => {
+                    tr.translation.y = g + 0.75;
+                    v = Vec3::new(v.x * 0.55, if v.y < -4. { -v.y * 0.45 } else { 0. }, v.z * 0.55);
+                }
+                _ => {}
+            }
+            coin.loose = Some((v, age));
+            if age > 7. || tr.translation.y < t.frame(s).pos.y - 12. {
+                c.entity(e).try_despawn();
+                continue;
+            }
+            // Blinks before it goes
+            put(&mut vis, if age > 5. && (age * 8.).fract() < 0.4 { Visibility::Hidden } else { Visibility::Inherited });
+            tr.rotation = Quat::from_rotation_y(now * 6.);
+        } else {
+            // Nobody wants one across the lens
+            let close = cams.iter().any(|c| c.translation.distance_squared(tr.translation) < 20.);
+            put(&mut vis, if gone || close { Visibility::Hidden } else { Visibility::Inherited });
+            if gone {
+                continue;
+            }
+            if eyes.near(tr.translation) < 140. {
+                // A wave runs along each string of them
+                tr.rotation = Quat::from_rotation_y(now * 3.4 - coin.s * 0.35);
+                tr.scale = Vec3::splat(tr.scale.x.max(0.02).lerp(0.8, (dt * 8.).min(1.)));
+            }
+        }
+        let fresh = coin.loose.is_some_and(|l| l.1 < 0.45);
+        for (mut k, _) in &mut karts {
+            if fresh || k.spin_t > 0. || k.respawn_t > 0. || k.finish.is_some() || (k.pos + Vec3::Y * 0.7).distance_squared(tr.translation) > 2.6 {
+                continue;
+            }
+            k.collect();
+            fx.burst(tr.translation, 9, [4.4, 3., 0.5], 5., 0.13, 0.35);
+            if coin.loose.is_some() {
+                c.entity(e).try_despawn();
+            } else {
+                coin.off = 11.;
+                tr.scale = Vec3::splat(0.02);
+                put(&mut vis, Visibility::Hidden);
+            }
+            break;
+        }
+    }
+}
+
+/// Tell those whose items landed.
+pub fn tally(mut race: ResMut<Race>, mut karts: Query<(&mut Kart, Option<&Player>)>) {
+    for (by, on, item) in std::mem::take(&mut race.blows) {
+        let Some(victim) = karts.iter().find(|k| k.0.slot == on && by != on).map(|k| k.0.racer) else { continue };
+        if let Some((mut k, me)) = karts.iter_mut().find(|k| k.0.slot == by) {
+            k.gloat_t = 0.;
+            if let Some(p) = me {
+                race.me[p.0].strike(victim, item);
+            }
+        }
+    }
+}
+
 pub fn boxes(
     time: Res<Time>,
     t: Res<Track>,
@@ -228,7 +354,7 @@ pub fn fire(
     let order: Vec<(usize, usize, f32)> = karts.iter().map(|(k, _)| (k.slot, k.rank, k.progress)).collect();
     let ahead = |rank: usize, by: usize| order.iter().find(|o| o.1 + by == rank).copied();
     let ears = Ears::new(karts.iter().filter(|k| k.1).map(|k| k.0.pos));
-    let mut pulses: Vec<(usize, Vec3)> = vec![];
+    let mut pulses: Vec<(usize, Vec3, usize)> = vec![];
     let mut thieves: Vec<usize> = vec![];
     for (mut k, me) in &mut karts {
         if k.roulette > 0. {
@@ -314,8 +440,14 @@ pub fn fire(
                 thieves.push(slot);
                 sfx.play(Sfx::Phantom, vol);
             }
+            Coins => {
+                for _ in 0..3 {
+                    k.collect();
+                }
+                fx.burst(k.pos + Vec3::Y * 1.3, 26, [4.4, 3., 0.5], 7., 0.16, 0.5);
+            }
             Pulse => {
-                pulses.push((k.rank, k.pos));
+                pulses.push((k.rank, k.pos, slot));
                 sfx.play(Sfx::Pulse, 0.8);
             }
             Blades => {
@@ -424,7 +556,7 @@ pub fn fire(
             }
         }
     }
-    for (rank, from) in pulses {
+    for (rank, from, by) in pulses {
         fx.ring(from + Vec3::Y, [2.2, 0.7, 5.]);
         for (mut k, _) in &mut karts {
             if k.rank < rank && k.over_t <= 0. && k.ghost_t <= 0. && k.respawn_t <= 0. {
@@ -432,6 +564,7 @@ pub fn fire(
                     k.shield_t = 0.;
                     k.ev.shield_pop = true;
                 } else {
+                    race.blows.push((by, k.slot, Pulse));
                     k.slow_t = 3.6;
                     k.spoil();
                     k.boost_t = 0.;
@@ -457,7 +590,10 @@ pub fn shots(
     mut held: Query<(Entity, &Held, &mut Transform)>,
     mut karts: Query<(&mut Kart, Option<&Player>)>,
 ) {
-    let (dt, now) = (time.delta_secs(), time.elapsed_secs());
+    // Faster classes throw faster too, or shots would never catch anyone
+    let rush = karts.iter().next().map_or(1., |k| k.0.rush);
+    let (dt, now) = (time.delta_secs() * rush, time.elapsed_secs());
+    let mut menace = [None::<f32>; FIELD];
     let people: Vec<(usize, usize, Vec3)> = karts.iter().filter_map(|k| Some((k.1?.0, k.0.slot, k.0.pos))).collect();
     let ears = Ears::new(people.iter().map(|p| p.2));
     let place: HashMap<usize, (f32, Vec3)> = karts.iter().map(|(k, _)| (k.slot, (k.s, k.pos))).collect();
@@ -565,6 +701,15 @@ pub fn shots(
                 }
             }
         }
+        // Computer drivers look over their shoulders as well
+        for (slot, (ps, pp)) in &place {
+            if *slot != s.owner && (s.target == Some(*slot) || (s.kind == Disc && s.vel.dot(*pp - p) > 0.)) {
+                let gap = t.delta(s.s, *ps);
+                if (0. ..45.).contains(&gap) && menace[*slot].is_none_or(|m| gap < m) {
+                    menace[*slot] = Some(gap);
+                }
+            }
+        }
         for (mut k, _) in &mut karts {
             if (k.slot == s.owner && (s.age < 0.5 || s.kind != Disc)) || dead || k.respawn_t > 0. {
                 continue;
@@ -572,6 +717,7 @@ pub fn shots(
             let near = (k.pos + Vec3::Y * 0.5).distance_squared(p);
             if s.kind == Twister {
                 if near < 5. && k.hit() {
+                    race.blows.push((s.owner, k.slot, Twister));
                     k.vy = if k.glide { 4. } else { 11. };
                     k.grounded = false;
                     k.pos.y += 0.35;
@@ -582,7 +728,9 @@ pub fn shots(
             } else if k.slot != s.owner && k.guard(p) {
                 (dead, blocked) = (true, true);
             } else if near < 2.4 && k.ghost_t <= 0. {
-                k.hit();
+                if k.hit() {
+                    race.blows.push((s.owner, k.slot, s.kind));
+                }
                 if s.kind == Swarm {
                     k.spin_t = k.spin_t.min(0.7);
                 }
@@ -609,6 +757,9 @@ pub fn shots(
         }
         m.threat = t;
     }
+    for (mut k, _) in &mut karts {
+        k.menace = menace[k.slot];
+    }
 
     for (e, mut g, mut tr) in &mut traps {
         g.age += dt;
@@ -621,7 +772,9 @@ pub fn shots(
             if (k.slot == g.owner && g.age < 0.8) || (k.pos.y - tr.translation.y).abs() > 1.6 || k.respawn_t > 0. || k.ghost_t > 0. || d > 2.6 {
                 continue;
             }
-            k.hit();
+            if k.hit() {
+                race.blows.push((g.owner, k.slot, g.kind));
+            }
             let (c0, s0) = if g.kind == Goo { ([0.35, 1.3, 0.15], Sfx::Splat) } else { ([4., 0.6, 1.2], Sfx::Boom) };
             fx.burst(tr.translation + Vec3::Y * 0.3, 26, c0, 7., 0.3, 0.6);
             sfx.play(s0, ears.volume(k.pos));
@@ -650,6 +803,7 @@ pub fn shots(
         let mut spent = false;
         for (mut o, _) in &mut karts {
             if o.slot != h.slot && o.pos.distance_squared(at - Vec3::Y * 0.45) < 1.7 && o.hit() {
+                race.blows.push((h.slot, o.slot, h.kind));
                 spent = true;
             }
         }
@@ -677,6 +831,7 @@ pub fn shots(
             let mut spent = false;
             for (mut o, _) in &mut karts {
                 if o.slot != slot && o.pos.distance_squared(at) < 2.2 && o.hit() {
+                    race.blows.push((slot, o.slot, Blades));
                     spent = true;
                 }
             }
@@ -707,6 +862,7 @@ pub fn shots(
             if gap < 30. {
                 k.boost(0.9);
                 dragged.push(g);
+                race.blows.push((k.slot, g, Hook));
             }
         } else if gap < 40. {
             // Drift across towards the target's line
@@ -744,7 +900,7 @@ mod tests {
     #[test]
     fn odds_favour_the_back() {
         let mut r = Rng::new(3);
-        let mut n = [[0; 2]; 14];
+        let mut n = [[0; 2]; 15];
         for _ in 0..40_000 {
             let f = r.f();
             n[roll(1, 8, f) as usize][0] += 1;
@@ -753,7 +909,7 @@ mod tests {
         let of = |i: Item| n[i as usize];
         assert!(of(Overdrive)[0] == 0 && of(Overdrive)[1] > 3000, "Overdrive only for the back");
         assert!(of(Goo)[0] > 6000 && of(Goo)[1] == 0, "Goo is a leader's item");
-        assert!(of(Swarm)[0] == 0 && of(Decoy)[1] == 0);
+        assert!(of(Swarm)[0] == 0 && of(Decoy)[1] == 0 && of(Coins)[1] == 0);
         assert!(Item::ALL.iter().enumerate().all(|(i, x)| *x as usize == i));
     }
 

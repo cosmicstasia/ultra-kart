@@ -51,6 +51,7 @@ Sideways positions run from -1, the left edge, to 1, the right edge.
 | `ice`, `surf`, `paved` | Slippery stretches, other road surfaces, and town streets |
 | `bridges`, `open`, `arches` | Raised decks, stretches with no rail, and arches |
 | `tidal`, `tide` | Low roads that flood as the race goes on |
+| `tune` | The song: key, tempo, chords, instruments and the melody. `Tune` in `src/audio.rs` explains each part |
 | `gravity`, `steep` | Share of normal gravity, and how hard bends are banked |
 
 ## Looks

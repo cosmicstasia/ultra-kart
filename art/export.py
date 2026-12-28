@@ -51,9 +51,13 @@ def pack(o, nm, ao_reach, ratio=None):
     if ratio:
         d = o.modifiers.new('d', 'DECIMATE')
         d.ratio = ratio
+    # Big faces win the shading, so flat walls stay flat and every bevelled edge reads as rounded
+    w = o.modifiers.new('w', 'WEIGHTED_NORMAL')
+    w.keep_sharp, w.weight = True, 60
     dg = bpy.context.evaluated_depsgraph_get()
     dg.update()
     me = bpy.data.meshes.new_from_object(o.evaluated_get(dg), preserve_all_data_layers=True, depsgraph=dg)
+    o.modifiers.remove(w)
     if ratio:
         o.modifiers.remove(o.modifiers['d'])
     me.calc_loop_triangles()

@@ -285,6 +285,8 @@ pub struct Track {
     /// s, lateral metres
     pub pads: Vec<(f32, f32)>,
     pub boxes: Vec<f32>,
+    /// s, lateral metres, and metres above the road
+    pub coins: Vec<(f32, f32, f32)>,
     /// s, lateral metres
     pub blocks: Vec<(f32, f32)>,
     /// s, reach in metres, rate
@@ -620,8 +622,9 @@ impl Track {
         if d.pads.is_empty() {
             pads.extend(flights.iter().map(|g| (g.0 * len - 19., 0.)));
         }
-        Self {
+        let mut t = Self {
             index,
+            coins: vec![],
             shoulder: d.shoulder,
             n,
             ds,
@@ -659,7 +662,68 @@ impl Track {
             curv,
             rail,
             line,
+        };
+        t.coins = t.mint();
+        t
+    }
+
+    /// Lay out the coins: strings, rows, slants and risky edges in turn, wherever the road is clear.
+    fn mint(&self) -> Vec<(f32, f32, f32)> {
+        let mut out: Vec<(f32, f32, f32)> = vec![];
+        let free = |s: f32, d: f32, out: &[(f32, f32, f32)]| {
+            let apart = |o: f32, r: f32| self.delta(o, s).abs() > r;
+            let i = self.at(s);
+            (0..8).all(|k| !self.gap[(i + self.n + k - 4) % self.n])
+                && d.abs() < self.frame(s).hw - 1.2
+                && apart(0., 12.)
+                && self.boxes.iter().all(|b| apart(*b, 7.))
+                && self.blocks.iter().all(|b| apart(b.0, 8.) || (d - b.1).abs() > BLOCK_R + 2.)
+                && self.machines.iter().all(|m| apart(m.s, 6.) || (d - m.d).abs() > Self::reach(m) + 1.)
+                && self.pads.iter().all(|p| apart(p.0 + 2., 5.) || (d - p.1).abs() > 2.6)
+                // Nothing under water, or inside the wall of a split
+                && self.low(s, d) < 0.3
+                && self.wall(s).is_none_or(|w| (d - WALL_AT).abs() > w + 1.6)
+                && out.iter().all(|c| apart(c.0, 1.5) || (c.1 - d).abs() > 1.5)
+        };
+        let groups = (self.len / 84.).round();
+        for g in 0..groups as usize {
+            let s0 = (g as f32 + 0.5) / groups * self.len;
+            let f = self.frame(s0);
+            let side = if g % 2 == 0 { 1. } else { -1. };
+            let edge = f.hw - 1.6;
+            let kind = (g * 7 + self.index * 3) % 5;
+            for n in 0..if kind == 1 { 3 } else { 4 } {
+                let u = n as f32;
+                let (s, d) = match kind {
+                    // Across the road
+                    1 => (s0, (u - 1.) * 2.6 + f.line * 0.5),
+                    // From one side to the other
+                    2 => (s0 + u * 4.4, side * mix(-0.55, 0.55, u / 3.) * f.hw),
+                    // Along the very edge
+                    3 => (s0 + u * 4., side * edge),
+                    // On the way through the bend
+                    _ => (s0 + u * 4.4, self.frame(s0 + u * 4.4).line + if kind == 0 { 0. } else { side * 2.2 }),
+                };
+                let s = s.rem_euclid(self.len);
+                if free(s, d, &out) {
+                    out.push((s, d, self.ramp_height(s, d)));
+                }
+            }
         }
+        // Strings of them to swoop through in flight, from one hoop towards the next
+        for w in self.hoops.windows(2) {
+            let run = self.delta(w[0].0, w[1].0);
+            if !(18. ..120.).contains(&run) {
+                continue;
+            }
+            for u in [0.35, 0.5, 0.65] {
+                let s = (w[0].0 + run * u).rem_euclid(self.len);
+                if self.boxes.iter().all(|b| self.delta(*b, s).abs() > 6.) {
+                    out.push((s, mix(w[0].1, w[1].1, u), self.cruise(s) + mix(w[0].2, w[1].2, u)));
+                }
+            }
+        }
+        out
     }
 
     pub fn def(&self) -> &'static TrackDef {
@@ -1194,6 +1258,18 @@ mod tests {
                 }
                 println!("{:14} least room {:.1} m at {:.2} of the flight, {:.1} m across", t.def().name, worst.0, worst.1, worst.2);
                 assert!(worst.0 > 0.5, "{}", t.def().name);
+            }
+        }
+    }
+
+    #[test]
+    fn coins_lie_within_reach() {
+        for i in 0..TRACKS.len() {
+            let t = Track::new(i);
+            println!("{:14} {} coins over {:.0} m", TRACKS[i].name, t.coins.len(), t.len);
+            assert!((24..75).contains(&t.coins.len()), "{} has {} coins", TRACKS[i].name, t.coins.len());
+            for &(s, d, up) in &t.coins {
+                assert!(t.flight(s).is_some() || t.ground(s, d).is_some_and(|g| (g - t.point(s, d).y - up).abs() < 0.3), "{} coin at {s} {d}", TRACKS[i].name);
             }
         }
     }

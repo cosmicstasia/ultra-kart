@@ -86,6 +86,19 @@ pub fn setup(mut c: Commands, mut me: ResMut<Assets<Mesh>>, mut ma: ResMut<Asset
     });
 }
 
+/// A springy number: where it is and how fast it is moving.
+#[derive(Default, Clone, Copy)]
+struct Spring {
+    x: f32,
+    v: f32,
+}
+impl Spring {
+    fn step(&mut self, goal: f32, stiff: f32, damping: f32, dt: f32) {
+        self.v += ((goal - self.x) * stiff - self.v * damping) * dt;
+        self.x += self.v * dt;
+    }
+}
+
 /// A dangling part on a spring: angle and speed, about X and Z.
 #[derive(Default, Clone, Copy)]
 struct Floppy {
@@ -144,7 +157,15 @@ pub struct KartVis {
     bank: f32,
     pitch: f32,
     slide: f32,
-    squash: f32,
+    /// Squash and stretch: above 0 the kart is tall and thin, below it is flat and wide.
+    bounce: Spring,
+    /// Rocking from side to side after a knock, and longer nose to tail with speed.
+    rock: Spring,
+    long: Spring,
+    torso: Entity,
+    seat: Vec3,
+    /// How far the driver leans to the side and forwards.
+    lean: Vec2,
     /// Body height on its springs, and how fast it is moving.
     heave: Vec2,
     spin: f32,
@@ -155,6 +176,9 @@ pub struct KartVis {
 }
 
 const HEAD: Vec3 = Vec3::new(0., 1.0, 0.14);
+/// Where drivers bend, and their right shoulder.
+const HIP: Vec3 = Vec3::new(0., 0.62, 0.2);
+const SHOULDER: Vec3 = Vec3::new(0.2, 0.865, 0.13);
 const WHEEL: Vec3 = Vec3::new(0., 0.75, -0.21);
 const TILT: f32 = -0.663;
 
@@ -214,7 +238,7 @@ pub fn dress(c: &mut Commands, art: &KartArt, kit: &Kit, mats: &mut Assets<Model
         c.spawn((Mesh3d(art.pool.clone()), MeshMaterial3d(art.lamps[i].clone()), Transform::from_xyz(0., 0.05, 0.).with_scale(Vec3::new(1.55, 1., 2.05)), NotShadowCaster, ChildOf(chassis)));
     }
     let torso = format!("{id}.torso");
-    put(c, &torso, body, at(pivot(&torso)), true);
+    let trunk = put(c, &torso, body, at(pivot(&torso)), true);
     let wheel = put(c, "steering", body, at(WHEEL), false);
     let head = put(c, &format!("{id}.head"), body, at(HEAD), true);
     let mut face = |c: &mut Commands, part: &str| {
@@ -287,7 +311,12 @@ pub fn dress(c: &mut Commands, art: &KartArt, kit: &Kit, mats: &mut Assets<Model
         bank: 0.,
         pitch: 0.,
         slide: 0.,
-        squash: 0.,
+        bounce: default(),
+        rock: default(),
+        long: default(),
+        torso: trunk,
+        seat: pivot(&torso),
+        lean: Vec2::ZERO,
         heave: Vec2::ZERO,
         spin: 0.,
         look: 0.,
@@ -297,13 +326,18 @@ pub fn dress(c: &mut Commands, art: &KartArt, kit: &Kit, mats: &mut Assets<Model
     });
 }
 
+/// Which trick this jump is.
+fn trick_of(k: &Kart) -> usize {
+    (k.progress * 0.1).max(0.) as usize % 5
+}
+
 type Parts<'a> = (&'a mut Transform, &'a mut Visibility, Option<&'a mut Mesh3d>, Option<&'a mut MeshMaterial3d<ModelMaterial>>);
 
 #[allow(clippy::too_many_arguments)]
 pub fn animate(
     time: Res<Time>,
     screen: Res<State<Screen>>,
-    (set, sel): (Res<Settings>, Res<crate::ui::MenuSel>),
+    (set, sel, race): (Res<Settings>, Res<crate::ui::MenuSel>, Res<Race>),
     t: Res<Track>,
     art: Res<KartArt>,
     kit: Res<Kit>,
@@ -373,7 +407,34 @@ pub fn animate(
         let kick = if k.boost_t > 0. && k.grounded { 0.10 } else { 0. };
         let pitch = if k.glide { (k.vy * 0.016).clamp(-0.2, 0.2) + k.lift * 0.22 } else if !k.grounded { (k.vy * 0.022).clamp(-0.3, 0.3) } else { kick + (-felt.z * 0.0016).clamp(-0.05, 0.05) - 0.03 * k.input.brake * (k.speed > 3.) as i32 as f32 };
         v.pitch = damp(v.pitch, pitch, 8., dt);
-        v.squash = damp(v.squash, 0., 10., dt).max(if k.ev.land > 3. { (k.ev.land * 0.02).min(0.25) } else { 0. });
+        // Everything that happens to a kart goes through its springs, so it overshoots and settles
+        if k.ev.land > 3. {
+            v.bounce.v -= (k.ev.land * 0.32).min(4.4);
+        }
+        if k.ev.hop {
+            v.bounce.v += 2.4;
+        }
+        if k.ev.launch || k.ev.trick {
+            v.bounce.v += 3.4;
+        }
+        if k.ev.coin {
+            v.bounce.v += 1.1;
+        }
+        if k.ev.boost {
+            v.long.v += 3.2;
+        }
+        if k.ev.hit {
+            v.bounce.v -= 3.6;
+            v.long.v -= 2.;
+        }
+        if k.ev.bump > 2. {
+            v.rock.v += k.ev.bump.min(16.) * 0.32 * (Quat::from_rotation_y(-k.yaw) * k.knock).x.signum();
+            v.bounce.v += k.ev.bump.min(12.) * 0.08;
+        }
+        v.bounce.step(0., 210., 13., dt);
+        v.rock.step(0., 170., 9., dt);
+        v.long.step(if k.boosting() { 0.045 } else { 0. }, 150., 12., dt);
+        let bounce = v.bounce.x.clamp(-0.26, 0.24);
         let mut rot = Quat::from_rotation_y(v.slide) * Quat::from_rotation_z(v.bank);
         if !k.grounded {
             rot *= Quat::from_rotation_x(v.pitch);
@@ -383,11 +444,14 @@ pub fn animate(
         }
         if k.trick_spin > 0. {
             let u = smooth(0., 1., 1. - k.trick_spin / 0.55) * TAU;
-            // Three different tricks
-            rot *= match (k.progress * 0.1) as i32 % 3 {
-                0 => Quat::from_rotation_y(u),
+            // Five different tricks
+            let end = (u * 0.5).sin();
+            rot *= match trick_of(k) {
+                0 => Quat::from_rotation_y(u) * Quat::from_rotation_z(0.35 * end),
                 1 => Quat::from_rotation_x(u),
-                _ => Quat::from_rotation_z(u),
+                2 => Quat::from_rotation_z(u),
+                3 => Quat::from_rotation_x(-0.75 * end) * Quat::from_rotation_y(0.5 * (u * 2.).sin()),
+                _ => Quat::from_rotation_z(0.9 * end) * Quat::from_rotation_y(-u),
             };
         }
         let hop = (k.hop * PI).sin().max(0.) * 0.3;
@@ -396,7 +460,8 @@ pub fn animate(
             b.translation = Vec3::Y * (hop + if k.trick_spin > 0. { 0.4 * (k.trick_spin / 0.55 * PI).sin() } else { 0. });
             // Flattened karts spread out like a pancake, then pop back up
             let shape = if k.squash_t > 0. { Vec3::new(1.3, 0.22, 1.25) } else { Vec3::splat(if k.slow_t > 0. { 0.84 } else { 1. }) };
-            b.scale = b.scale.lerp(shape, (dt * 14.).min(1.));
+            let shape = shape * Vec3::new(1. - bounce * 0.45, 1. + bounce, 1. - bounce * 0.3 + v.long.x.clamp(-0.1, 0.16));
+            b.scale = b.scale.lerp(shape, (dt * 26.).min(1.));
         }
 
         // The wing springs open, and folds away on landing
@@ -421,8 +486,7 @@ pub fn animate(
         let shake = if k.slow_t > 0. { (now * 60.).sin() * 0.018 } else { 0. };
         if let Ok((mut b, ..)) = parts.get_mut(v.body) {
             b.translation = Vec3::Y * (v.heave.x + jig + shake + kick * 0.55);
-            b.rotation = Quat::from_rotation_z(v.roll) * if k.grounded { Quat::from_rotation_x(v.pitch) } else { Quat::IDENTITY };
-            b.scale = Vec3::new(1. + v.squash * 0.5, 1. - v.squash, 1. + v.squash * 0.5);
+            b.rotation = Quat::from_rotation_z(v.roll + v.rock.x.clamp(-0.3, 0.3)) * if k.grounded { Quat::from_rotation_x(v.pitch) } else { Quat::IDENTITY };
         }
         v.spin = (v.spin - k.speed * dt).rem_euclid(TAU * 90.);
         for (i, e) in v.tyres.iter().enumerate() {
@@ -434,7 +498,9 @@ pub fn animate(
                 let roll = (v.spin / r).rem_euclid(TAU) * if x < 0. { -1. } else { 1. };
                 w.rotation = Quat::from_rotation_y(steer + flip) * Quat::from_rotation_x(roll);
                 let bob = rough * 0.035 * (now * (37. + i as f32 * 5.) + i as f32 * 2.).sin();
-                let lift = if i < 2 && kick > 0. { v.pitch * 1.1 } else { 0. };
+                // A boost lifts the nose, and a hard slide the wheels on the inside
+                let inside = if k.drift_dir != 0. && x.signum() == k.drift_dir { 0.05 * tight * (k.slip.abs() / 0.4).min(1.) } else { 0. };
+                let lift = if i < 2 && kick > 0. { v.pitch * 1.1 } else { 0. } + if i < 2 { inside } else { inside * 0.4 };
                 w.translation = Vec3::new(x, r + bob + lift - if k.grounded { 0. } else { 0.07 }, z);
             }
         }
@@ -456,6 +522,11 @@ pub fn animate(
         // --- Driver ---
         let menu = *screen.get() == Screen::Menu;
         let won = k.finish.is_some() && k.rank <= 3;
+        // On the grid: greet the crowd, then crouch over the wheel as the lights count down
+        let grid = !menu && race.clock < 0. && k.finish.is_none();
+        let greet = grid && race.clock < READY + 0.6 && (race.clock * 0.45 + k.slot as f32 * 0.37).rem_euclid(1.) < 0.45;
+        let ready = if grid { smooth(-3., -0.6, race.clock) } else { 0. };
+        let gloat = k.gloat_t < 1.3 && k.spin_t <= 0.;
         let lost = k.finish.is_some() && !won;
         // Glance at whoever is alongside
         let mut glance = 0.;
@@ -472,8 +543,22 @@ pub fn animate(
         } else {
             -k.steer * 0.45 - v.slide * 0.9 + glance * (1. - k.steer.abs()) * ((now * 0.8 + k.slot as f32).sin() > 0.) as i32 as f32
         };
+        let look = if greet { 0.7 * (k.lat.signum()) + 0.2 * (now * 1.3).sin() } else { look };
         v.look = damp(v.look, look, 8., dt);
-        let nod = v.pitch * -0.7 + (felt.z * 0.004).clamp(-0.18, 0.18) + if lost { -0.35 } else { 0. } + if won { 0.12 * (now * 9.).sin() } else { 0. };
+        // The whole driver leans: into bends, back under power, forwards for speed and braking
+        let sway = if won { 0.16 * (now * 7. + k.slot as f32).sin() } else if menu { 0.03 * (now * 1.1).sin() } else { 0. };
+        let side = -k.steer * 0.13 - k.drift_dir * 0.13 * tight + sway - v.rock.x * 0.8;
+        let fore = (felt.z * 0.005).clamp(-0.16, 0.2) - if k.boosting() { -0.1 } else { 0. } - 0.2 * ready - if k.input.brake > 0.5 && k.speed > 5. { 0.12 } else { 0. } - if lost { 0.2 } else { 0. } - if k.glide { k.lift * -0.14 } else { 0. };
+        v.lean = v.lean.lerp(Vec2::new(side, fore), 1. - (-9. * dt).exp());
+        let twist = if k.input.look_back && !menu { 0.55 } else { v.look * 0.12 };
+        let bend = Quat::from_rotation_z(v.lean.x) * Quat::from_rotation_x(v.lean.y) * Quat::from_rotation_y(twist);
+        let follow = |p: Vec3| HIP + bend * (p - HIP);
+        if let Ok((mut tr, ..)) = parts.get_mut(v.torso) {
+            // It turns about the hip, wherever its own origin is
+            tr.rotation = bend;
+            tr.translation = follow(v.seat);
+        }
+        let nod = v.pitch * -0.7 + (felt.z * 0.004).clamp(-0.18, 0.18) + if lost { -0.35 } else { 0. } + if won || gloat { 0.12 * (now * 9.).sin() } else { 0. } - if ready > 0. { 0.04 * ready * (now * 23.).sin() } else { 0. };
         let dizzy = if k.spin_t > 0. { 0.35 } else { 0. };
         if let Ok((mut h, ..)) = parts.get_mut(v.head) {
             let r = Quat::from_rotation_y(v.look)
@@ -481,7 +566,7 @@ pub fn animate(
                 * Quat::from_rotation_x(nod + dizzy * (now * 11.).cos());
             h.rotation = h.rotation.slerp(r, (dt * 12.).min(1.));
             // A little breathing room in the neck
-            h.translation = HEAD + Vec3::Y * (0.008 * (now * 2.6 + k.slot as f32).sin() - v.heave.x * 0.6 - v.squash * 0.12);
+            h.translation = follow(HEAD) + Vec3::Y * (0.008 * (now * 2.6 + k.slot as f32).sin() - v.heave.x * 0.6 + bounce * 0.18);
         }
         v.blink -= dt;
         if v.blink < -0.13 {
@@ -495,7 +580,7 @@ pub fn animate(
         // --- Face ---
         let waving = menu && (0.3..2.3).contains(&v.age);
         let alarmed = k.spin_t > 0. || k.respawn_t > 0. || k.slow_t > 2.8 || (!k.grounded && !k.glide && k.vy < -11.);
-        let glad = won || waving || k.boosting() || k.glide || k.trick_spin > 0. || k.throw_t < 0.7 || k.chain > 1;
+        let glad = won || waving || greet || gloat || k.boosting() || k.glide || k.trick_spin > 0. || k.throw_t < 0.7 || k.chain > 1;
         let mood = if alarmed { 2 } else if glad && !lost { 1 } else { 0 };
         // Eyes lead the head: into the bend, at whoever is alongside, or about the room
         let look = if menu {
@@ -563,23 +648,51 @@ pub fn animate(
         }
         for i in 0..2 {
             let s = if i == 0 { -1f32 } else { 1. };
-            let shoulder = Vec3::new(0.2 * s, 0.865, 0.13);
+            let shoulder = follow(SHOULDER * Vec3::new(s, 1., 1.));
             let mut hand = WHEEL + turn * Vec3::new(0.158 * s, 0., 0.02);
             let mut elbow = Vec3::new(s * 0.8, -1., 0.2);
             let wave = |r: f32, k: f32| Vec3::new(s * (0.36 + 0.07 * (now * r + k).sin()), 1.20 + 0.05 * (now * r * 0.5).cos(), -0.05);
+            // A fist punched at the sky, `t` seconds in
+            let punch = |t: f32| Vec3::new(s * 0.27, 1.02 + 0.26 * (t * 11.).sin().abs(), -0.12);
             if won {
-                hand = wave(11., i as f32 * 1.3);
+                // Everyone has their own way to celebrate
+                match k.racer % 3 {
+                    0 => hand = wave(11., i as f32 * 1.3),
+                    1 => hand = punch(now + i as f32 * 0.143),
+                    _ => hand = Vec3::new(s * (0.2 + 0.18 * (now * 8.).sin().abs()), 1.24, -0.1),
+                }
                 elbow = Vec3::new(s, 0.2, 0.3);
+            } else if lost {
+                // Slumped over the wheel
+                hand = Vec3::new(s * 0.12, 0.8, -0.18);
             } else if k.spin_t > 0. {
                 hand = Vec3::new(s * 0.45, 1.05 + 0.14 * (now * 23. + s).sin(), -0.1 + 0.12 * (now * 19. + s).cos());
             } else if k.trick_spin > 0. {
-                hand = Vec3::new(s * 0.42, 1.22, 0.02);
+                match trick_of(k) {
+                    // Arms wide, one hand up, or both thrown back
+                    0 | 4 => hand = Vec3::new(s * 0.44, 1.02, 0.06),
+                    2 if i == 0 => {}
+                    3 => hand = Vec3::new(s * 0.32, 1.14, 0.36),
+                    _ => hand = Vec3::new(s * 0.34, 1.27, 0.0),
+                }
                 elbow = Vec3::new(s, 0., 0.);
             } else if i == 1 && k.throw_t < 0.45 {
-                // Wind up, then fling
+                // Wind up, then fling: over the bonnet, or over the shoulder
                 let u = k.throw_t / 0.45;
-                hand = Vec3::new(0.34, 1.12, 0.25).lerp(Vec3::new(0.24, 1.0, -0.32), smooth(0.25, 0.6, u));
+                let (from, to) = (Vec3::new(0.34, 1.12, 0.25), Vec3::new(0.24, 1.0, -0.32));
+                let (from, to) = if k.input.look_back || k.input.aim < 0 { (to, from) } else { (from, to) };
+                hand = from.lerp(to, smooth(0.25, 0.6, u));
                 elbow = Vec3::new(1., 0.3, 0.4);
+            } else if i == 1 && gloat {
+                hand = punch(k.gloat_t);
+                elbow = Vec3::new(1., -0.2, 0.3);
+            } else if i == 0 && greet {
+                hand = wave(12., 0.);
+                elbow = Vec3::new(-1., -0.3, 0.2);
+            } else if i == 0 && k.input.look_back && !menu {
+                // An arm over the seat
+                hand = Vec3::new(-0.3, 0.9, 0.42);
+                elbow = Vec3::new(-1., 0.2, 0.);
             } else if i == 1 && menu && (0.35..2.1).contains(&v.age) {
                 hand = wave(13., 0.);
                 elbow = Vec3::new(1., -0.3, 0.2);

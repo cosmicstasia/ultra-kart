@@ -37,7 +37,7 @@ pub const FROSTFALL: TrackDef = TrackDef {
     land: Land::Ridges(88.),
     look: &LOOK,
     place: frostfall,
-    tune: Tune { bpm: 138., root: 62., chords: [0., 5., 9., 7., 0., 5., 2., 7.], seed: 33, kick: &[0, 8, 11], lead: Lead::Bells, perc: Perc::Sleigh, ..BASE_TUNE },
+    tune: Tune { bpm: 138., root: 62., chords: [0., 5., 9., 7., 0., 5., 2., 7.], seed: 33, kick: &[0, 8, 11], lead: Lead::Bells, perc: Perc::Sleigh, mode: LYDIAN, hook: &[(0, 4), (4, 8), (8, 7), (12, 6), (16, 4), (20, 6), (24, 3)], comp: Comp::Bows, low: Bassist::Upright, solo: Lead::Flute, ..BASE_TUNE },
     path: Path::Points(1.22, &[
         (0., 0., 12., 8.5, true),
         (80., 0., 12., 8.5, true),
@@ -215,7 +215,7 @@ pub const FLOE: TrackDef = TrackDef {
     land: Land::Islands(-7.),
     look: &FLOE_LOOK,
     place: floe,
-    tune: Tune { bpm: 142., root: 64., chords: [0., 5., 0., 7., 9., 5., 2., 7.], seed: 111, kick: &[0, 8, 11], bass: &[0, 4, 8, 12], lead: Lead::Bells, perc: Perc::Sleigh, ..BASE_TUNE },
+    tune: Tune { bpm: 142., root: 64., chords: [0., 5., 0., 7., 9., 5., 2., 7.], seed: 111, kick: &[0, 8, 11], bass: &[0, 4, 8, 12], lead: Lead::Bells, perc: Perc::Sleigh, mode: PENTA, hook: &[(0, 3), (2, 4), (4, 5), (8, 3), (10, 2), (12, 3), (16, 5), (18, 6), (20, 5), (24, 3), (26, 2)], comp: Comp::Pluck, beat: Drums::Pop, low: Bassist::Slap, solo: Lead::Chip, swing: 0.3, busy: true, ..BASE_TUNE },
     width: 9.,
     ramps: &[kicker(6.5, 0.4)],
     blocks: &[(14.5, 0.)],

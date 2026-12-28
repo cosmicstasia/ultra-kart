@@ -43,7 +43,7 @@ pub const SKYWAY: TrackDef = TrackDef {
     land: Land::Void,
     look: &LOOK,
     place: skyway,
-    tune: Tune { bpm: 154., root: 54., minor: true, chords: [0., 8., 3., 10., 0., 8., 5., 7.], seed: 90, kick: FOUR, bass: OFFBEAT, busy: true, lead: Lead::Saws, ..BASE_TUNE },
+    tune: Tune { bpm: 154., root: 54., minor: true, chords: [0., 8., 3., 10., 0., 8., 5., 7.], seed: 90, kick: FOUR, bass: OFFBEAT, busy: true, lead: Lead::Saws, mode: MINOR, hook: &[(0, 7), (6, 6), (12, 4), (16, 5), (22, 4), (28, 2)], comp: Comp::Arp, beat: Drums::Clap, solo: Lead::Chip, ..BASE_TUNE },
     path: Path::Points(1.35, &[
         (0., 0., 20., 9., true),
         (90., 0., 20., 9., true),
@@ -183,7 +183,7 @@ pub const METRO: TrackDef = TrackDef {
     land: Land::Flat,
     look: &STREET,
     place: metro,
-    tune: Tune { bpm: 138., root: 53., minor: true, chords: [0., 3., 8., 10., 0., 3., 5., 7.], seed: 109, kick: FOUR, bass: OFFBEAT, lead: Lead::Pulse, perc: Perc::Shaker, ..BASE_TUNE },
+    tune: Tune { bpm: 138., root: 53., minor: true, chords: [0., 3., 8., 10., 0., 3., 5., 7.], seed: 109, kick: FOUR, bass: OFFBEAT, lead: Lead::Pulse, perc: Perc::Shaker, mode: DORIAN, hook: &[(2, 4), (5, 4), (8, 6), (11, 4), (18, 3), (21, 3), (24, 2), (27, 0)], comp: Comp::Stab, beat: Drums::Clap, low: Bassist::Sub, solo: Lead::Saws, busy: true, ..BASE_TUNE },
     width: 9.,
     arches: &[],
     paved: &[(0., 1.)],

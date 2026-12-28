@@ -3,6 +3,9 @@ use crate::{items::Item, racers::*, track::*, util::*};
 use bevy::prelude::*;
 
 pub const BASE_SPEED: f32 = 29.;
+pub const MAX_COINS: u8 = 10;
+/// How many coins a knock costs.
+const SPILL: u8 = 3;
 const GRAVITY: f32 = 27.;
 const RADIUS: f32 = 1.15;
 
@@ -52,6 +55,12 @@ pub struct Events {
     pub launch: bool,
     /// Flattened by something heavy.
     pub squash: bool,
+    /// Picked up a coin.
+    pub coin: bool,
+    /// Dropped this many coins on the road.
+    pub spill: u8,
+    /// The tow behind another kart paid out.
+    pub draft: bool,
 }
 
 #[derive(Component, Clone)]
@@ -134,6 +143,17 @@ pub struct Kart {
     pub clock: f32,
     /// Flattened for this long.
     pub squash_t: f32,
+    /// Each coin in hand adds a little top speed.
+    pub coins: u8,
+    /// How far a tow behind another kart has built up, 0 to 1.
+    pub draft: f32,
+    /// How fast time runs for karts in this speed class. Everything a kart does scales with it, so
+    /// every jump and bend that works in one class works in all.
+    pub rush: f32,
+    /// Since landing a blow on someone, for the driver to enjoy.
+    pub gloat_t: f32,
+    /// Something is coming, and is this many metres off.
+    pub menace: Option<f32>,
 }
 
 /// Charge needed for each spark colour, and the boost each one is worth.
@@ -207,6 +227,11 @@ impl Kart {
             rank: slot + 1,
             clock: 0.,
             squash_t: 0.,
+            coins: 0,
+            draft: 0.,
+            rush: 1.,
+            gloat_t: 9.,
+            menace: None,
         }
     }
 
@@ -342,7 +367,29 @@ impl Kart {
         self.tow = None;
         self.trail = false;
         self.ev.hit = true;
+        self.ev.spill = self.drop_coins();
         true
+    }
+    fn drop_coins(&mut self) -> u8 {
+        let n = self.coins.min(SPILL);
+        self.coins -= n;
+        n
+    }
+    /// Pocket a coin, for a nudge of speed now and a higher top speed for as long as it is kept.
+    pub fn collect(&mut self) {
+        self.coins = (self.coins + 1).min(MAX_COINS);
+        self.speed += 1.1;
+        self.ev.coin = true;
+    }
+    /// Sitting in the hole another kart leaves in the air builds up a tow. `on` is whether there is one ahead.
+    pub fn slipstream(&mut self, on: bool, dt: f32) {
+        let on = on && self.grounded && self.drift_dir == 0. && !self.offroad && self.speed > 18. && !self.boosting();
+        self.draft = (self.draft + if on { dt / 1.5 } else { -dt * 1.4 }).clamp(0., 1.);
+        if self.draft >= 1. {
+            self.draft = 0.;
+            self.boost(1.1);
+            self.ev.draft = true;
+        }
     }
 
     pub fn step(&mut self, track: &Track, dt: f32) {
@@ -364,6 +411,7 @@ impl Kart {
             *t = (*t - dt).max(0.);
         }
         self.throw_t += dt;
+        self.gloat_t += dt;
         self.clock += dt;
         self.hop = (self.hop - dt * 4.).max(0.);
         if self.blades_t <= 0. {
@@ -391,7 +439,7 @@ impl Kart {
         }
 
         // --- Speed ---
-        let mut top = BASE_SPEED * st.speed * self.pace;
+        let mut top = BASE_SPEED * st.speed * self.pace * (1. + 0.006 * self.coins as f32);
         if self.offroad && !self.boosting() && self.grounded {
             top *= st.offroad;
         }
@@ -722,6 +770,8 @@ impl Kart {
             self.tow = None;
             self.glide = false;
             self.ev.fell = true;
+            self.drop_coins();
+            self.draft = 0.;
             self.spoil();
             self.boost_t = 0.;
             self.knock = Vec3::ZERO;
@@ -769,7 +819,7 @@ mod tests {
     /// A lone AI kart must lap every track quickly and without getting stuck.
     #[test]
     fn ai_laps_every_track() {
-        std::thread::scope(|s| (0..TRACKS.len()).for_each(|i| drop(s.spawn(move || laps(i, 0.)))));
+        std::thread::scope(|s| (0..TRACKS.len()).for_each(|i| drop(s.spawn(move || laps(i, 0., 1., 0.8)))));
     }
     /// With the tide in, they must also find the dry way round.
     #[test]
@@ -777,41 +827,54 @@ mod tests {
         std::thread::scope(|s| {
             for i in (0..TRACKS.len()).filter(|i| !TRACKS[*i].tidal.is_empty()) {
                 for x in [1.5, 2.9] {
-                    s.spawn(move || laps(i, x));
+                    s.spawn(move || laps(i, x, 1., 0.8));
                 }
             }
         });
     }
-    fn laps(i: usize, sea: f32) {
+    /// Hazards keep their own time, so faster and slower classes meet them differently.
+    #[test]
+    fn ai_laps_in_every_class() {
+        std::thread::scope(|s| {
+            for i in 0..TRACKS.len() {
+                for (rush, level) in [(0.8, 0.2), (1.22, 1.)] {
+                    s.spawn(move || laps(i, 0., rush, level));
+                }
+            }
+        });
+    }
+    fn laps(i: usize, sea: f32, rush: f32, level: f32) {
         {
             let t = Track::new(i);
             let tide = if sea > 0. { t.sea(sea, 3.) } else { -99. };
             for racer in 0..RACERS.len() {
                 let mut k = Kart::new(racer, RACERS[racer].build, &t, racer % 8);
-                let mut brain = ai::Brain::new(racer as u32);
+                k.rush = rush;
+                let mut brain = ai::Brain::new(racer as u32, level);
                 let mut soaked = 0;
                 let (mut time, mut falls, mut bumps, mut drifts, mut tiers) = (0., 0, 0, 0, 0);
                 while k.progress < 2. * t.len {
                     k.ev = default();
                     let was = k.drift_dir;
-                    k.input = ai::drive(&mut brain, &k, &t, &ai::hazards(&t, &k, time, &[]), &[], tide, 1. / 60.);
+                    let see = ai::Sight { hazards: ai::hazards(&t, &k, time, &[]), tide, ..default() };
+                    k.input = ai::drive(&mut brain, &k, &t, &see, rush / 60.);
                     k.clock = time;
                     k.wade = (tide - k.pos.y).max(0.);
                     soaked += (k.wade > 0.5) as i32;
-                    k.step(&t, 1. / 120.);
+                    k.step(&t, rush / 120.);
                     falls += k.ev.fell as i32;
                     k.input.drift_pressed = false;
-                    k.step(&t, 1. / 120.);
+                    k.step(&t, rush / 120.);
                     falls += k.ev.fell as i32;
                     bumps += (k.ev.bump > 9.) as i32;
                     drifts += (was == 0. && k.drift_dir != 0.) as i32;
                     tiers += k.ev.tier_up as i32;
                     time += 1. / 60.;
-                    assert!(time < 160., "{} {} stuck at s={} lat={}", t.def().name, racer, k.s, k.lat);
+                    assert!(time < 160. / rush, "{} {} stuck at s={} lat={}", t.def().name, racer, k.s, k.lat);
                 }
                 println!("{:14} racer {racer} lap {:.1}s falls {falls} bumps {bumps} drifts {drifts} tiers {tiers} tide {sea} wet {:.1}s", t.def().name, time / 2., soaked as f32 / 60.);
                 assert!(soaked < 90, "{racer} spent {soaked} ticks in deep water");
-                assert!(falls <= 1 && tiers > 0 && bumps < 9);
+                assert!(falls <= 1 && (tiers > 0 || level < 0.5) && bumps < 9, "{} {racer}: {falls} falls, {tiers} tiers, {bumps} bumps", t.def().name);
             }
         }
     }
@@ -1076,6 +1139,43 @@ mod tests {
         // Too late to link
         k.spoil();
         assert_eq!(k.chain, 0);
+    }
+
+    #[test]
+    fn coins_add_speed_and_are_knocked_out() {
+        let t = Track::new(0);
+        let top = |coins| {
+            let mut k = Kart::new(0, RACERS[0].build, &t, 0);
+            (k.coins, k.input.gas) = (coins, 1.);
+            for _ in 0..1200 {
+                (k.pos, k.s, k.lat) = (t.point(40., 0.), 40., 0.);
+                k.step(&t, 1. / 120.);
+            }
+            k.speed
+        };
+        let (none, full) = (top(0), top(MAX_COINS));
+        assert!((1.04..1.08).contains(&(full / none)), "{none} {full}");
+        let mut k = Kart::new(0, RACERS[0].build, &t, 0);
+        (0..14).for_each(|_| k.collect());
+        assert_eq!(k.coins, MAX_COINS);
+        k.ev = default();
+        assert!(k.hit() && k.ev.spill == 3 && k.coins == 7);
+        k.shield_t = 5.;
+        (k.spin_t, k.safe_t) = (0., 0.);
+        assert!(!k.hit() && k.coins == 7, "a shield saves the coins too");
+    }
+
+    #[test]
+    fn a_tow_builds_up_and_pays_out() {
+        let t = Track::new(0);
+        let mut k = Kart::new(0, RACERS[0].build, &t, 0);
+        k.speed = 26.;
+        (0..60).for_each(|_| k.slipstream(true, 1. / 60.));
+        assert!(k.draft > 0.6 && k.boost_t == 0.);
+        (0..60).for_each(|_| k.slipstream(false, 1. / 60.));
+        assert_eq!(k.draft, 0.);
+        (0..100).for_each(|_| k.slipstream(true, 1. / 60.));
+        assert!(k.ev.draft && k.boost_t > 0.9);
     }
 
     #[test]

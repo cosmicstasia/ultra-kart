@@ -39,7 +39,7 @@ pub const TANGLEWOOD: TrackDef = TrackDef {
     land: Land::Pools(1.2),
     look: &LOOK,
     place: tanglewood,
-    tune: Tune { bpm: 126., root: 55., minor: true, chords: [0., 3., 5., 3., 0., 10., 8., 10.], seed: 118, kick: &[0, 3, 8, 11, 14], lead: Lead::Flute, perc: Perc::Hands, ..BASE_TUNE },
+    tune: Tune { bpm: 126., root: 55., minor: true, chords: [0., 3., 5., 3., 0., 10., 8., 10.], seed: 118, kick: &[0, 3, 8, 11, 14], lead: Lead::Flute, perc: Perc::Hands, mode: MINOR, hook: &[(0, 2), (3, 4), (6, 5), (10, 4), (16, 7), (19, 6), (22, 4), (26, 2)], comp: Comp::Pluck, beat: Drums::Clave, low: Bassist::Sub, solo: Lead::Koto, ..BASE_TUNE },
     path: Path::Points(1.25, &[
         (0., 0., 8., 8.5, true),
         (80., 0., 8., 8.5, true),
@@ -157,7 +157,7 @@ pub const SWAMP: TrackDef = TrackDef {
     land: Land::Pools(1.4),
     look: &SWAMP_LOOK,
     place: swamp,
-    tune: Tune { bpm: 116., root: 50., minor: true, chords: [0., 3., 0., 5., 0., 10., 5., 7.], seed: 119, kick: &[0, 3, 10], bass: &[0, 3, 8, 11], lead: Lead::MusicBox, perc: Perc::Hands, ..BASE_TUNE },
+    tune: Tune { bpm: 116., root: 50., minor: true, chords: [0., 3., 0., 5., 0., 10., 5., 7.], seed: 119, kick: &[0, 3, 10], bass: &[0, 3, 8, 11], lead: Lead::MusicBox, perc: Perc::Hands, mode: BLUES, hook: &[(0, 0), (3, 1), (6, 2), (7, 3), (8, 2), (12, 1), (16, 0), (22, 5), (24, 4), (28, 2)], comp: Comp::Skank, beat: Drums::Half, low: Bassist::Upright, solo: Lead::Twang, swing: 0.33, busy: true, ..BASE_TUNE },
     tide: (3.2, 3.2),
     ramps: &[kicker(8.5, 0.4)],
     blocks: &[(4.5, 0.), (14.5, 0.)],

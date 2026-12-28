@@ -289,6 +289,27 @@ pub fn emit(time: Res<Time>, t: Res<Track>, mut fx: ResMut<Particles>, mut m: Re
         if k.ev.shield_pop {
             fx.burst(k.pos + Vec3::Y * 0.7, 40, [0.6, 2.6, 4.], 9., 0.2, 0.5);
         }
+        if k.spin_t > 0. {
+            // Seeing stars
+            for i in 0..4 {
+                let a = time.elapsed_secs() * 7. + i as f32 * 1.571;
+                let at = k.pos + Vec3::new(a.cos() * 0.62, 1.95 + 0.12 * (a * 2.).sin(), a.sin() * 0.62);
+                fx.trail(at, [4.6, 3.6, 0.6], 0.15, 0.09);
+            }
+        }
+        if k.draft > 0.15 {
+            // Air rushing round a kart in tow, more of it as the boost comes near
+            for _ in 0..3 {
+                if chance(&mut fx, 34. * k.draft) {
+                    let a = fx.rng.range(-0.4, 3.5);
+                    let out = r * a.cos() * 1.35 + Vec3::Y * (0.4 + a.sin() * 1.1);
+                    fx.add(P { pos: k.pos + f * 2.2 + out, vel: v * 0.35, size: 0.035, grow: 0., col: [1.1, 1.5, 1.8, 0.35 + 0.4 * k.draft], life: 0.28, max: 0.28, drag: 0., grav: 0., add: true, streak: 0.09 });
+                }
+            }
+        }
+        if k.ev.draft {
+            fx.halo(k.pos + Vec3::Y * 0.6, f, [0.8, 2.6, 3.6]);
+        }
         if k.ev.hit {
             fx.burst(k.pos + Vec3::Y * 0.7, 24, [5., 4., 0.8], 9., 0.24, 0.6);
         }
