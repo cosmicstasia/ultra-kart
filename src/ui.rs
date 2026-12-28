@@ -1298,9 +1298,10 @@ pub fn hud_update(
                 };
                 match c {
                     Cheer::Clean => set_text(&mut s, "CLEAN EXIT!"),
+                    Cheer::Block => set_text(&mut s, "BLOCKED!"),
                     Cheer::Link(n) => set_text(&mut s, ["LINKED x2", "LINKED x3", "LINKED x4", "LINKED x5", "LINKED x6"][(n as usize).clamp(2, 6) - 2]),
                 }
-                put(&mut col, TextColor(if c == Cheer::Clean { Color::srgb(0.5, 0.95, 1.) } else { HOT }));
+                put(&mut col, TextColor(if matches!(c, Cheer::Clean | Cheer::Block) { Color::srgb(0.5, 0.95, 1.) } else { HOT }));
                 // Pops in, then settles
                 put(&mut tr, UiTransform::from_scale(Vec2::splat(1. + 0.5 * smooth(0.95, 1.1, left))));
             }
@@ -1328,9 +1329,9 @@ pub fn hud_update(
         }
     }
     for (i, of, mut b, mut vis, mut tr) in &mut frames {
-        let (threat, holding) = (race.me[of.0].threat, mine[of.0].is_some_and(|k| k.item.is_some()));
+        let (threat, holding, guard) = (race.me[of.0].threat, mine[of.0].is_some_and(|k| k.item.is_some()), mine[of.0].is_some_and(|k| k.trail));
         match i.0 {
-            0 => put(&mut b, BorderColor::all(if holding { HOT } else { Color::srgba(1., 1., 1., 0.5) })),
+            0 => put(&mut b, BorderColor::all(if guard { Color::srgb(0.35, 0.9, 1.) } else if holding { HOT } else { Color::srgba(1., 1., 1., 0.5) })),
             1 => put(&mut vis, if shown(of.0)[1].is_some() { Visibility::Inherited } else { Visibility::Hidden }),
             _ => {
                 put(&mut vis, if threat.is_some() { Visibility::Inherited } else { Visibility::Hidden });

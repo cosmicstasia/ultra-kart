@@ -42,7 +42,11 @@ impl Item {
             Twister => "Pocket Twister",
         }
     }
-    fn uses(self) -> u8 {
+    /// Can be held behind the kart to block what comes from there.
+    pub fn trails(self) -> bool {
+        matches!(self, Disc | Seeker | Goo | Decoy)
+    }
+    pub fn uses(self) -> u8 {
         if self == TripleTurbo { 3 } else { 1 }
     }
 }
@@ -96,6 +100,12 @@ pub struct Trap {
 pub struct Tether {
     slot: usize,
     blade: Option<u8>,
+}
+/// The item a kart is dragging along as a guard.
+#[derive(Component)]
+pub struct Held {
+    slot: usize,
+    kind: Item,
 }
 /// Removed when a race is torn down.
 #[derive(Component)]
@@ -227,19 +237,31 @@ pub fn fire(
                 }
             }
         }
-        let Some(it) = k.item.filter(|_| k.input.item && k.spin_t <= 0. && k.respawn_t <= 0. && race.clock > 0.) else {
+        let Some(it) = k.item.filter(|_| race.clock > 0. && k.spin_t <= 0. && k.respawn_t <= 0.) else {
+            k.trail = false;
             continue;
         };
+        // Things that can be trailed come out on the press and go on the release
+        if k.trail && it.trails() {
+            if k.input.item_held {
+                continue;
+            }
+        } else if !k.input.item {
+            k.trail = false;
+            continue;
+        } else if it.trails() {
+            k.trail = true;
+            k.throw_t = 0.;
+            let mesh = ["goo", "decoy", "disc", "seeker"][match it { Goo => 0, Decoy => 1, Disc => 2, _ => 3 }];
+            c.spawn((RacePart, Held { slot: k.slot, kind: it }, art.get(mesh), MeshMaterial3d(kit.solid.clone()), Transform::from_translation(k.guard_point()).with_scale(Vec3::splat(0.05))));
+            continue;
+        }
         // Nobody in range: keep the hook rather than waste it
         let prey = ahead(k.rank, 1).filter(|o| o.2 - k.progress < 75.);
         if it == Hook && prey.is_none() {
             continue;
         }
-        k.item_n -= 1;
-        if k.item_n == 0 {
-            k.item = k.spare.take();
-            k.item_n = k.item.map_or(0, Item::uses);
-        }
+        k.take_item();
         let vol = ears.volume(k.pos);
         let f = heading(k.yaw);
         let slot = k.slot;
@@ -343,6 +365,7 @@ pub fn fire(
         let mut loot = None;
         for (mut k, _) in &mut karts {
             if k.slot == victim {
+                k.trail = false;
                 loot = k.item.take();
                 k.item = k.spare.take();
                 k.item_n = k.item.map_or(0, Item::uses);
@@ -387,9 +410,10 @@ pub fn shots(
     mut race: ResMut<Race>,
     mut fx: ResMut<Particles>,
     mut sfx: ResMut<SfxQueue>,
-    mut q: Query<(Entity, &mut Shot, &mut Transform), (Without<Trap>, Without<Tether>)>,
-    mut traps: Query<(Entity, &mut Trap, &mut Transform), Without<Tether>>,
-    mut tethers: Query<(Entity, &Tether, &mut Transform)>,
+    mut q: Query<(Entity, &mut Shot, &mut Transform), (Without<Trap>, Without<Tether>, Without<Held>)>,
+    mut traps: Query<(Entity, &mut Trap, &mut Transform), (Without<Tether>, Without<Held>)>,
+    mut tethers: Query<(Entity, &Tether, &mut Transform), Without<Held>>,
+    mut held: Query<(Entity, &Held, &mut Transform)>,
     mut karts: Query<(&mut Kart, Option<&Player>)>,
 ) {
     let (dt, now) = (time.delta_secs(), time.elapsed_secs());
@@ -489,6 +513,8 @@ pub fn shots(
             } else if k.blades > 0 && near < 7. {
                 k.blades -= 1;
                 dead = true;
+            } else if k.slot != s.owner && k.guard(p) {
+                dead = true;
             } else if near < 2.4 && k.ghost_t <= 0. {
                 k.hit();
                 if s.kind == Swarm {
@@ -538,6 +564,33 @@ pub fn shots(
         }
         if g.age > 60. {
             c.entity(e).try_despawn();
+        }
+    }
+
+    // Trailed items swing out behind, and spin anyone who drives into them
+    for (e, h, mut tr) in &mut held {
+        let Some((k, _)) = karts.iter().find(|k| k.0.slot == h.slot && k.0.trail && k.0.item == Some(h.kind)) else {
+            c.entity(e).try_despawn();
+            continue;
+        };
+        let (goal, yaw) = (k.guard_point() + Vec3::Y * if h.kind == Decoy { 0.35 } else if h.kind == Goo { -0.25 } else { 0.05 }, k.yaw);
+        // Lag a touch sideways, so it feels towed
+        let lag = 1. - (-26. * dt).exp();
+        let gap = goal - tr.translation;
+        tr.translation = if gap.length() > 3. { goal } else { goal - gap.clamp_length_max(0.45) * (1. - lag) };
+        tr.rotation = Quat::from_rotation_y(if h.kind == Seeker { yaw } else { now * if h.kind == Disc { 16. } else { 1.8 } });
+        tr.scale = tr.scale.lerp(Vec3::splat(match h.kind { Decoy => 0.62, Goo => 0.6, _ => 0.95 }), 1. - (-14. * dt).exp());
+        let at = tr.translation;
+        let mut spent = false;
+        for (mut o, _) in &mut karts {
+            if o.slot != h.slot && o.pos.distance_squared(at - Vec3::Y * 0.45) < 1.7 && o.hit() {
+                spent = true;
+            }
+        }
+        if spent && let Some((mut k, _)) = karts.iter_mut().find(|k| k.0.slot == h.slot) {
+            k.take_item();
+            fx.explode(at);
+            sfx.play(Sfx::Boom, ears.volume(at));
         }
     }
 
@@ -636,5 +689,25 @@ mod tests {
         assert!(of(Goo)[0] > 6000 && of(Goo)[1] == 0, "Goo is a leader's item");
         assert!(of(Swarm)[0] == 0 && of(Decoy)[1] == 0);
         assert!(Item::ALL.iter().enumerate().all(|(i, x)| *x as usize == i));
+    }
+
+    #[test]
+    fn trailed_items_block_from_behind_only() {
+        let t = Track::new(0);
+        let kart = || {
+            let mut k = Kart::new(0, crate::racers::RACERS[0].build, &t, 0);
+            (k.item, k.item_n, k.spare, k.trail) = (Some(Goo), 1, Some(TripleTurbo), true);
+            k
+        };
+        let f = heading(kart().yaw);
+        let mut k = kart();
+        let up = Vec3::Y * 0.5;
+        assert!(!k.guard(k.pos + f * 1.5 + up), "the front is open");
+        assert!(!k.guard(k.pos - f * 6. + up), "not there yet");
+        assert!(k.guard(k.pos - f * 2.2 + up) && k.ev.block);
+        assert!(k.item == Some(TripleTurbo) && k.item_n == 3 && !k.trail, "the spare moves up");
+        assert!(!k.guard(k.pos - f * 2.2 + up), "one item, one block");
+        let mut k = kart();
+        assert!(k.hit() && !k.trail && k.item == Some(Goo), "a hit from the side loses the grip, not the item");
     }
 }

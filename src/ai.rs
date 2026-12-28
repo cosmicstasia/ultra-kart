@@ -107,22 +107,24 @@ pub fn drive(b: &mut Brain, k: &Kart, t: &Track, hazards: &[(f32, f32, f32)], go
     i
 }
 
-/// Decide whether to fire the held item. `ahead`/`behind` are gaps in metres to neighbours.
-pub fn use_item(b: &mut Brain, k: &Kart, t: &Track, ahead: f32, behind: f32, dt: f32) -> bool {
+/// Whether the item button goes down, and whether it stays down.
+/// `ahead`/`behind` are gaps in metres to neighbours.
+pub fn use_item(b: &mut Brain, k: &Kart, t: &Track, ahead: f32, behind: f32, dt: f32) -> (bool, bool) {
     let Some(item) = k.item.filter(|_| k.roulette <= 0.) else {
         b.item_t = b.rng.range(0.8, 3.5);
-        return false;
+        return (false, false);
     };
     b.item_t -= dt;
     if b.item_t > 0. || k.spin_t > 0. || !k.grounded {
-        return false;
+        return (false, k.trail);
     }
     let straight = t.frame(k.s + 15.).curv.abs() < 0.012;
     let go = match item {
         Item::Turbo | Item::TripleTurbo => straight && k.boost_t <= 0.,
-        Item::Disc => straight && ahead < 35.,
+        Item::Disc => straight && ahead < 35. && b.item_t < -1.5,
         Item::Seeker | Item::Swarm => ahead < 90.,
-        Item::Goo | Item::Decoy => behind < 25.,
+        // Worth more as a guard, until someone is close enough to drive into it
+        Item::Goo | Item::Decoy => behind < 14. && b.item_t < -2.5,
         Item::Shield | Item::Blades => behind < 30. || ahead < 12. || b.item_t < -6.,
         Item::Pulse => k.rank > 2,
         Item::Hook => straight && (8. ..60.).contains(&ahead),
@@ -131,7 +133,8 @@ pub fn use_item(b: &mut Brain, k: &Kart, t: &Track, ahead: f32, behind: f32, dt:
     };
     if go || b.item_t < -14. {
         b.item_t = b.rng.range(1., 2.5);
-        return true;
+        // Things that can be trailed go when the button comes up
+        return (!k.trail, false);
     }
-    false
+    (item.trails() && !k.trail, item.trails())
 }

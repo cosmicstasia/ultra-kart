@@ -209,6 +209,8 @@ pub fn drive(
             "air" => k.air > 0.25,
             "hit" => k.spin_t > 0. && k.spin_t < 0.9,
             "slow" => k.slow_t > 0. && k.slow_t < 3.3,
+            "trail" => k.trail && k.throw_t > 0.5,
+            "block" => k.ev.block,
             "shield" => k.shield_t > 0. && k.shield_t < 8.,
             "over" => k.over_t > 0. && k.over_t < 6.,
             "fell" => k.respawn_t > 0. && k.respawn_t < 0.8,

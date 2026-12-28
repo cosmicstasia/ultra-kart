@@ -14,7 +14,9 @@ pub struct Input {
     pub steer: f32,
     pub drift: bool,
     pub drift_pressed: bool,
+    /// Pressed this frame, and still down.
     pub item: bool,
+    pub item_held: bool,
     pub look_back: bool,
 }
 
@@ -22,6 +24,8 @@ pub struct Input {
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Events {
     pub hop: bool,
+    /// A trailed item took a hit.
+    pub block: bool,
     pub boost: bool,
     pub tier_up: bool,
     pub bump: f32,
@@ -91,6 +95,8 @@ pub struct Kart {
     pub item_n: u8,
     /// A second item waiting behind the first.
     pub spare: Option<Item>,
+    /// Dragging the item in hand behind the kart, as a guard.
+    pub trail: bool,
     /// Untouchable and see-through.
     pub ghost_t: f32,
     /// Orbiting blades: time left and how many.
@@ -163,6 +169,7 @@ impl Kart {
             item: None,
             item_n: 0,
             spare: None,
+            trail: false,
             ghost_t: 0.,
             blades_t: 0.,
             blades: 0,
@@ -195,6 +202,32 @@ impl Kart {
     pub fn boosting(&self) -> bool {
         self.boost_t > 0. || self.over_t > 0.
     }
+    /// Where a trailed item hangs.
+    pub fn guard_point(&self) -> Vec3 {
+        self.pos - heading(self.yaw) * 1.75 + Vec3::Y * 0.45
+    }
+    /// Spend the trailed item on something arriving at `p` from behind.
+    pub fn guard(&mut self, p: Vec3) -> bool {
+        let to = p - self.pos;
+        let behind = to.with_y(0.).normalize_or(Vec3::ZERO).dot(heading(self.yaw)) < -0.35;
+        if !self.trail || !behind || (p.distance_squared(self.guard_point()) > 3.4 && to.length_squared() > 5.) {
+            return false;
+        }
+        self.take_item();
+        self.ev.block = true;
+        true
+    }
+    /// Use up what is in hand, and bring the spare forward.
+    pub fn take_item(&mut self) -> Option<Item> {
+        let it = self.item;
+        self.trail = false;
+        self.item_n = self.item_n.saturating_sub(1);
+        if self.item_n == 0 {
+            self.item = self.spare.take();
+            self.item_n = self.item.map_or(0, Item::uses);
+        }
+        it
+    }
     /// Returns true if the hit landed.
     pub fn hit(&mut self) -> bool {
         if self.over_t > 0. || self.ghost_t > 0. || self.safe_t > 0. || self.spin_t > 0. || self.respawn_t > 0. {
@@ -212,6 +245,7 @@ impl Kart {
         self.boost_t = 0.;
         self.spoil();
         self.tow = None;
+        self.trail = false;
         self.ev.hit = true;
         true
     }

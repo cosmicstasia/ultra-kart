@@ -225,6 +225,7 @@ impl Cup {
 pub enum Cheer {
     Clean,
     Link(u8),
+    Block,
 }
 
 /// How the race is going for one player.
@@ -456,7 +457,7 @@ pub fn simulate(
             let hazards = ai::hazards(&t, k, race.clock, &loose);
             k.input = ai::drive(&mut b, k, &t, &hazards, good, dt);
             if k.finish.is_none() {
-                k.input.item = ai::use_item(&mut b, k, &t, gap(k.rank.saturating_sub(1), k.progress), gap(k.rank + 1, k.progress), dt);
+                (k.input.item, k.input.item_held) = ai::use_item(&mut b, k, &t, gap(k.rank.saturating_sub(1), k.progress), gap(k.rank + 1, k.progress), dt);
             }
             // Keep the pack around the player without obvious cheating
             let lead = ((k.progress - mine) / 130.).clamp(-1., 1.);
@@ -667,6 +668,7 @@ pub fn feedback(
     set: Res<Settings>,
     time: Res<Time>,
     mut rumble: MessageWriter<GamepadRumbleRequest>,
+    mut fx: ResMut<fx::Particles>,
 ) {
     let ears = Ears::new(q.iter().filter(|k| k.1.is_some()).map(|k| k.0.pos));
     // Several players at once should not be several times louder
@@ -718,6 +720,14 @@ pub fn feedback(
             if k.drift_dir != 0. && k.grounded && m.buzz <= 0. {
                 m.buzz = 0.09;
                 hum(0.05 + 0.16 * (k.slip.abs() / 0.5).min(1.) + if k.apex { 0.08 } else { 0. }, 100);
+            }
+        }
+        if e.block {
+            fx.burst(k.guard_point(), 22, [0.6, 2.6, 4.], 8., 0.2, 0.45);
+            sfx.play(Sfx::Clink, v);
+            hum(0.5, 160);
+            if let Some(p) = me {
+                race.me[p].cheer = Some((Cheer::Block, 1.2));
             }
         }
         if e.bump > 2.5 {

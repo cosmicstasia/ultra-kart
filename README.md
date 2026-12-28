@@ -52,6 +52,8 @@ F11 toggles full screen.
 - **Linked drifts:** start another drift soon after a boost and it begins part charged.
 - **Trick:** press drift in the air off a ramp for a boost on landing.
 - **Rocket start:** press the accelerator just before GO, during the last second.
+- **Guard:** hold the item button to drag a Bolt Disc, Seeker, Goo Trap or Decoy Crystal behind you.
+  It blocks one attack from the rear and spins anyone who drives into it. Let go to use it.
 - **Look back** while throwing a Bolt Disc to fire it behind you.
 
 ## Playing together

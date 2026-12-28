@@ -162,6 +162,7 @@ impl Raw {
         i.drift |= j.drift;
         i.drift_pressed |= j.drift_pressed;
         i.item |= j.item;
+        i.item_held |= j.item_held;
         i.look_back |= j.look_back;
         let (m, n) = (&mut self.m, o.m);
         m.menu = (m.menu + n.menu).signum();
@@ -258,6 +259,7 @@ fn read_keys(keys: &ButtonInput<KeyCode>, left: bool, right: bool) -> Raw {
             drift: k(drift_l, drift_r, &[]),
             drift_pressed: kj(drift_l, drift_r, &[]),
             item: kj(&[KeyE], item_r, &[]),
+            item_held: k(&[KeyE], item_r, &[]),
             look_back: k(&[KeyQ], &[ControlRight], &[]),
         },
         m: Menu {
@@ -285,6 +287,7 @@ fn read_pad(p: &Gamepad) -> Raw {
             drift: p.pressed(RightTrigger),
             drift_pressed: p.just_pressed(RightTrigger),
             item: p.just_pressed(LeftTrigger) || p.just_pressed(West),
+            item_held: p.pressed(LeftTrigger) || p.pressed(West),
             look_back: p.pressed(North),
         },
         m: Menu {
