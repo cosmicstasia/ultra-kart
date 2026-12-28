@@ -169,4 +169,6 @@ commit it, then push a matching tag:
 ## Licence
 
 Ultra Kart is free software under the [GNU General Public License](LICENSE), version 3 or later.
-The mascots belong to their own projects. [CREDITS.md](CREDITS.md) lists their artists and licences.
+The mascots belong to their own projects. [CREDITS.md](CREDITS.md) lists their artists and licences, and two
+of them, Konqi and Wilber, are under version 3 only. [THIRD-PARTY.txt](THIRD-PARTY.txt) holds the licences of
+the libraries. After changing one, run `scripts/notices.py`.

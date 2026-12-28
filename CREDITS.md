@@ -1,6 +1,7 @@
 # Credits
 
-The code, tracks, karts, sounds and music are part of Ultra Kart, under the GPL, version 3 or later.
+The code, tracks, karts, sounds and music are part of Ultra Kart, under the GPL, version 3 or later,
+except where noted below.
 
 ## Mascots
 
@@ -19,6 +20,9 @@ endorse Ultra Kart.
 | Wilber | GIMP | Tuomas Kuosmanen and the GIMP team | [CC BY-SA 4.0](https://gitlab.gnome.org/GNOME/gimp-data) |
 | Duke | Java | Joe Palrang | [New BSD](https://openjdk.org/projects/duke/) |
 | Suzanne | Blender | Willem-Paul van Overbruggen | [GPL, as part of Blender](https://www.blender.org/) |
+
+Konqi and Wilber are adapted from work under CC BY-SA 4.0, which may be passed on under version 3 of the GPL
+and no other. Their models, portraits and the code that shapes them are therefore under the GPL, version 3 only.
 
 Fennick, Cog, Zib, Lottie, Finley and Trixie are original to Ultra Kart.
 
@@ -48,3 +52,7 @@ tunes are synthesised by the game.
 ## Font
 
 Lilita One, under the [SIL Open Font License](src/fonts/OFL.txt).
+
+## Libraries
+
+The game is built with [Bevy](https://bevy.org/) and other free libraries. [THIRD-PARTY.txt](THIRD-PARTY.txt) holds their licences.
