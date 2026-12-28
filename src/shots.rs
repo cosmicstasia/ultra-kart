@@ -2,7 +2,7 @@
 //!
 //! `ultra-kart --shots OUT_DIR --at 0.5,6,12 [--menu] [--track N] [--racer N] [--build 0,0,0,0,0,0,0]
 //! [--quality N] [--res N] [--laps N] [--labels N] [--give ITEM] [--keys TIME:KEY,...] [--moments NAME,...]
-//! [--players N] [--side] [--assist] [--short] [--live] [--clean] [--zoom N]`
+//! [--players N] [--side] [--assist] [--short] [--live] [--watch] [--clean] [--zoom N]`
 use crate::{kart::TIERS, race::*, racers::*, track::TRACKS};
 use bevy::{
     app::ScheduleRunnerPlugin,
@@ -36,6 +36,8 @@ pub struct Plan {
     keys: Vec<(f32, KeyCode)>,
     /// Real time and real controls, for trying out a controller.
     live: bool,
+    /// Real time, but with the computer driving, to record how it sounds.
+    watch: bool,
     /// Leave the interface out of the picture.
     clean: bool,
     /// Go straight to the prize-giving of this cup.
@@ -86,7 +88,8 @@ impl Plan {
             tail: 0,
             t0: None,
             tally: [0; 5],
-            live: a.iter().any(|x| x == "--live"),
+            live: a.iter().any(|x| x == "--live" || x == "--watch"),
+            watch: a.iter().any(|x| x == "--watch"),
             tour: a.iter().any(|x| x == "--tour"),
             podium: get("--podium").and_then(|v| v.parse().ok()),
             clean: a.iter().any(|x| x == "--clean"),
@@ -154,7 +157,7 @@ pub fn drive(
     mut cup: ResMut<Cup>,
     track: Option<Res<crate::track::Track>>,
 ) {
-    race.autopilot = !p.live;
+    race.autopilot = !p.live || p.watch;
     if p.short && set.laps != 1 {
         set.laps = 1;
     }

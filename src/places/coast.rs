@@ -8,6 +8,7 @@ const BEACH: (f32, f32) = (0.825, 0.93);
 
 pub const LOOK: Look = Look {
     packs: &["coast"],
+    air: &[(Air::Waves, 0.7), (Air::Birds, 0.25)],
     land: [skin(SAND, 0xEBCD90, 0xDDB678, 5.), skin(GRASS, 0x79BF45, 0x3F9A3E, 4.), skin(ROCK, 0xD0BA9A, 0xA39A88, 11.), skin(STONE, 0xA9A196, 0x8E8A88, 4.).joint(1.)],
     grow: (2.65, 4.35, 1.),
     way: [skin(ASPHALT, 0x666B78, 0x585C6A, 3.), skin(PLANKS, 0xC79A68, 0xAE8258, 3.4), skin(STONE, 0x9C9890, 0x86868C, 4.).joint(1.), skin(SAND, 0xEBCD90, 0xDDB678, 5.)],
@@ -313,6 +314,7 @@ fn wild(x: &mut Ctx) {
 }
 
 const NIGHT: Look = Look {
+    air: &[(Air::Waves, 0.6), (Air::Crickets, 0.4)],
     top: (0x0C1438, 1.),
     horizon: (0x6A4A9A, 0.85),
     below: (0x142244, 0.8),

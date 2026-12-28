@@ -316,7 +316,7 @@ pub fn camera(
             let look = f.pos + Vec3::Y * 1.75;
             let dir = Quat::from_rotation_y(a) * -f.tan;
             rig.snap = true;
-            (look + dir * 8.6 + Vec3::Y * 1.1, look + Vec3::Y * 0.1, 0.85)
+            (look + dir * 9.4 + Vec3::Y * 1.0, look - Vec3::Y * 0.45, 0.85)
         } else if *screen.get() == Screen::Results || k.finish.is_some() {
             // Victory orbit
             let a = rig.t * 0.35;

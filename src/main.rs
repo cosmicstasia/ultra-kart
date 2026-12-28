@@ -100,7 +100,7 @@ fn main() {
                 (fx::weather, fx::draw).chain(),
                 (view::apply_look, view::resolution),
                 ((ui::hud_update, ui::tour).run_if(in_state(Screen::Race)), ui::scale, ui::hints, ui::overlay),
-                (audio::music, audio::loops, audio::play),
+                (audio::music, audio::loops, audio::airs, audio::play),
                 (world::animate, world::detail, world::tide),
                 fullscreen,
             )
@@ -140,7 +140,7 @@ mod tests {
             ui::hud_update, ui::tour, ui::launch, ui::podium, ui::podium_update, race::podium, race::confetti, ui::scale, ui::hints, ui::overlay, ui::enter_menu, race::begin, race::load_track, race::spawn_karts,
             race::simulate, race::feedback, race::finish, items::fire, items::shots, items::boxes, fx::emit, fx::machines, fx::weather, fx::draw,
             visual::animate, view::camera, view::apply_look, view::resolution, world::animate, world::detail, audio::music,
-            audio::loops, audio::play, fullscreen,
+            audio::loops, audio::airs, audio::play, fullscreen,
         ];
         let bad: Vec<_> = done.iter().filter(|d| !d.1).map(|d| d.0).collect();
         assert!(bad.is_empty(), "{bad:?}");

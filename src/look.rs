@@ -1,6 +1,6 @@
 //! How a place looks, as plain data: sky, light, surfaces, trim, liquid and weather.
 //! A new look starts from `BASE` and changes what it needs to.
-use crate::{materials::*, util::hex};
+use crate::{audio::Air, materials::*, util::hex};
 use bevy::prelude::*;
 
 /// One surface: which texture, a colour, the colour it drifts towards, and metres per repeat.
@@ -147,6 +147,8 @@ pub struct Look {
     pub deck: u32,
     pub liquid: Option<Liquid>,
     pub weather: Weather,
+    /// Background sounds, and how loud.
+    pub air: &'static [(Air, f32)],
     pub dust: [f32; 3],
     pub roll: Roll,
     /// Models whose colours choose between the ground's surfaces.
@@ -185,6 +187,7 @@ pub const BASE: Look = Look {
     deck: 0x7E7B66,
     liquid: None,
     weather: CALM,
+    air: &[(Air::Birds, 0.5)],
     dust: [0.6, 0.5, 0.35],
     roll: Roll::Ball,
     rocky: &["rock", "stack", "crag", "cave"],

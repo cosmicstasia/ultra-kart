@@ -3,6 +3,7 @@ use super::*;
 
 pub const LOOK: Look = Look {
     packs: &["coast", "meadow"],
+    air: &[(Air::Birds, 0.6)],
     land: [skin(DIRT, 0xA87E4E, 0x8E6A40, 5.), skin(GRASS, 0x86C948, 0x55A83E, 4.), skin(ROCK, 0xC9BBA0, 0xA09884, 11.), skin(STONE, 0xB8AE9C, 0x9A948A, 4.).joint(1.)],
     grow: (-50., -49., 0.95),
     way: [skin(ASPHALT, 0x74736F, 0x65645F, 3.), skin(PLANKS, 0xB98A58, 0x9A7048, 3.4), skin(DIRT, 0xB88C5A, 0x9E754A, 5.), skin(DIRT, 0xA87E4E, 0x8E6A40, 5.)],

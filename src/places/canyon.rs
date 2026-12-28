@@ -3,6 +3,7 @@ use super::*;
 
 pub const LOOK: Look = Look {
     packs: &["canyon"],
+    air: &[(Air::Wind, 0.6)],
     top: (0x3566B8, 0.85),
     horizon: (0xFFC08A, 1.05),
     below: (0x7A3B22, 0.5),

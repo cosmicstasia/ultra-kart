@@ -3,6 +3,7 @@ use super::*;
 
 pub const LOOK: Look = Look {
     packs: &["foundry"],
+    air: &[(Air::Works, 0.5)],
     top: (0x4A5E80, 0.8),
     horizon: (0xF0B27A, 1.),
     below: (0x4A3428, 0.6),
@@ -98,6 +99,7 @@ fn foundry(x: &mut Ctx) {
 }
 
 const GEARSKY: Look = Look {
+    air: &[(Air::Wind, 0.5), (Air::Works, 0.2)],
     top: (0x4E7ABE, 0.9),
     horizon: (0xFFD8A0, 1.1),
     below: (0xD8A878, 0.8),

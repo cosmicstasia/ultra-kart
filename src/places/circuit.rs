@@ -3,6 +3,7 @@ use super::*;
 
 pub const LOOK: Look = Look {
     packs: &["circuit"],
+    air: &[(Air::Hum, 0.5)],
     top: (0x04181C, 1.),
     horizon: (0x0E5E5A, 0.7),
     below: (0x06241E, 0.9),

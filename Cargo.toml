@@ -12,7 +12,7 @@ bevy = { version = "0.20.1", default-features = false, features = [
     "bevy_winit", "x11", "wayland", "bevy_gilrs", "gamepad", "keyboard",
     "bevy_render", "bevy_core_pipeline", "bevy_pbr", "bevy_light", "bevy_mikktspace",
     "bevy_anti_alias", "bevy_post_process", "smaa_luts", "tonemapping_luts", "ktx2", "zstd_rust",
-    "bevy_ui", "bevy_ui_render", "bevy_text", "bevy_input_focus", "bevy_audio", "wav", "png", "jpeg",
+    "bevy_ui", "bevy_ui_render", "bevy_text", "bevy_input_focus", "bevy_audio", "wav", "vorbis", "png", "jpeg",
 ] }
 bytemuck = "1"
 miniz_oxide = "0.8"

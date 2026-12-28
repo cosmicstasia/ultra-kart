@@ -3,6 +3,7 @@ use super::*;
 
 pub const LOOK: Look = Look {
     packs: &["coast", "desert"],
+    air: &[(Air::Wind, 0.6)],
     top: (0x2E86D0, 0.95),
     horizon: (0xFFE6B8, 1.1),
     below: (0xC09058, 0.6),
@@ -90,6 +91,7 @@ fn camels(x: &mut Ctx, n: usize) {
 }
 
 const DUSK: Look = Look {
+    air: &[(Air::Crickets, 0.4), (Air::Wind, 0.3)],
     top: (0x2B3F94, 0.9),
     horizon: (0xFF9E6A, 1.1),
     below: (0x6A4048, 0.6),

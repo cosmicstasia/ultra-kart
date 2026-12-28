@@ -3,6 +3,7 @@ use super::*;
 
 pub const LOOK: Look = Look {
     packs: &["sky"],
+    air: &[(Air::Wind, 0.5), (Air::Birds, 0.2)],
     top: (0x2E7FE0, 1.),
     horizon: (0xCDEBFF, 1.1),
     below: (0xF4F8FF, 1.),
@@ -86,6 +87,7 @@ fn cloudtop(x: &mut Ctx) {
 }
 
 const STORM: Look = Look {
+    air: &[(Air::Rain, 0.7), (Air::Wind, 0.5)],
     top: (0x1E2844, 0.8),
     horizon: (0x6A7E9E, 0.75),
     below: (0x3A4866, 0.8),

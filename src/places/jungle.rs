@@ -3,6 +3,7 @@ use super::*;
 
 pub const LOOK: Look = Look {
     packs: &["jungle"],
+    air: &[(Air::Birds, 0.6), (Air::Stream, 0.35)],
     top: (0x2E8CC4, 0.85),
     horizon: (0xE3EFC4, 1.),
     below: (0x4C6B3A, 0.55),
@@ -113,6 +114,7 @@ fn undergrowth(x: &mut Ctx) {
 
 const SWAMP_LOOK: Look = Look {
     packs: &["jungle", "swamp"],
+    air: &[(Air::Crickets, 0.6), (Air::Bubbles, 0.25)],
     top: (0x0A1A30, 0.95),
     horizon: (0x2E6A5E, 0.8),
     below: (0x10241E, 0.8),

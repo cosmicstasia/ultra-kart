@@ -3,6 +3,7 @@ use super::*;
 
 pub const LOOK: Look = Look {
     packs: &["candy"],
+    air: &[(Air::Birds, 0.4)],
     top: (0x58A8F0, 1.),
     horizon: (0xFFD0E6, 1.1),
     below: (0xE88AB8, 0.7),
@@ -86,6 +87,7 @@ fn sweets(x: &mut Ctx) {
 }
 
 const NIGHT: Look = Look {
+    air: &[(Air::Works, 0.3)],
     top: (0x1B1030, 1.),
     horizon: (0x7A3E2E, 0.8),
     below: (0x3A1E18, 0.8),

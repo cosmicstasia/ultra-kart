@@ -3,6 +3,7 @@ use super::*;
 
 pub const LOOK: Look = Look {
     packs: &["coast", "sakura"],
+    air: &[(Air::Birds, 0.5), (Air::Stream, 0.3)],
     top: (0x4E9AE0, 0.95),
     horizon: (0xFFE2E6, 1.05),
     below: (0x8EA8A0, 0.6),
@@ -79,6 +80,7 @@ fn garden(x: &mut Ctx) {
 }
 
 const LANTERNS: Look = Look {
+    air: &[(Air::Crickets, 0.5), (Air::Stream, 0.3)],
     top: (0x0A1030, 1.),
     horizon: (0x53408A, 0.8),
     below: (0x141A38, 0.8),

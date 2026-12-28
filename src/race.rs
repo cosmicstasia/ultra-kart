@@ -594,6 +594,10 @@ pub fn finish(
         let k = q.iter().filter(|k| k.1).map(|k| k.0).min_by_key(|k| k.rank);
         let won = k.is_some_and(|k| k.rank <= 3);
         sfx.play(if won { Sfx::Win } else { Sfx::Lose }, 0.9);
+        if won {
+            sfx.play(Sfx::Cheer, 0.9);
+            sfx.play(Sfx::Rocket, 0.6);
+        }
         // Best times are per lap, so races of any length compare
         let avg = k.and_then(|k| k.finish).unwrap_or(0.) / set.laps as f32;
         let i = set.track;
@@ -683,8 +687,17 @@ pub fn podium(
     }
 }
 
-/// Paper raining on the winners.
-pub fn confetti(t: Res<Track>, time: Res<Time>, mut fx: ResMut<fx::Particles>, mut due: Local<f32>) {
+/// Paper raining on the winners, and fireworks behind them.
+pub fn confetti(t: Res<Track>, time: Res<Time>, mut fx: ResMut<fx::Particles>, mut sfx: ResMut<SfxQueue>, mut due: Local<f32>, mut next: Local<f32>) {
+    *next -= time.delta_secs();
+    if *next <= 0. {
+        *next = fx.rng.range(0.5, 1.5);
+        let p = t.point(PODIUM + fx.rng.range(26., 40.), fx.rng.range(-15., 15.)) + Vec3::Y * fx.rng.range(11., 18.);
+        let c = hex(COLOURS[fx.rng.index(12)].1);
+        fx.burst(p, 90, [c[0] * 6. + 0.4, c[1] * 6. + 0.4, c[2] * 6. + 0.4], 13., 0.3, 1.3);
+        fx.burst(p, 24, [6., 5.5, 4.], 6., 0.25, 0.8);
+        sfx.play(Sfx::Rocket, 0.5);
+    }
     *due += time.delta_secs() * 90.;
     while *due > 1. {
         *due -= 1.;
@@ -707,6 +720,8 @@ pub fn feedback(
     time: Res<Time>,
     mut rumble: MessageWriter<GamepadRumbleRequest>,
     mut fx: ResMut<fx::Particles>,
+    t: Res<Track>,
+    mut wet: Local<[bool; FIELD]>,
 ) {
     let ears = Ears::new(q.iter().filter(|k| k.1.is_some()).map(|k| k.0.pos));
     // Several players at once should not be several times louder
@@ -797,7 +812,8 @@ pub fn feedback(
             sfx.play(Sfx::Trick, v * 0.7);
         }
         if e.hit {
-            sfx.play(Sfx::Hit, v);
+            sfx.play(Sfx::Hit, v * 0.7);
+            sfx.play(Sfx::Crash, v * 0.9);
             hum(1., 420);
             if let Some(p) = me {
                 race.me[p].shake = 0.8;
@@ -806,8 +822,19 @@ pub fn feedback(
         if e.shield_pop {
             sfx.play(Sfx::Clink, v);
         }
+        // Into the water, by driving or by falling
+        let deep = k.wade > 0.2;
+        if deep && !wet[k.slot] {
+            sfx.play(Sfx::Splash, v * 0.8);
+        }
+        wet[k.slot] = deep;
         if e.fell {
             sfx.play(Sfx::Fall, v);
+            match t.def().look.liquid.map(|l| l.kind) {
+                Some(crate::look::Fluid::Lava) => sfx.play(Sfx::Steam, v),
+                Some(crate::look::Fluid::Cloud) | None => {}
+                _ => sfx.play(Sfx::Splash, v),
+            }
         }
     }
 }

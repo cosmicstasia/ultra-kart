@@ -3,6 +3,7 @@ use super::*;
 
 pub const LOOK: Look = Look {
     packs: &["neon"],
+    air: &[(Air::Hum, 0.4)],
     top: (0x05061A, 1.),
     horizon: (0x3A1766, 0.75),
     below: (0x0B1030, 0.8),
@@ -146,6 +147,7 @@ fn rings(x: &mut Ctx, n: usize) {
 
 const STREET: Look = Look {
     packs: &["neon", "metro"],
+    air: &[(Air::Rain, 0.7)],
     top: (0x080A22, 1.),
     horizon: (0x4E2A86, 0.7),
     fog: 0x2A1E58,

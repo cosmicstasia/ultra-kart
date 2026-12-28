@@ -3,6 +3,7 @@ use super::*;
 
 pub const LOOK: Look = Look {
     packs: &["haunted"],
+    air: &[(Air::Crickets, 0.5)],
     top: (0x140A30, 1.),
     horizon: (0x7A3A8E, 0.85),
     below: (0x1E1438, 0.8),
@@ -96,6 +97,7 @@ fn spooks(x: &mut Ctx, ghosts: usize) {
 }
 
 const MOOR: Look = Look {
+    air: &[(Air::Wind, 0.6), (Air::Crickets, 0.25)],
     top: (0x1A2A40, 0.9),
     horizon: (0x7E9A94, 0.7),
     below: (0x26343A, 0.8),

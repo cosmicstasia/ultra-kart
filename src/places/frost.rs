@@ -3,6 +3,7 @@ use super::*;
 
 pub const LOOK: Look = Look {
     packs: &["frost"],
+    air: &[(Air::Wind, 0.6)],
     top: (0x2A66C0, 0.9),
     horizon: (0xD6E9FA, 1.),
     below: (0xAFC4DA, 0.7),
@@ -170,6 +171,7 @@ fn woods(x: &mut Ctx, pines: usize) {
 
 const FLOE_LOOK: Look = Look {
     packs: &["frost", "polar"],
+    air: &[(Air::Wind, 0.5), (Air::Waves, 0.4)],
     top: (0x12306E, 0.95),
     horizon: (0x8ED0E8, 0.95),
     below: (0x3E7EA8, 0.7),

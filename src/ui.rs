@@ -1580,7 +1580,7 @@ pub fn podium(mut c: Commands, a: Res<UiArt>, cup: Res<Cup>, set: Res<Settings>)
             };
             p.spawn(txt(&a, head, 96., place_col(best)));
         });
-        p.spawn(Node { width: percent(100), bottom: px(74), justify_content: JustifyContent::Center, column_gap: px(18), ..abs() }).with_children(|p| {
+        p.spawn(Node { width: percent(100), bottom: px(30), justify_content: JustifyContent::Center, column_gap: px(18), ..abs() }).with_children(|p| {
             for i in [1usize, 0, 2] {
                 let Some(r) = top.get(i) else { continue };
                 p.spawn((Node { width: px(236), padding: UiRect::all(px(12)), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, border_radius: BorderRadius::all(px(16)), ..default() }, BackgroundColor(PANEL))).with_children(|p| {
