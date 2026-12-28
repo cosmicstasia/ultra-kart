@@ -64,6 +64,10 @@ pub struct TrackDef {
     pub movers: &'static [Mover],
     /// Missing road: where, and how many metres.
     pub gaps: &'static [(f32, f32)],
+    /// Flights: the glider ramp they leave from, and where the road picks up again.
+    pub glides: &'static [(f32, f32)],
+    /// Boost hoops hung along a flight: where, how far across, and metres above the usual line.
+    pub hoops: &'static [(f32, f32, f32)],
     /// Slippery stretches, from and to.
     pub ice: &'static [(f32, f32)],
     /// Raised decks: from, to, and the drop beneath in metres.
@@ -94,10 +98,10 @@ pub static TRACKS: [TrackDef; 5] = [
             (134., -200., 17., 8.5, true),
             (96., -208., 17., 8.5, true),
             (72., -180., 15.5, 8., true),
-            (76., -142., 12.5, 8., true),
-            (62., -104., 9., 8., true),
-            (24., -84., 6., 8., true),
-            (-14., -94., 3.8, 9., true),
+            (76., -142., 14., 8., true),
+            (62., -104., 12.5, 8., true),
+            (24., -84., 9.5, 8., true),
+            (-14., -94., 5.5, 10., true),
             (-34., -130., 2.8, 12., true),
             (-42., -172., 2.6, 15., true),
             (-66., -212., 2.6, 15., true),
@@ -111,19 +115,21 @@ pub static TRACKS: [TrackDef; 5] = [
             (-116., 10., 3.8, 9.5, true),
         ],
         ramps: &[
-            RampDef { at: 0.555, lat: 0., half: 4., len: 9., h: 1.8 },
+            RampDef { at: 0.492, lat: 0., half: FULL, len: 11., h: 2.5 },
             RampDef { at: 0.762, lat: -0.45, half: 3., len: 9., h: 1.8 },
             // One on each side of the split
             RampDef { at: 0.872, lat: -0.5, half: 3.4, len: 9., h: 1.7 },
             RampDef { at: 0.868, lat: 0.62, half: 3.2, len: 10., h: 2.3 },
         ],
-        pads: &[(0.085, 0.45), (0.2, -0.4), (0.47, -0.35), (0.605, 0.72), (0.645, 0.72), (0.622, 0.), (0.85, 0.55), (0.895, 0.6), (0.975, -0.4)],
+        pads: &[(0.085, 0.45), (0.2, -0.4), (0.478, 0.), (0.605, 0.72), (0.645, 0.72), (0.622, 0.), (0.85, 0.55), (0.895, 0.6), (0.975, -0.4)],
         boxes: &[0.13, 0.325, 0.525, 0.665, 0.84],
         blocks: &[(0.105, 0.)],
         movers: &[(0.255, 0.7, 0.8), (0.43, 0.7, 0.9), (0.455, 0.7, 1.15), (0.735, 0.75, 1.)],
         gaps: &[],
+        glides: &[(0.492, 0.573)],
+        hoops: &[(0.516, -0.5, 0.), (0.531, 0.6, 1.8), (0.549, -0.1, -1.2)],
         ice: &[],
-        bridges: &[],
+        bridges: &[(0.4915, 0.5745, 18.)],
         arches: &[],
         tidal: &[
             Tidal { from: 0.575, to: 0.695, kind: Low::Sides, drop: 1.95 },
@@ -133,7 +139,7 @@ pub static TRACKS: [TrackDef; 5] = [
     },
     TrackDef {
         name: "Ember Canyon",
-        blurb: "Sunset slides between towering red mesas",
+        blurb: "Slide between red mesas, then soar across the canyon",
         theme: Theme::Canyon,
         scale: 1.25,
         shoulder: 4.,
@@ -144,7 +150,7 @@ pub static TRACKS: [TrackDef; 5] = [
             (172., 82., 14., 8., true),
             (135., 126., 18., 8., true),
             (75., 120., 20., 7.5, true),
-            (25., 90., 18., 7.5, true),
+            (25., 90., 17., 7.5, true),
             (-28., 90., 14., 8., true),
             (-50., 135., 10., 8., true),
             (-22., 185., 8., 8., true),
@@ -157,23 +163,25 @@ pub static TRACKS: [TrackDef; 5] = [
             (-70., -6., 8., 8.5, true),
         ],
         ramps: &[
-            RampDef { at: 0.40, lat: 0., half: 4.5, len: 10., h: 2.2 },
+            RampDef { at: 0.318, lat: 0., half: FULL, len: 11., h: 2.6 },
             RampDef { at: 0.945, lat: -0.45, half: 3., len: 9., h: 1.8 },
         ],
-        pads: &[(0.05, -0.4), (0.27, 0.35), (0.385, 0.), (0.65, 0.4), (0.8, -0.3)],
-        boxes: &[0.1, 0.33, 0.55, 0.77],
+        pads: &[(0.05, -0.4), (0.27, 0.35), (0.305, 0.), (0.65, 0.4), (0.8, -0.3)],
+        boxes: &[0.1, 0.366, 0.55, 0.77],
         blocks: &[(0.17, 0.), (0.615, 0.1)],
         movers: &[(0.29, 0.8, 1.0), (0.87, 0.8, 0.9), (0.89, 0.8, 1.2)],
         gaps: &[],
+        glides: &[(0.318, 0.414)],
+        hoops: &[(0.343, 0.8, 1.), (0.379, -0.9, 0.), (0.394, 0.2, -1.)],
         ice: &[],
-        bridges: &[],
+        bridges: &[(0.3175, 0.4155, 27.)],
         arches: &[0.2, 0.5, 0.71],
         tidal: &[],
         tide: (0., 0.),
     },
     TrackDef {
         name: "Neon Skyway",
-        blurb: "Midnight in the clouds. Mind the gaps in the rail",
+        blurb: "Midnight in the clouds, and a flight between the towers",
         theme: Theme::Neon,
         scale: 1.35,
         shoulder: 0.,
@@ -186,8 +194,8 @@ pub static TRACKS: [TrackDef; 5] = [
             (82., 122., 33., 8.5, false),
             (32., 72., 36., 8.5, false),
             (8., 0., 38., 8., true),
-            (-10., -70., 37., 8., true),
-            (-60., -112., 34., 8.5, true),
+            (-10., -70., 36., 8., true),
+            (-60., -112., 32., 8.5, true),
             (-130., -102., 30., 8.5, true),
             (-168., -46., 26., 8.5, true),
             (-142., 8., 22., 8.5, false),
@@ -195,13 +203,16 @@ pub static TRACKS: [TrackDef; 5] = [
         ],
         ramps: &[
             RampDef { at: 0.40, lat: 0., half: FULL, len: 10., h: 2.2 },
+            RampDef { at: 0.495, lat: 0., half: FULL, len: 11., h: 2.6 },
             RampDef { at: 0.92, lat: 0.45, half: 3., len: 9., h: 1.8 },
         ],
-        pads: &[(0.07, 0.4), (0.24, -0.45), (0.385, 0.), (0.53, 0.), (0.545, 0.), (0.88, -0.4)],
-        boxes: &[0.12, 0.34, 0.6, 0.85],
+        pads: &[(0.07, 0.4), (0.24, -0.45), (0.385, 0.), (0.48, 0.), (0.88, -0.4)],
+        boxes: &[0.12, 0.34, 0.552, 0.85],
         blocks: &[(0.17, 0.), (0.66, 0.)],
         movers: &[(0.29, 0.75, 0.8), (0.72, 0.75, 1.0), (0.74, 0.75, 1.3)],
         gaps: &[(0.4075, 12.)],
+        glides: &[(0.495, 0.605)],
+        hoops: &[(0.522, 0.9, 1.5), (0.538, -0.9, -1.), (0.566, 0.7, 2.), (0.582, -0.4, -1.)],
         ice: &[],
         bridges: &[],
         arches: &[],
@@ -210,7 +221,7 @@ pub static TRACKS: [TrackDef; 5] = [
     },
     TrackDef {
         name: "Frostfall Peak",
-        blurb: "Up through the pines, over the crevasse, down on the ice",
+        blurb: "Climb through the pines, then glide off the summit",
         theme: Theme::Frost,
         scale: 1.22,
         shoulder: 4.5,
@@ -225,7 +236,7 @@ pub static TRACKS: [TrackDef; 5] = [
             (45., 98., 37., 8., true),
             (-8., 108., 39., 8.5, true),
             (-42., 150., 37., 8.5, true),
-            (-90., 188., 32., 8.5, true),
+            (-90., 188., 30., 8.5, true),
             (-150., 172., 26., 8., true),
             (-178., 118., 21., 8., true),
             (-146., 68., 18., 8., true),
@@ -234,17 +245,19 @@ pub static TRACKS: [TrackDef; 5] = [
             (-68., -22., 12., 8.5, true),
         ],
         ramps: &[
-            RampDef { at: 0.455, lat: 0., half: FULL, len: 10., h: 2.3 },
+            RampDef { at: 0.455, lat: 0., half: FULL, len: 11., h: 2.6 },
             RampDef { at: 0.93, lat: 0.45, half: 3., len: 9., h: 1.8 },
         ],
-        pads: &[(0.06, 0.35), (0.2, -0.3), (0.435, 0.), (0.6, 0.35), (0.86, -0.35)],
-        boxes: &[0.1, 0.33, 0.56, 0.79],
+        pads: &[(0.06, 0.35), (0.2, -0.3), (0.435, 0.), (0.645, 0.35), (0.86, -0.35)],
+        boxes: &[0.1, 0.33, 0.512, 0.79],
         blocks: &[(0.14, 0.), (0.69, 0.)],
         movers: &[(0.26, 0.8, 0.9), (0.28, 0.8, 1.2), (0.83, 0.75, 1.0)],
-        gaps: &[(0.4625, 12.)],
-        ice: &[(0.355, 0.42), (0.52, 0.585), (0.735, 0.775)],
-        bridges: &[(0.445, 0.49, 24.)],
-        arches: &[0.38, 0.55, 0.75],
+        gaps: &[],
+        glides: &[(0.455, 0.566)],
+        hoops: &[(0.484, -0.8, 0.5), (0.498, 0.8, 2.), (0.529, -0.6, -1.), (0.545, 0.5, 0.)],
+        ice: &[(0.355, 0.42), (0.585, 0.64), (0.735, 0.775)],
+        bridges: &[(0.445, 0.568, 24.)],
+        arches: &[0.38, 0.66, 0.75],
         tidal: &[],
         tide: (0., 0.),
     },
@@ -281,6 +294,8 @@ pub static TRACKS: [TrackDef; 5] = [
         blocks: &[(0.15, 0.), (0.37, 0.), (0.75, 0.)],
         movers: &[(0.26, 0.8, 1.0), (0.28, 0.8, 1.3), (0.845, 0.8, 1.1)],
         gaps: &[(0.6675, 13.)],
+        glides: &[],
+        hoops: &[],
         ice: &[],
         bridges: &[(0.425, 0.545, 14.), (0.65, 0.7, 16.)],
         arches: &[0.08, 0.35, 0.6, 0.82],
@@ -328,6 +343,10 @@ pub struct Track {
     /// s, reach in metres, rate
     pub movers: Vec<Mover>,
     pub gap: Vec<bool>,
+    /// Where each flight starts, and its length in metres.
+    pub glides: Vec<(f32, f32)>,
+    /// s, lateral metres, and metres above the usual line
+    pub hoops: Vec<(f32, f32, f32)>,
     pub ice: Vec<bool>,
     /// Depth below the deck, or 0 on solid ground.
     pub bridge: Vec<f32>,
@@ -335,6 +354,8 @@ pub struct Track {
 /// Size of a road block and of a rolling hazard.
 pub const BLOCK_R: f32 = 2.3;
 pub const MOVER_R: f32 = 1.3;
+/// Radius of a boost hoop.
+pub const HOOP_R: f32 = 3.1;
 
 #[derive(Clone, Copy)]
 pub struct Frame {
@@ -421,6 +442,8 @@ impl Track {
             10,
         );
         let at = |f: f32| (f * n as f32) as usize % n;
+        let ends = |a: f32| d.ramps.iter().find(|r| r.at == a).map(|r| a + (r.len + 0.6) / len).expect("a flight needs a ramp");
+        let glides: Vec<(f32, f32)> = d.glides.iter().map(|&(a, b)| (ends(a), b)).collect();
         let spans = |v: &[(f32, f32)]| -> Vec<bool> { (0..n).map(|i| v.iter().any(|r| (r.0..r.1).contains(&(i as f32 / n as f32)))).collect() };
         Self {
             index,
@@ -447,8 +470,11 @@ impl Track {
                         let f = d.ramps.iter().map(end).min_by(|a, b| (a - f).abs().total_cmp(&(b - f).abs())).unwrap_or(f);
                         (f, f + m / len)
                     })
+                    .chain(glides.iter().copied())
                     .collect::<Vec<_>>(),
             ),
+            hoops: d.hoops.iter().map(|&(f, l, y)| (f * len, l * hw[at(f)], y)).collect(),
+            glides: glides.iter().map(|&(a, b)| (a * len, (b - a) * len)).collect(),
             ice: spans(d.ice),
             bridge: (0..n)
                 .map(|i| d.bridges.iter().find(|b| (b.0..b.1).contains(&(i as f32 / n as f32))).map_or(0., |b| b.2))
@@ -496,6 +522,34 @@ impl Track {
     pub fn past_gap(&self, s: f32) -> Option<f32> {
         let i = self.at(s);
         self.gap[i].then(|| (i..i + self.n).find(|k| !self.gap[k % self.n]).unwrap() as f32 * self.ds)
+    }
+    /// How far into a flight `s` is, and how far there is to go.
+    pub fn flight(&self, s: f32) -> Option<(f32, f32)> {
+        self.glides.iter().find_map(|&(a, l)| {
+            let x = (s - a + 6.).rem_euclid(self.len) - 6.;
+            (x < l).then_some((x, l - x))
+        })
+    }
+    /// Height above the road's line that a kart settles at in flight, hands off.
+    pub fn cruise(&self, s: f32) -> f32 {
+        self.flight(s).map_or(0., |(done, left)| mix(1., 2.4 + 5.2 * smooth(0., 40., done), smooth(0., 55., left)) * smooth(-6., 0., done))
+    }
+    pub fn hoop(&self, h: &(f32, f32, f32)) -> Vec3 {
+        self.point(h.0, h.1) + Vec3::Y * (self.cruise(h.0) + 0.6 + h.2)
+    }
+    /// Half the width of open air to steer in.
+    pub fn airspace(&self, s: f32) -> f32 {
+        let f = self.frame(s);
+        f.hw + self.shoulder + self.flight(s).map_or(0., |(done, left)| 13. * smooth(0., 35., done) * smooth(4., 50., left))
+    }
+    /// Metres from a spot on the map to the nearest air that karts fly through,
+    /// negative within it, and the height of the road's line there.
+    pub fn aloft(&self, x: f32, z: f32) -> Option<(f32, f32)> {
+        if self.glides.is_empty() {
+            return None;
+        }
+        let (d, i) = self.nearest_of(x, z, |i| self.flight(i as f32 * self.ds).is_some());
+        Some((d - self.airspace(i as f32 * self.ds), self.pos[i].y))
     }
     /// Where hazard `i` is at time `t`: s and lateral metres.
     pub fn mover(&self, i: usize, t: f32) -> (f32, f32) {
@@ -797,9 +851,35 @@ mod tests {
             let s = i as f32 * t.ds;
             if t.tidal(s).is_none() {
                 for d in [-1., 0., 1.] {
-                    let y = t.ground(s, d * (t.hw[i] + t.shoulder)).unwrap();
+                    let Some(y) = t.ground(s, d * (t.hw[i] + t.shoulder)) else { continue };
                     assert!(y > t.sea(3., 3.) + 0.1, "{} floods: {y}", i as f32 / t.n as f32);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn nothing_solid_stands_in_the_way_of_a_flight() {
+        for i in 0..TRACKS.len() {
+            let t = Track::new(i);
+            for &(a, l) in &t.glides {
+                let mut worst = (f32::MAX, 0., 0.);
+                for k in 0..(l / 2.) as usize {
+                    let s = a + 2. * k as f32;
+                    let w = t.airspace(s);
+                    for j in -8..=8 {
+                        let d = w * j as f32 / 8.;
+                        let p = t.point(s, d);
+                        // The lowest that a diving kart gets
+                        let low = t.pos[t.at(s)].y + (t.cruise(s) - 4.4 * smooth(4., 35., s - a) * smooth(10., 55., a + l - s)).max(0.);
+                        let room = low - t.terrain(p.x, p.z);
+                        if room < worst.0 {
+                            worst = (room, (s - a) / l, d);
+                        }
+                    }
+                }
+                println!("{:14} least room {:.1} m at {:.2} of the flight, {:.1} m across", t.def().name, worst.0, worst.1, worst.2);
+                assert!(worst.0 > 0.5, "{}", t.def().name);
             }
         }
     }

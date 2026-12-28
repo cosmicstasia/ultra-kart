@@ -236,6 +236,24 @@ fn engine() -> Vec<f32> {
     }
     out
 }
+/// Air rushing past in flight: soft noise that swells and falls.
+fn rush() -> Vec<f32> {
+    let n = SR as usize * 2;
+    let mut r = Rng::new(9);
+    let (mut a, mut b, mut c) = (0., 0., 0.);
+    let raw: Vec<f32> = (0..n + 4000)
+        .map(|i| {
+            let x = r.range(-1., 1.);
+            let gust = 0.5 + 0.5 * sin(i as f32 / n as f32 * 3.);
+            a += (x - a) * (0.05 + 0.06 * gust);
+            b += (a - b) * 0.3;
+            c += (b - c) * 0.006;
+            (b - c) * (1.5 + 0.6 * gust)
+        })
+        .collect();
+    (0..n).map(|i| if i < 4000 { mix(raw[n + i], raw[i], i as f32 / 4000.) } else { raw[i] }).collect()
+}
+
 fn skid() -> Vec<f32> {
     let n = SR as usize;
     let mut r = Rng::new(4);
@@ -425,12 +443,16 @@ pub struct Music;
 pub struct EngineLoop(usize);
 #[derive(Component)]
 pub struct SkidLoop(usize);
+#[derive(Component)]
+pub struct RushLoop(usize);
 
 pub fn setup(mut c: Commands, mut a: ResMut<Assets<AudioSource>>) {
     let sfx = par(ALL.len(), |i| wav(&synth(ALL[i]), None)).into_iter().map(|w| a.add(w)).collect();
     let mute = PlaybackSettings::LOOP.with_volume(Volume::Linear(0.));
     let (hum, skid) = (a.add(wav(&engine(), None)), a.add(wav(&skid(), None)));
+    let air = a.add(wav(&rush(), None));
     for p in 0..MAX_PLAYERS {
+        c.spawn((RushLoop(p), AudioPlayer(air.clone()), mute));
         c.spawn((EngineLoop(p), AudioPlayer(hum.clone()), mute));
         c.spawn((SkidLoop(p), AudioPlayer(skid.clone()), mute));
     }
@@ -490,8 +512,10 @@ pub fn loops(
     race: Res<Race>,
     time: Res<Time<Real>>,
     q: Query<(&Kart, &Player)>,
-    mut e: Query<(&EngineLoop, &mut AudioSink), Without<SkidLoop>>,
-    mut s: Query<(&SkidLoop, &mut AudioSink), Without<EngineLoop>>,
+    mut e: Query<(&EngineLoop, &mut AudioSink), (Without<SkidLoop>, Without<RushLoop>)>,
+    mut s: Query<(&SkidLoop, &mut AudioSink), (Without<EngineLoop>, Without<RushLoop>)>,
+    mut w: Query<(&RushLoop, &mut AudioSink), (Without<EngineLoop>, Without<SkidLoop>)>,
+    mut blow: Local<[f32; MAX_PLAYERS]>,
     mut rev: Local<[(f32, f32); MAX_PLAYERS]>,
 ) {
     let dt = time.delta_secs();
@@ -527,6 +551,16 @@ pub fn loops(
         x.set_volume(Volume::Linear(*r));
         if let Some(k) = k {
             x.set_speed(0.82 + 0.3 * (k.slip.abs() / 0.5).min(1.) + 0.08 * k.tier() as f32);
+        }
+    }
+    for (l, mut x) in &mut w {
+        let k = who(l.0).filter(|k| on && k.glide);
+        let r = &mut blow[l.0];
+        // Diving is loud, climbing is quiet
+        *r = damp(*r, k.map_or(0., |k| 0.34 - 0.12 * k.lift) * share, 4., dt);
+        x.set_volume(Volume::Linear(*r));
+        if let Some(k) = k {
+            x.set_speed((0.75 + 0.012 * k.speed - 0.15 * k.lift).clamp(0.6, 1.6));
         }
     }
 }

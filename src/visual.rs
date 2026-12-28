@@ -91,11 +91,15 @@ pub struct KartVis {
     tyres: [Entity; 4],
     shield: Entity,
     aura: Entity,
+    glider: Entity,
+    /// How far the wing has opened, and how fast it is opening.
+    open: Vec2,
     is_far: bool,
     is_ghost: bool,
     age: f32,
     blink: f32,
     roll: f32,
+    bank: f32,
     pitch: f32,
     slide: f32,
     squash: f32,
@@ -170,6 +174,8 @@ pub fn dress(c: &mut Commands, art: &KartArt, kit: &Kit, mats: &mut Assets<Model
     let arms = [0, 1].map(|_| put(c, &format!("{id}.arm"), body, default(), false));
     let hands = [0, 1].map(|_| put(c, &format!("{id}.hand"), body, default(), false));
     let tyres = WHEELS.map(|(x, z, r)| put(c, b.wheels().model, chassis, Transform::from_xyz(x, r, z).with_scale(Vec3::splat(r)), true));
+    let glider = put(c, "glider", chassis, Transform::from_scale(Vec3::splat(0.01)), true);
+    c.entity(glider).insert(Visibility::Hidden);
     let mut bubble = |m: &Handle<StandardMaterial>, s: f32| {
         c.spawn((
             Mesh3d(art.ball.clone()),
@@ -204,11 +210,14 @@ pub fn dress(c: &mut Commands, art: &KartArt, kit: &Kit, mats: &mut Assets<Model
         tyres,
         shield,
         aura,
+        glider,
+        open: Vec2::ZERO,
         is_far: false,
         is_ghost: false,
         age: 0.,
         blink: 1. + k.slot as f32 * 0.37,
         roll: 0.,
+        bank: 0.,
         pitch: 0.,
         slide: 0.,
         squash: 0.,
@@ -287,16 +296,18 @@ pub fn animate(
         v.last_v = vel;
 
         // Whole-kart motion
-        let lean = -k.steer * (k.speed / 30.).clamp(0., 1.) * 0.06;
+        let lean = if k.glide { 0. } else { -k.steer * (k.speed / 30.).clamp(0., 1.) * 0.06 };
+        // Fliers bank into their turns, body, wheels and wing together
+        v.bank = damp(v.bank, -k.banking(), 6., dt);
         // In a slide the body rolls outwards and the nose points further in the tighter it is held
         let tight = 0.5 + 0.5 * k.steer * k.drift_dir;
         v.roll = damp(v.roll, if k.drift_dir != 0. { -k.drift_dir * (0.08 + 0.09 * tight) } else { lean }, 9., dt);
         v.slide = damp(v.slide, -k.drift_dir * (0.14 + 0.3 * tight), 9., dt);
         let kick = if k.boost_t > 0. && k.grounded { 0.10 } else { 0. };
-        let pitch = if !k.grounded { (k.vy * 0.022).clamp(-0.3, 0.3) } else { kick + (-felt.z * 0.0016).clamp(-0.05, 0.05) - 0.03 * k.input.brake * (k.speed > 3.) as i32 as f32 };
+        let pitch = if k.glide { (k.vy * 0.016).clamp(-0.2, 0.2) + k.lift * 0.22 } else if !k.grounded { (k.vy * 0.022).clamp(-0.3, 0.3) } else { kick + (-felt.z * 0.0016).clamp(-0.05, 0.05) - 0.03 * k.input.brake * (k.speed > 3.) as i32 as f32 };
         v.pitch = damp(v.pitch, pitch, 8., dt);
         v.squash = damp(v.squash, 0., 10., dt).max(if k.ev.land > 3. { (k.ev.land * 0.02).min(0.25) } else { 0. });
-        let mut rot = Quat::from_rotation_y(v.slide);
+        let mut rot = Quat::from_rotation_y(v.slide) * Quat::from_rotation_z(v.bank);
         if !k.grounded {
             rot *= Quat::from_rotation_x(v.pitch);
         }
@@ -318,6 +329,18 @@ pub fn animate(
             b.translation = Vec3::Y * (hop + if k.trick_spin > 0. { 0.4 * (k.trick_spin / 0.55 * PI).sin() } else { 0. });
             let shrink = if k.slow_t > 0. { 0.84 } else { 1. };
             b.scale = b.scale.lerp(Vec3::splat(shrink), (dt * 14.).min(1.));
+        }
+
+        // The wing springs open, and folds away on landing
+        v.open.y += ((k.glide as i32 as f32 - v.open.x) * 190. - v.open.y * 15.) * dt;
+        v.open.x = (v.open.x + v.open.y * dt).clamp(0., 1.25);
+        if let Ok((mut g, mut vis, ..)) = parts.get_mut(v.glider) {
+            let o = v.open.x;
+            put(&mut vis, if o > 0.03 { Visibility::Inherited } else { Visibility::Hidden });
+            // Cloth trembles in the wind, and thrashes when tumbling
+            let shiver = (now * 38. + k.slot as f32).sin() * if k.spin_t > 0. { 0.09 } else { 0.008 };
+            g.scale = Vec3::new(o.max(0.02), (0.35 + 0.65 * o) * (1. + shiver), 0.5 + 0.5 * o);
+            g.translation = Vec3::new(0., -0.9 * (1. - o.min(1.)), 0.5 * (1. - o.min(1.)));
         }
 
         // Sprung body over planted wheels
@@ -401,8 +424,8 @@ pub fn animate(
 
         // --- Face ---
         let waving = menu && (0.3..2.3).contains(&v.age);
-        let alarmed = k.spin_t > 0. || k.respawn_t > 0. || k.slow_t > 2.8 || (!k.grounded && k.vy < -11.);
-        let glad = won || waving || k.boosting() || k.trick_spin > 0. || k.throw_t < 0.7 || k.chain > 1;
+        let alarmed = k.spin_t > 0. || k.respawn_t > 0. || k.slow_t > 2.8 || (!k.grounded && !k.glide && k.vy < -11.);
+        let glad = won || waving || k.boosting() || k.glide || k.trick_spin > 0. || k.throw_t < 0.7 || k.chain > 1;
         let mood = if alarmed { 2 } else if glad && !lost { 1 } else { 0 };
         // Eyes lead the head: into the bend, at whoever is alongside, or about the room
         let look = if menu {

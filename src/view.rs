@@ -206,13 +206,15 @@ pub struct CamRig {
     t: f32,
     /// Leaning into a slide: sideways shift and tilt.
     lean: f32,
+    /// How settled the view is into flight, 0 to 1.
+    air: f32,
     /// Showroom: angle around the kart, and how the shot is framed.
     turn: f32,
     frame: Vec4,
 }
 impl Default for CamRig {
     fn default() -> Self {
-        Self { snap: true, yaw: 0., pos: Vec3::ZERO, look_y: 0., fov: 1.1, t: 0., lean: 0., turn: 2.6, frame: Vec4::new(5.4, 1.5, 1.45, 0.12) }
+        Self { snap: true, yaw: 0., pos: Vec3::ZERO, look_y: 0., fov: 1.1, t: 0., lean: 0., air: 0., turn: 2.6, frame: Vec4::new(5.4, 1.5, 1.45, 0.12) }
     }
 }
 
@@ -303,10 +305,12 @@ pub fn camera(
             // Lean in and swing wide as a slide builds, so the way out of the bend stays in view
             let held = if sliding { k.drift_dir * (0.45 + 0.55 * (k.slip.abs() / 0.45).min(1.)) } else { 0. };
             rig.lean = damp(rig.lean, held, if sliding { 3.5 } else { 6. }, dt);
-            tilt = rig.lean * -0.045;
+            rig.air = damp(rig.air, k.glide as i32 as f32, 2.6, dt);
+            tilt = rig.lean * -0.045 - k.banking() * 0.22 * rig.air;
             let wide = rig.lean * 0.55;
-            let dist = 4.9 + 0.7 * fast + 0.5 * rush;
-            let mut eye = rig.pos - f * dist + Vec3::Y * (2.25 - grade * dist * 0.75);
+            // Hang back in flight, so the wing does not hide what is ahead
+            let dist = 4.9 + 0.7 * fast + 0.5 * rush + 2.4 * rig.air;
+            let mut eye = rig.pos - f * dist + Vec3::Y * (2.25 + 1.5 * rig.air - grade * dist * 0.75);
             let (s, d) = t.locate(eye, k.s);
             if let Some(g) = t.ground(s, d) {
                 eye.y = eye.y.max(g + 1.1);
@@ -322,7 +326,7 @@ pub fn camera(
             }
             let sh = race.me[i].shake;
             eye += Vec3::new((rig.t * 61.).sin(), (rig.t * 73.).cos(), (rig.t * 53.).sin()) * sh * 0.35;
-            (eye, target, 1.08 + 0.12 * fast + 0.2 * rush + 0.05 * rig.lean.abs())
+            (eye, target, 1.08 + 0.12 * fast + 0.08 * rig.air + 0.2 * rush + 0.05 * rig.lean.abs())
         };
         race.me[i].shake = damp(race.me[i].shake, 0., 6., dt);
         rig.fov = if rig.snap { fov } else { damp(rig.fov, fov, 5., dt) };

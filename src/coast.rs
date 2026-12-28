@@ -155,7 +155,7 @@ fn survey(x: &Ctx, corner: Vec2, size: f32) -> Image {
     let mut v = par(N * N, |i| {
         let p = corner + (Vec2::new((i % N) as f32, (i / N) as f32) + 0.5) * step;
         let (d, k) = t.nearest(p.x, p.y);
-        let y = if d < t.hw[k] + t.shoulder {
+        let y = if d < t.hw[k] + t.shoulder && !t.gap[k] {
             let (s, lat) = t.locate(Vec3::new(p.x, 0., p.y), k as f32 * t.ds);
             // Water comes right up to the sea wall, whose foot is finer than this map
             let foot = WALL_AT + WALL + 2. * step;

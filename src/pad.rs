@@ -261,6 +261,8 @@ fn read_keys(keys: &ButtonInput<KeyCode>, left: bool, right: bool) -> Raw {
             item: kj(&[KeyE], item_r, &[]),
             item_held: k(&[KeyE], item_r, &[]),
             look_back: k(&[KeyQ], &[ControlRight], &[]),
+            // Forward is held all race long on a keyboard, so drift dives instead
+            lift: f(down) - f(!down && k(drift_l, drift_r, &[])),
         },
         m: Menu {
             menu: IVec2::new(r as i32 - l as i32, down as i32 - up as i32),
@@ -272,6 +274,11 @@ fn read_keys(keys: &ButtonInput<KeyCode>, left: bool, right: bool) -> Raw {
             turn: f(k(&[KeyC], &[], &[])) - f(k(&[KeyZ], &[], &[])),
         },
     }
+}
+
+/// Stick up and down in flight, with plenty of slack so that steering alone never climbs or dives.
+fn air(y: f32) -> f32 {
+    y.signum() * ((y.abs() - 0.4) / 0.5).clamp(0., 1.)
 }
 
 fn read_pad(p: &Gamepad) -> Raw {
@@ -289,6 +296,7 @@ fn read_pad(p: &Gamepad) -> Raw {
             item: p.just_pressed(LeftTrigger) || p.just_pressed(West),
             item_held: p.pressed(LeftTrigger) || p.pressed(West),
             look_back: p.pressed(North),
+            lift: (air(-y) + f(p.pressed(DPadDown)) - f(p.pressed(DPadUp))).clamp(-1., 1.),
         },
         m: Menu {
             menu: IVec2::new(

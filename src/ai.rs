@@ -101,6 +101,17 @@ pub fn drive(b: &mut Brain, k: &Kart, t: &Track, hazards: &[(f32, f32, f32)], go
             b.drifting = false;
         }
     }
+    if k.glide {
+        // Line up with the next hoop, or drift at its own height
+        let next = t.hoops.iter().filter(|h| (3. ..75.).contains(&t.delta(k.s, h.0))).min_by(|a, c| t.delta(k.s, a.0).total_cmp(&t.delta(k.s, c.0)));
+        let (lat, up) = next.map_or((b.lane, b.lane * 0.3), |h| (h.1 + b.lane * 0.5, h.2));
+        let left = t.flight(k.s).map_or(0., |f| f.1);
+        let lat = if left < 45. { lat.clamp(-room, room) * 0.7 } else { lat };
+        let err = wrap_angle(facing - yaw_of(t.point(k.s + look * 1.3, lat) - k.pos));
+        i.steer = (err * 2.6).clamp(-1., 1.);
+        i.lift = (up / 4.4).clamp(-1., 1.);
+        b.drifting = false;
+    }
     i.drift = b.drifting;
     // Show off over jumps.
     if !k.grounded && k.air > 0.12 && k.air < 0.12 + dt * 1.5 && b.rng.f() < 0.5 {
@@ -108,7 +119,7 @@ pub fn drive(b: &mut Brain, k: &Kart, t: &Track, hazards: &[(f32, f32, f32)], go
     }
 
     // Ease off when pointing badly wrong, and back out if wedged.
-    if err.abs() > 0.8 && k.speed > 14. {
+    if err.abs() > 0.8 && k.speed > 14. && !k.glide {
         i.gas = 0.;
         i.brake = 0.5;
     }

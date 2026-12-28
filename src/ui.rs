@@ -1299,14 +1299,18 @@ pub fn hud_update(
                 match c {
                     Cheer::Clean => set_text(&mut s, "CLEAN EXIT!"),
                     Cheer::Block => set_text(&mut s, "BLOCKED!"),
+                    Cheer::Fly { keys } => set_text(&mut s, if keys { "BRAKE TO CLIMB, DRIFT TO DIVE" } else { "PULL BACK TO CLIMB, PUSH TO DIVE" }),
                     Cheer::Tide(n) => set_text(&mut s, if n == 1 { "THE TIDE IS COMING IN" } else { "HIGH TIDE!" }),
                     Cheer::Link(n) => set_text(&mut s, ["LINKED x2", "LINKED x3", "LINKED x4", "LINKED x5", "LINKED x6"][(n as usize).clamp(2, 6) - 2]),
                 }
-                put(&mut col, TextColor(if matches!(c, Cheer::Clean | Cheer::Block | Cheer::Tide(_)) { Color::srgb(0.5, 0.95, 1.) } else { HOT }));
+                put(&mut col, TextColor(if matches!(c, Cheer::Clean | Cheer::Block | Cheer::Fly { .. } | Cheer::Tide(_)) { Color::srgb(0.5, 0.95, 1.) } else { HOT }));
                 // Pops in, then settles
                 // and moves down a line while a lap time is up
-                let below = if me.lap_flash > 0. { 165. } else { 0. };
-                put(&mut tr, UiTransform { translation: Val2::percent(0., below), scale: Vec2::splat(1. + 0.5 * smooth(0.95, 1.1, left)), ..default() });
+                // Flying tips sit low, clear of the hoops ahead
+                let tip = matches!(c, Cheer::Fly { .. });
+                let below = if tip { 560. } else if me.lap_flash > 0. { 165. } else { 0. };
+                let pop = if tip { 0. } else { 0.5 * smooth(0.95, 1.1, left) };
+                put(&mut tr, UiTransform { translation: Val2::percent(0., below), scale: Vec2::splat(1. + pop), ..default() });
             }
             _ => {}
         }

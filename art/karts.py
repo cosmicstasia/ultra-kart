@@ -283,10 +283,39 @@ def steering():
     group('steering', p)
 
 
+def glider():
+    """The wing that opens in flight. It hangs over the driver, nose towards -Z."""
+    W, N, K = 2.25, 16, 8
+    mix = lambda a, b, t: a + (b - a) * t
+    def at(u, v, lift=0.0):
+        a = abs(u)
+        z0, z1 = -1.0 + 1.05 * a ** 1.5, 0.72 + 0.5 * a - 0.10 * abs(math.sin(u * math.pi * N / 4))
+        y = 2.52 + 0.30 * (1 - a ** 2.2) - 0.05 * a + 0.13 * math.sin(math.pi * min(1, v * 1.25)) * (1 - 0.5 * a) - 0.10 * v
+        return V((u * W, y + lift, mix(z0, z1, v)))
+    p = []
+    for i in range(N):
+        # Broad stripes: trim at the tips and down the middle
+        u0, u1 = -1 + 2 * i / N, -1 + 2 * (i + 1) / N
+        m = trim() if i in (0, 3, 7, 8, 12, 15) else paint()
+        n = 5
+        vs = [at(u0 + (u1 - u0) * a / n, b / K, 0.035 * math.sin(math.pi * a / n)) for b in range(K + 1) for a in range(n + 1)]
+        o = mk(vs, [(b * (n + 1) + a, (b + 1) * (n + 1) + a, (b + 1) * (n + 1) + a + 1, b * (n + 1) + a + 1) for b in range(K) for a in range(n)], m)
+        mod(o, 'SOLIDIFY', thickness=0.035); bake(o)
+        p.append(fix(o))
+    p += [tube([at(-1 + 2 * k / 24, 0.0, 0.01) for k in range(25)], 0.045, dark(), 10, 1)]
+    p += [tube([at(u, v / 6, -0.035) for v in range(7)], 0.022, steel(), 8, 1) for u in (-0.75, -0.375, 0, 0.375, 0.75)]
+    p += both(lambda s: ell(at(0.99 * s, 0.35), (0.06, 0.05, 0.34), M('wing tip', 0x7FE8FF, 0.3, 0, 5), None, 14))
+    # Struts down to the seat back, and a little tail fin
+    p += both(lambda s: tube([at(0.375 * s, 0.22, -0.03), (0.42 * s, 1.25, 0.42), (0.33 * s, 0.55, 0.62)], 0.026, chrome(), 10, 3))
+    p += both(lambda s: tube([at(0.375 * s, 0.86, -0.03), (0.40 * s, 1.30, 0.72), (0.33 * s, 0.55, 0.70)], 0.022, chrome(), 10, 3))
+    p += [plate([(0.25, 0.0), (0.85, -0.06), (1.05, 0.42), (0.80, 0.40)], 0.035, trim(), rot(0, -90, 0), (0, 2.80, 0), 0.012)]
+    group('glider', p)
+
+
 if __name__ == '__main__':
     a = sys.argv[sys.argv.index('--') + 1:]
     reset()
-    for f in (dart, brute, comet, bubble, wheels, wings, steering):
+    for f in (dart, brute, comet, bubble, wheels, wings, steering, glider):
         f()
     D = bpy.data.objects
     for o in D:

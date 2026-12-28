@@ -18,6 +18,8 @@ pub struct Input {
     pub item: bool,
     pub item_held: bool,
     pub look_back: bool,
+    /// In the air: 1 pulls up, -1 dives.
+    pub lift: f32,
 }
 
 /// Things that happened this step, for sound, particles and rumble.
@@ -40,6 +42,10 @@ pub struct Events {
     pub clean: bool,
     /// Linked this drift to the last one.
     pub linked: bool,
+    /// The wing opened.
+    pub wing: bool,
+    /// Flew through a hoop.
+    pub hoop: bool,
 }
 
 #[derive(Component, Clone)]
@@ -89,6 +95,10 @@ pub struct Kart {
     trick: bool,
     from_ramp: bool,
     pub trick_spin: f32,
+    /// Flying on the wing.
+    pub glide: bool,
+    /// Smoothed nose-up or nose-down in flight, -1..1.
+    pub lift: f32,
     pub knock: Vec3,
     pub offroad: bool,
     /// Depth of water at the wheels.
@@ -166,6 +176,8 @@ impl Kart {
             trick: false,
             from_ramp: false,
             trick_spin: 0.,
+            glide: false,
+            lift: 0.,
             knock: Vec3::ZERO,
             offroad: false,
             wade: 0.,
@@ -231,6 +243,10 @@ impl Kart {
         }
         it
     }
+    /// Tilt of the wing and kart in a turn, for the camera and the model.
+    pub fn banking(&self) -> f32 {
+        if self.glide { self.steer * 0.5 } else { 0. }
+    }
     /// Returns true if the hit landed.
     pub fn hit(&mut self) -> bool {
         if self.over_t > 0. || self.ghost_t > 0. || self.safe_t > 0. || self.spin_t > 0. || self.respawn_t > 0. {
@@ -285,6 +301,7 @@ impl Kart {
             self.pos = f.pos + Vec3::Y * (self.respawn_t.max(0.) * 2.5);
             self.speed = 0.;
             self.vy = 0.;
+            self.glide = false;
             self.grounded = true;
             if self.respawn_t <= 0. {
                 self.safe_t = 1.5;
@@ -316,6 +333,12 @@ impl Kart {
         if self.tow.is_some() {
             top *= 1.42;
             self.speed = damp(self.speed, top, 4., dt);
+        }
+        self.lift = damp(self.lift, if self.glide { inp.lift } else { 0. }, 5., dt);
+        if self.glide {
+            // The air carries the kart along; height trades against pace
+            top *= 0.98 + if self.lift < 0. { -0.17 * self.lift } else { -0.13 * self.lift };
+            self.speed = damp(self.speed, top, if self.spin_t > 0. { 0.4 } else { 1.5 }, dt);
         }
         let gas = if self.boost_t > 0. { 1. } else { inp.gas };
         if self.grounded {
@@ -421,9 +444,9 @@ impl Kart {
             let bite = (self.speed.abs() / 9.).min(1.) * mix(1.75, 1.15, (self.speed / 32.).clamp(0., 1.));
             self.steer * bite * st.handling * if self.speed < 0. { -1. } else { 1. }
         };
-        self.yaw -= rate * dt * if self.grounded { 1. } else { 0.45 };
+        self.yaw -= rate * dt * if self.grounded { 1. } else if self.glide { 0.72 } else { 0.45 };
         let grip = match (self.grounded, self.spin_t > 0., self.drift_dir != 0.) {
-            (false, ..) => 1.2,
+            (false, ..) => if self.glide { 3.2 } else { 1.2 },
             (_, true, _) => 1.5,
             (_, _, true) => 3.6,
             _ => {
@@ -444,11 +467,31 @@ impl Kart {
         self.pos += (heading(self.travel) * self.speed + self.knock) * dt;
         self.knock *= (-5. * dt).exp();
         let (s, d) = track.locate(self.pos, self.s);
+        let was = self.s;
         self.progress += track.delta(self.s, s);
         (self.s, self.lat) = (s, d);
         let f = track.frame(s);
         let limit = f.hw + track.shoulder - RADIUS;
-        if f.rail && self.lat.abs() > limit && self.pos.y > f.pos.y - 3. {
+        if self.glide {
+            // Crosswinds keep fliers over the way ahead
+            let over = self.lat.abs() - (track.airspace(s) - RADIUS);
+            if over > 0. {
+                let push = -self.lat.signum() * over * (4. * dt).min(1.);
+                self.pos += f.right * push;
+                self.lat += push;
+                self.travel += wrap_angle(yaw_of(f.tan) - self.travel) * (2.2 * dt).min(1.);
+                self.yaw += wrap_angle(yaw_of(f.tan) - self.yaw) * (1.6 * dt).min(1.);
+            }
+            for h in &track.hoops {
+                let (a, b) = (track.delta(was, h.0), track.delta(self.s, h.0));
+                let c = track.hoop(h);
+                if a > 0. && b <= 0. && a < 9. && (self.pos + Vec3::Y * 0.6 - c).with_y(0.).length().hypot(self.pos.y + 0.6 - c.y) < HOOP_R + 0.5 {
+                    self.boost(0.9);
+                    self.ev.hoop = true;
+                }
+            }
+        }
+        if f.rail && !track.gap[track.at(s)] && self.lat.abs() > limit && self.pos.y > f.pos.y - 3. {
             let side = self.lat.signum();
             self.pos -= f.right * (self.lat - side * limit);
             self.lat = side * limit;
@@ -536,13 +579,39 @@ impl Kart {
             g => {
                 self.grounded = false;
                 self.air += dt;
-                self.vy -= GRAVITY * dt;
+                let flight = track.flight(self.s);
+                if !self.glide && self.air > 0.1 && flight.is_some_and(|x| x.1 > 12.) {
+                    self.glide = true;
+                    self.ev.wing = true;
+                    // A slide held off the edge pays out now
+                    let t = TIER_BOOST[self.tier()];
+                    self.spoil();
+                    if t > 0. {
+                        self.boost(t);
+                    }
+                }
+                if self.glide {
+                    let want = match flight {
+                        // Tumbling: the wing only slows the drop
+                        _ if self.spin_t > 0. => -6.,
+                        Some((done, left)) => {
+                            let reach = 4.4 * smooth(4., 35., done) * smooth(10., 55., left);
+                            let goal = f.pos.y + track.cruise(self.s) + self.lift * reach;
+                            (f.grade * self.speed + (goal - self.pos.y) * 1.9).clamp(-15., 9.)
+                        }
+                        None => -7.,
+                    };
+                    self.vy = damp(self.vy, want, 4., dt);
+                } else {
+                    self.vy -= GRAVITY * dt;
+                }
                 self.pos.y += self.vy * dt;
                 if let Some(g) = g
                     && self.pos.y <= g
                 {
                     self.pos.y = g;
                     self.grounded = true;
+                    self.glide = false;
                     if self.air > 0.25 {
                         self.ev.land = -self.vy;
                     }
@@ -557,12 +626,16 @@ impl Kart {
         }
         if self.pos.y < f.pos.y - 9. {
             // Set down on the far side of whatever was missed
+            let mut skipped = 0.;
             if let Some(e) = track.past_gap(self.s) {
+                skipped = (track.delta(self.s, e) - 14.).max(0.);
                 self.progress += track.delta(self.s, e + 3.);
                 self.s = (e + 3.).rem_euclid(track.len);
             }
+            // Falling out of a flight must not be quicker than flying it
+            self.respawn_t = 1.1 + skipped / 27.;
             self.tow = None;
-            self.respawn_t = 1.1;
+            self.glide = false;
             self.ev.fell = true;
             self.spoil();
             self.boost_t = 0.;
@@ -683,12 +756,70 @@ mod tests {
             k.speed = 4.;
             k.pace = 0.3;
             let (mut fell, start) = (false, k.progress);
-            for _ in 0..1600 {
+            for _ in 0..2400 {
                 k.ev = default();
                 k.step(&t, 1. / 120.);
-                fell |= k.ev.fell;
+                // Over a flight, the wing may carry even a crawling kart across
+                fell |= k.ev.fell || k.ev.wing;
             }
-            assert!(fell && k.progress > start + 20. && k.grounded, "{}", t.def().name);
+            assert!(fell && k.progress > start + 20. && k.grounded, "{} {fell} {} {} {}", t.def().name, k.progress - start, k.grounded, k.glide);
+        }
+    }
+
+    /// Fly every flight with fixed controls, optionally hit halfway. Returns
+    /// (falls, hoops, seconds in the air, highest point above the road's line).
+    fn fly(i: usize, racer: usize, g: (f32, f32), lift: f32, steer: f32, hit: bool) -> (u32, u32, f32, f32) {
+        let t = Track::new(i);
+        let mut k = Kart::new(0, RACERS[racer].build, &t, 0);
+        k.s = g.0 - 40.;
+        k.lat = 0.;
+        k.pos = t.point(k.s, 0.);
+        k.yaw = yaw_of(t.frame(k.s).tan);
+        k.travel = k.yaw;
+        k.input.gas = 1.;
+        k.speed = 24.;
+        let (mut falls, mut hoops, mut air, mut top, mut struck) = (0, 0, 0f32, 0f32, false);
+        for _ in 0..3600 {
+            k.ev = default();
+            // Steer along the road, plus a constant pull
+            let off = wrap_angle(yaw_of(t.frame(k.s + 8.).tan) - k.yaw);
+            k.input.steer = if k.glide { (steer - off * 1.5).clamp(-1., 1.) } else { (-off * 3. - k.lat * 0.15).clamp(-1., 1.) };
+            k.input.lift = lift;
+            if hit && !struck && t.flight(k.s).is_some_and(|f| f.0 > f.1) {
+                struck = true;
+                k.hit();
+            }
+            k.step(&t, 1. / 120.);
+            falls += k.ev.fell as u32;
+            hoops += k.ev.hoop as u32;
+            if k.glide {
+                air += 1. / 120.;
+                top = top.max(k.pos.y - t.point(k.s, 0.).y);
+            }
+            if t.delta(g.0 + g.1 + 40., k.s) > 0. && k.grounded && air > 0.5 {
+                break;
+            }
+        }
+        assert!(k.grounded && !k.glide, "{} never landed", t.def().name);
+        (falls, hoops, air, top)
+    }
+
+    #[test]
+    fn flights_land_whatever_the_player_does() {
+        for i in 0..TRACKS.len() {
+            for g in Track::new(i).glides {
+                for racer in 0..RACERS.len() {
+                    for (lift, steer) in [(0., 0.), (1., 0.), (-1., 0.), (0., 1.), (0., -1.), (1., 1.), (-1., -1.)] {
+                        let (falls, hoops, air, top) = fly(i, racer, g, lift, steer, false);
+                        if racer == 0 {
+                            println!("{:14} lift {lift} steer {steer} falls {falls} hoops {hoops} air {air:.1}s top {top:.1}", TRACKS[i].name);
+                        }
+                        assert!(falls == 0 && air > 2., "{} racer {racer} lift {lift} steer {steer}: falls {falls} air {air}", TRACKS[i].name);
+                    }
+                    // Being hit in the air costs height, and at worst one rescue
+                    assert!(fly(i, racer, g, 0., 0., true).0 <= 1);
+                }
+            }
         }
     }
 

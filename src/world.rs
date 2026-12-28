@@ -262,6 +262,10 @@ impl Ctx<'_, '_, '_> {
                 continue;
             }
             let q = Vec3::new(p.x, self.t.terrain(p.x, p.z), p.z);
+            // Nothing tall where karts fly
+            if self.t.aloft(p.x, p.z).is_some_and(|a| a.0 < 3. && q.y > a.1 - 12.) {
+                continue;
+            }
             if ok(q) {
                 out.push(q);
             }
@@ -585,8 +589,9 @@ fn features(x: &mut Ctx) {
         x.put(g.mesh(), &glow).insert(NotShadowCaster);
     }
 
-    // Jump ramps
+    // Jump ramps. Those that lead to a flight are blue, with a lit arch to aim for
     for r in &t.ramps {
+        let flying = t.glides.iter().any(|g| t.delta(r.s, g.0).abs() < r.len + 3.);
         let mut m = Mb::new();
         const N: usize = 10;
         let top = |k: usize, d: f32| {
@@ -594,7 +599,12 @@ fn features(x: &mut Ctx) {
             t.point(s, r.lat + d) + Vec3::Y * (t.ramp_height(s, r.lat) + 0.03)
         };
         for k in 0..N {
-            let c = if k % 2 == 0 { hex(0xFFC21A) } else { hex(0x22242C) };
+            let c = match (k % 2 == 0, flying) {
+                (true, true) => hex(0x1FB6FF),
+                (false, true) => hex(0xF4F8FF),
+                (true, _) => hex(0xFFC21A),
+                _ => hex(0x22242C),
+            };
             let w = r.half;
             m.quad([top(k, -w), top(k, w), top(k + 1, w), top(k + 1, -w)], [[0.; 2]; 4], c);
             let dn = Vec3::Y * 3.;
@@ -643,8 +653,56 @@ fn features(x: &mut Ctx) {
             }
         }
     }
+    flights(x);
     decks(x);
 }
+
+/// Boost hoops in the air, an arch over each glider ramp, and lights to land by.
+fn flights(x: &mut Ctx) {
+    let t = x.t;
+    const TURN: f32 = PI / 2.;
+    for (i, h) in t.hoops.iter().enumerate() {
+        let f = t.frame(h.0);
+        let mut m = Mb::new();
+        m.torus(Vec3::ZERO, Quat::from_rotation_x(TURN), HOOP_R, Vec2::splat(0.2), 1., [6., 3.1, 0.3, 1.], (48, 10));
+        m.torus(Vec3::ZERO, Quat::from_rotation_x(TURN), HOOP_R - 0.34, Vec2::splat(0.06), 1., [6., 5., 2.4, 1.], (48, 6));
+        // Beads that show it turning
+        for k in 0..8 {
+            let a = k as f32 / 8. * TAU;
+            m.cube(Vec3::new(a.cos(), a.sin(), 0.) * (HOOP_R + 0.3), Vec3::splat(0.17), Quat::from_rotation_z(a), [1.2, 4.5, 6.5, 1.]);
+        }
+        m.uv.fill([1. / 12., GLOW]);
+        let mesh = x.meshes.add(m.packed());
+        let look = Quat::from_rotation_y(yaw_of(f.tan));
+        x.c.spawn((WorldPart, Mesh3d(mesh), MeshMaterial3d(x.kit.solid.clone()), at(t.hoop(h)).with_rotation(look), Motion::Spin { axis: Vec3::Z, rate: if i % 2 == 0 { 0.9 } else { -0.9 } }, NotShadowCaster));
+    }
+    for &(a, l) in &t.glides {
+        let (mut solid, mut lit) = (Mb::new(), Mb::new());
+        let r = t.ramps.iter().find(|r| t.delta(r.s, a).abs() < r.len + 3.).unwrap();
+        // The launch arch: two leaning masts and a pair of wings between them
+        let f = t.frame(r.s + 1.);
+        let w = f.hw + t.shoulder + 0.6;
+        let p = |d: f32, y: f32| t.point(r.s + 1., d) + Vec3::Y * y;
+        for s in [-1f32, 1.] {
+            solid.tube(&[p(s * w, -2.), p(s * w, 3.5), p(s * w * 0.93, 7.4)], &[0.34, 0.27, 0.2], hex(0xF4F8FF), 12);
+            solid.tube(&[p(s * w * 0.93, 7.4), p(s * w * 0.5, 9.3), p(0., 8.3)], &[0.2, 0.26, 0.2], hex(0x1FB6FF), 12);
+            for k in 0..3 {
+                let y = 6.9 - 0.95 * k as f32;
+                lit.tube(&[p(s * w * (0.86 - 0.05 * k as f32), y + 0.35), p(s * w * 0.48, y + 1.5 - 0.1 * k as f32), p(s * 0.5, y + 0.75)], &[0.05, 0.13, 0.05], [0.4, 3.2 - 0.6 * k as f32, 6.5, 1.], 8);
+            }
+        }
+        // Rows of lamps where the road comes back
+        for k in 0..6 {
+            for s in [-1f32, 1.] {
+                let q = t.point(a + l + 1. + k as f32 * 4.5, s * (f.hw - 0.5)) + Vec3::Y * 0.06;
+                lit.cube(q, Vec3::new(0.35, 0.05, 0.35), Quat::IDENTITY, [0.3, 5., 2.2, 1.]);
+            }
+        }
+        x.solid(solid, 0.35, 0.2);
+        x.glow(lit);
+    }
+}
+
 
 /// Undersides, end caps and piers for roads held up in the air.
 fn decks(x: &mut Ctx) {
@@ -1166,6 +1224,8 @@ fn neon(x: &mut Ctx) {
         placed.push(p);
         // Rooftops stay low near the road, tall in the distance
         let top = t.pos[i].y + x.rng.range(-26., 6.) + smooth(35., 150., d) * x.rng.range(0., 85.);
+        // Fliers skim the rooftops, but never meet one
+        let top = t.aloft(p.x, p.y).filter(|a| a.0 < 16.).map_or(top, |a| top.min(a.1 - 3.));
         let k = x.rng.index(3);
         let h = [80.5, 67., 63.2][k];
         let w = x.rng.range(0.85, 1.35);
@@ -1178,7 +1238,7 @@ fn neon(x: &mut Ctx) {
         let f = t.frame(a * t.len);
         let side = if f.curv > 0. { -1. } else { 1. };
         let p = f.pos + f.right * side * (f.hw + 7.5) + Vec3::Y * 4.6;
-        if t.nearest(p.x, p.z).0 < 14. {
+        if t.nearest(p.x, p.z).0 < 14. || t.flight(a * t.len).is_some() {
             continue;
         }
         let look = -f.right * side * 0.75 - f.tan * 0.65;
@@ -1197,6 +1257,9 @@ fn neon(x: &mut Ctx) {
     // Hoops over the road
     for k in 0..12 {
         let s = (k as f32 + 0.5) / 12. * t.len;
+        if t.flight(s).is_some() {
+            continue;
+        }
         let f = t.frame(s);
         let mut m = Mb::new();
         let c = [[0.2, 2.6, 4.5, 1.], [4.5, 0.4, 3., 1.], [2., 0.7, 5., 1.]][k % 3];
@@ -1217,7 +1280,7 @@ fn neon(x: &mut Ctx) {
         let f = t.frame(s);
         let side = if x.rng.f() < 0.5 { -1. } else { 1. };
         let p = f.pos + f.right * side * (f.hw + x.rng.range(6., 26.)) + Vec3::Y * x.rng.range(-6., 14.);
-        if t.nearest(p.x, p.z).0 < 14. {
+        if t.nearest(p.x, p.z).0 < 14. || t.flight(s).is_some() {
             continue;
         }
         let sc = x.rng.range(0.4, 1.3);
@@ -1268,7 +1331,7 @@ fn frost(x: &mut Ctx, waters: &mut Assets<WaterMaterial>) {
             let side = (b - a).perp().normalize();
             let q = (0..20).map(|j| q + side * j as f32 * 3. * if j % 2 == 0 { 1. } else { -1. }).find(|q| {
                 let (d, i) = t.nearest(q.x, q.y);
-                d > t.hw[i] + t.shoulder + 3.
+                d > t.hw[i] + t.shoulder + 3. && t.aloft(q.x, q.y).is_none_or(|a| a.0 > 4.)
             });
             let q = q.unwrap_or(a);
             Vec3::new(q.x, t.terrain(q.x, q.y).max(t.pos[t.nearest(q.x, q.y).1].y) + 16., q.y)
@@ -1438,7 +1501,7 @@ pub fn animate(time: Res<Time>, t: Res<Track>, race: Res<Race>, mut q: Query<(&M
             }
             Motion::Fly { s, rate, lat, y } => {
                 let f = t.frame(s + now * rate);
-                tr.translation = f.pos + f.right * lat + Vec3::Y * (y + (now * 0.8 + s).sin() * 0.8);
+                tr.translation = f.pos + f.right * lat + Vec3::Y * (y + 2.2 * t.cruise(s + now * rate) + (now * 0.8 + s).sin() * 0.8);
                 let to = f.tan * rate.signum() + Vec3::Y * f.grade * rate.signum();
                 tr.rotation = Transform::IDENTITY.looking_to(to, Vec3::Y).rotation * Quat::from_rotation_z(-f.curv * 14. * rate.signum());
             }

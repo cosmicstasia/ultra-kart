@@ -228,12 +228,15 @@ pub enum Cheer {
     Block,
     /// The first or second surge of the tide.
     Tide(u8),
+    /// First flight of the race: how to climb and dive.
+    Fly { keys: bool },
 }
 
 /// How the race is going for one player.
 #[derive(Clone, Copy, Default)]
 pub struct Mine {
     pub wrong_way: f32,
+    pub flown: bool,
     pub lap_flash: f32,
     pub lap_start: f32,
     pub last_lap: f32,
@@ -739,6 +742,20 @@ pub fn feedback(
                 m.buzz = 0.09;
                 hum(0.05 + 0.16 * (k.slip.abs() / 0.5).min(1.) + if k.apex { 0.08 } else { 0. }, 100);
             }
+        }
+        if e.wing {
+            sfx.play(Sfx::Wind, v * 0.7);
+            hum(0.35, 180);
+            if let Some(p) = me
+                && !race.me[p].flown
+            {
+                race.me[p].flown = true;
+                race.me[p].cheer = Some((Cheer::Fly { keys: dev.pad_of(p).is_none() }, 2.6));
+            }
+        }
+        if e.hoop {
+            fx.halo(k.pos + Vec3::Y * 0.8, heading(k.travel), [3.4, 2.2, 0.4]);
+            sfx.pitched(Sfx::Trick, v * 0.6, 1.35);
         }
         if e.block {
             fx.burst(k.guard_point(), 22, [0.6, 2.6, 4.], 8., 0.2, 0.45);

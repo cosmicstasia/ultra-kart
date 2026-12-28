@@ -151,7 +151,7 @@ pub fn spawn_boxes(c: &mut Commands, art: &ItemArt, kit: &Kit, t: &Track) {
                 ItemBox { s, d, off: 0. },
                 art.get("box"),
                 MeshMaterial3d(kit.solid.clone()),
-                Transform::from_translation(t.point(s, d) + Vec3::Y * 1.25),
+                Transform::from_translation(t.point(s, d) + Vec3::Y * (1.25 + t.cruise(s))),
                 NotShadowCaster,
                 children![(art.get("box.shell"), MeshMaterial3d(art.glass.clone()), NotShadowCaster)],
             ));
@@ -177,7 +177,7 @@ pub fn boxes(
         if b.off > 0. {
             continue;
         }
-        let base = t.point(b.s, b.d) + Vec3::Y * 1.25;
+        let base = t.point(b.s, b.d) + Vec3::Y * (1.25 + t.cruise(b.s));
         // Only those near the player are worth spinning
         if eyes.near(base) < 150. {
             tr.rotation = Quat::from_rotation_y(now * 1.6 + b.d);
@@ -313,7 +313,8 @@ pub fn fire(
                     Trap { s, d, kind: it, owner: slot, age: 0. },
                     art.get(if it == Goo { "goo" } else { "decoy" }),
                     MeshMaterial3d(kit.solid.clone()),
-                    Transform::from_translation(t.point(s, d) + Vec3::Y * if it == Goo { 0. } else { 1.25 }).with_rotation(up),
+                    // Dropped in flight, it hangs where it was let go
+                    Transform::from_translation(if k.glide { k.guard_point() } else { t.point(s, d) + Vec3::Y * if it == Goo { 0. } else { 1.25 } }).with_rotation(up),
                     NotShadowCaster,
                 ));
                 sfx.play(Sfx::Splat, vol);
@@ -440,7 +441,7 @@ pub fn shots(
                     let ns = s.s + v * dt;
                     let f = t.frame(ns + 8.);
                     let nd = damp(s.d, f.line * 0.8, 3., dt);
-                    p = t.point(ns, nd) + Vec3::Y * 0.8 + wob * 0.12;
+                    p = t.point(ns, nd) + Vec3::Y * (0.8 + t.cruise(ns)) + wob * 0.12;
                 }
                 let vel = (p - old) / dt.max(1e-4);
                 if vel.length() > 1. {
@@ -455,7 +456,7 @@ pub fn shots(
                 let ns = s.s + 25. * dt;
                 let f = t.frame(ns);
                 s.d = (f.line * 0.6 + (s.age * 2.1).sin() * f.hw * 0.62).clamp(-f.hw, f.hw);
-                p = t.point(ns, s.d);
+                p = t.point(ns, s.d) + Vec3::Y * t.cruise(ns);
                 tr.rotation = Quat::from_rotation_y(-s.age * 11.);
                 tr.scale = Vec3::splat(1.55 * smooth(0., 0.6, s.age) * smooth(0., 0.6, s.life)).max(Vec3::splat(0.02));
                 let j = fx.rng.dir();
@@ -471,7 +472,7 @@ pub fn shots(
         if s.kind == Disc {
             let f = t.frame(s.s);
             let lim = f.hw + t.shoulder - 0.5;
-            if s.d.abs() > lim && f.rail {
+            if s.d.abs() > lim && f.rail && t.flight(s.s).is_none() {
                 let side = s.d.signum();
                 let into = s.vel.dot(f.right) * side;
                 if into > 0. {
@@ -483,7 +484,10 @@ pub fn shots(
             }
             match t.ground(s.s, s.d) {
                 Some(g) => p.y = damp(p.y, g + 0.6, 14., dt),
-                None => p.y -= 6. * dt,
+                None => match t.flight(s.s) {
+                    Some(_) => p.y = damp(p.y, f.pos.y + t.cruise(s.s) + 0.6, 1.2, dt),
+                    None => p.y -= 6. * dt,
+                },
             }
             dead |= p.y < f.pos.y - 6. || t.blocks.iter().any(|b| t.point(b.0, b.1).with_y(p.y).distance_squared(p) < BLOCK_R * BLOCK_R);
         }
@@ -506,7 +510,7 @@ pub fn shots(
             let near = (k.pos + Vec3::Y * 0.5).distance_squared(p);
             if s.kind == Twister {
                 if near < 5. && k.hit() {
-                    k.vy = 11.;
+                    k.vy = if k.glide { 4. } else { 11. };
                     k.grounded = false;
                     k.pos.y += 0.35;
                 }

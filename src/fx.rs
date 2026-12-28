@@ -58,6 +58,15 @@ impl Particles {
             self.smoke(p, d, [0.16, 0.15, 0.16], 0.6, 0.6, 0.9);
         }
     }
+    /// A hoop bursting outwards, seen by someone flying through it along `dir`.
+    pub fn halo(&mut self, p: Vec3, dir: Vec3, c: [f32; 3]) {
+        let r = dir.with_y(0.).normalize_or(Vec3::Z).cross(Vec3::Y);
+        for k in 0..44 {
+            let (s, u) = (k as f32 / 44. * std::f32::consts::TAU).sin_cos();
+            let out = r * u + Vec3::Y * s;
+            self.add(P { pos: p + out * HOOP_R, vel: out * 9. + dir * 20., size: 0.13, grow: -0.1, col: [c[0], c[1], c[2], 1.], life: 0.45, max: 0.45, drag: 1.5, grav: 0., add: true, streak: 0.05 });
+        }
+    }
     pub fn ring(&mut self, p: Vec3, c: [f32; 3]) {
         for k in 0..48 {
             let a = k as f32 / 48. * std::f32::consts::TAU;
@@ -166,6 +175,16 @@ pub fn emit(time: Res<Time>, t: Res<Track>, mut fx: ResMut<Particles>, mut m: Re
                 }
                 if chance(&mut fx, 30. * hard) {
                     fx.add(P { pos: k.pos + Vec3::Y * (k.wade + 0.04) - f * 0.9 + r * s * 0.7, vel: v * 0.08 + r * s * 1.6, size: 0.2, grow: 0.9, col: [0.95, 1., 1.02, 0.3], life: 0.5, max: 0.5, drag: 1.5, grav: 0., add: false, streak: 0. });
+                }
+            }
+        }
+        if k.glide {
+            // Ribbons of air off the wing tips
+            let tilt = Quat::from_axis_angle(f, -k.banking());
+            for s in [-1f32, 1.] {
+                if chance(&mut fx, 70.) {
+                    let c = if k.lift < -0.4 || k.boosting() { [2.4, 1.7, 0.5, 0.7] } else { [0.8, 1., 1.15, 0.45] };
+                    fx.add(P { pos: k.pos + tilt * (r * s * 2.2 + Vec3::Y * 2.5) + f * 0.1, vel: (v + Vec3::Y * k.vy) * 0.03, size: 0.045, grow: -0.05, col: c, life: 0.6, max: 0.6, drag: 0., grav: 0., add: true, streak: 1. });
                 }
             }
         }
