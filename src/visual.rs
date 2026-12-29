@@ -1,7 +1,7 @@
 //! Puts karts and drivers together from their parts, and brings them to life.
 mod hover;
 pub use hover::trail as hover_trail;
-use crate::{kart::*, materials::*, models::Pack, race::*, racers::*, track::*, util::*};
+use crate::{kart::*, manner::*, materials::*, models::Pack, race::*, racers::*, track::*, util::*};
 use bevy::{light::NotShadowCaster, mesh::MeshTag, platform::collections::HashMap, prelude::*};
 use std::f32::consts::{PI, TAU};
 
@@ -162,6 +162,8 @@ pub struct KartVis {
     is_far: bool,
     is_ghost: bool,
     age: f32,
+    /// Seconds since they finished.
+    done: f32,
     blink: f32,
     roll: f32,
     bank: f32,
@@ -186,6 +188,9 @@ pub struct KartVis {
     grip: [Vec3; 2],
     /// How high the fist was last frame.
     fist: f32,
+    /// How far out of the seat, and how frightened.
+    hop: f32,
+    fright: f32,
     /// How much each arm has grown, and its upper half stretched.
     grown: [Vec2; 2],
 }
@@ -337,6 +342,7 @@ pub fn dress(c: &mut Commands, art: &KartArt, kit: &Kit, mats: &mut Assets<Model
         is_far: false,
         is_ghost: false,
         age: 0.,
+        done: 0.,
         blink: 1. + k.slot as f32 * 0.37,
         roll: 0.,
         bank: 0.,
@@ -356,6 +362,8 @@ pub fn dress(c: &mut Commands, art: &KartArt, kit: &Kit, mats: &mut Assets<Model
         floppy: default(),
         grip: [WHEEL; 2],
         fist: 0.,
+        hop: 0.,
+        fright: 0.,
         grown: [Vec2::ONE; 2],
     });
 }
@@ -583,6 +591,19 @@ pub fn animate(
         }
         v.fist = fist_up;
         let lost = k.finish.is_some() && !won;
+        let man = &MANNERS[k.racer];
+        v.done = if k.finish.is_some() { v.done + dt } else { 0. };
+        // Everyone celebrates, sulks and says hello in their own way
+        let hello = menu && (0.3..2.7).contains(&v.age);
+        let act = if won {
+            Some(party(man, v.done))
+        } else if hello {
+            Some(party(man, v.age - 0.3))
+        } else if lost {
+            Some(sulk(man, v.done))
+        } else {
+            None
+        };
         // Glance at whoever is alongside
         let mut glance = 0.;
         for p in &everyone {
@@ -596,30 +617,35 @@ pub fn animate(
         } else if menu {
             0.35 * (now * 0.7).sin() * smooth(1.2, 2.2, v.age)
         } else {
-            -k.steer * 0.45 - v.slide * 0.9 + glance * (1. - k.steer.abs()) * ((now * 0.8 + k.slot as f32).sin() > 0.) as i32 as f32
+            -k.steer * 0.45 - v.slide * 0.9 + glance * (1. - k.steer.abs()) * ((now * 0.8 + k.slot as f32).sin() > 1. - man.nosy) as i32 as f32
         };
         let look = if greet { 0.7 * (k.lat.signum()) + 0.2 * (now * 1.3).sin() } else { look };
-        v.look = damp(v.look, look, 8., dt);
+        let look = act.map_or(look, |a| a.head.x);
+        // Cog's head comes round with a snap
+        v.look = damp(v.look, look, if act.is_some() { 14. } else { 8. }, dt);
         // The whole driver leans: into bends, back under power, forwards for speed and braking
-        let sway = if won { 0.16 * (now * 7. + k.slot as f32).sin() } else if menu { 0.03 * (now * 1.1).sin() } else { 0. };
-        let side = -k.steer * 0.13 - k.drift_dir * 0.13 * tight + sway - v.rock.x * 0.8 + 0.2 * fist_up;
-        let fore = (felt.z * 0.005).clamp(-0.16, 0.2) - if k.boosting() { -0.1 } else { 0. } - 0.2 * ready - if k.input.brake > 0.5 && k.speed > 5. { 0.12 } else { 0. } - if lost { 0.2 } else { 0. } - if k.glide { k.lift * -0.14 } else { 0. };
+        let sway = if let Some(a) = act { a.lean.x } else if menu { 0.03 * (now * 1.1).sin() } else { 0. };
+        let side = (-k.steer * 0.13 - k.drift_dir * 0.13 * tight) * man.lean + sway - v.rock.x * 0.8 + 0.2 * fist_up;
+        let fore = (felt.z * 0.005).clamp(-0.16, 0.2) - if k.boosting() { -0.1 } else { 0. } - 0.2 * ready - if k.input.brake > 0.5 && k.speed > 5. { 0.12 } else { 0. } + act.map_or(0., |a| a.lean.y) - if k.glide { k.lift * -0.14 } else { 0. };
         v.lean = v.lean.lerp(Vec2::new(side, fore), 1. - (-9. * dt).exp());
         let twist = if k.input.look_back && !menu { 0.55 } else { v.look * 0.12 };
         let bend = Quat::from_rotation_z(v.lean.x) * Quat::from_rotation_x(v.lean.y) * Quat::from_rotation_y(twist);
-        let follow = |p: Vec3| HIP + bend * (p - HIP) + Vec3::Y * 0.06 * fist_up;
+        v.hop = damp(v.hop, act.map_or(0., |a| a.hop), 25., dt);
+        let hop = v.hop;
+        let follow = |p: Vec3| HIP + bend * (p - HIP) + Vec3::Y * (0.06 * fist_up + hop);
         if let Ok((mut tr, ..)) = parts.get_mut(v.torso) {
             // It turns about the hip, wherever its own origin is
             tr.rotation = bend;
             tr.translation = follow(v.seat);
         }
-        let nod = v.pitch * -0.7 + (felt.z * 0.004).clamp(-0.18, 0.18) + if lost { -0.35 } else { 0. } + if won { 0.12 * (now * 9.).sin() } else { 0.22 * fist_up } - if ready > 0. { 0.04 * ready * (now * 23.).sin() } else { 0. };
+        let nod = v.pitch * -0.7 + (felt.z * 0.004).clamp(-0.18, 0.18) + act.map_or(0.22 * fist_up, |a| a.head.y) - if ready > 0. { 0.04 * ready * (now * 23.).sin() } else { 0. };
         let dizzy = if k.spin_t > 0. { 0.35 } else { 0. };
         if let Ok((mut h, ..)) = parts.get_mut(v.head) {
-            let r = Quat::from_rotation_y(v.look)
-                * Quat::from_rotation_z(k.steer * -0.14 + 0.12 * fist_up + dizzy * (now * 14.).sin())
+            let whirl = if k.spin_t > 0. && man.daze == Daze::Whirl { now * 15. } else { 0. };
+            let r = Quat::from_rotation_y(v.look + whirl)
+                * Quat::from_rotation_z(k.steer * -0.14 + 0.12 * fist_up + act.map_or(0., |a| a.head.z) + dizzy * (now * 14.).sin())
                 * Quat::from_rotation_x(nod + dizzy * (now * 11.).cos());
-            h.rotation = h.rotation.slerp(r, (dt * 12.).min(1.));
+            h.rotation = h.rotation.slerp(r, (dt * if whirl != 0. { 40. } else { 12. }).min(1.));
             // A little breathing room in the neck
             h.translation = follow(HEAD) + Vec3::Y * (0.008 * (now * 2.6 + k.slot as f32).sin() - v.heave.x * 0.6 + bounce * 0.18);
         }
@@ -627,29 +653,36 @@ pub fn animate(
         if v.blink < -0.13 {
             v.blink = 1.4 + 3.1 * hash2(k.slot as i32, (now * 60.) as i32);
         }
-        let shut = v.blink < 0. || k.ev.hit || (k.spin_t > 0. && k.spin_t < 0.9);
+        let shut = v.blink < 0. || k.ev.hit || (k.spin_t > 0. && k.spin_t < 0.9 && man.daze != Daze::Eyes) || (lost && man.sulk == Sulk::Stall && v.done > 2.3);
         if let Some(Ok((_, mut vis, ..))) = v.lids.map(|e| parts.get_mut(e)) {
             put(&mut vis, if shut { Visibility::Inherited } else { Visibility::Hidden });
         }
 
         // --- Face ---
-        let waving = menu && (0.3..2.3).contains(&v.age);
-        let alarmed = k.spin_t > 0. || k.respawn_t > 0. || k.slow_t > 2.8 || (!k.grounded && !k.glide && k.vy < -11.);
-        let glad = won || waving || greet || gloat || k.boosting() || k.glide || k.trick_spin > 0. || k.throw_t < 0.7 || k.chain > 1;
+        let alarmed = k.spin_t > 0. || k.respawn_t > 0. || k.slow_t > 1.8 || (!k.grounded && !k.glide && k.vy < -11.);
+        let glad = won || hello || greet || gloat || k.boosting() || k.glide || k.trick_spin > 0. || k.throw_t < 0.7 || k.chain > 1;
         let mood = if alarmed { 2 } else if glad && !lost { 1 } else { 0 };
         // Eyes lead the head: into the bend, at whoever is alongside, or about the room
         let look = if menu {
             Vec2::new((now * 0.6 + (now * 0.23).sin() * 3.).sin() * 0.8, (now * 0.37).sin() * 0.4)
+        } else if lost {
+            Vec2::new(0., -0.9)
         } else if k.spin_t > 0. {
             Vec2::new((now * 17.).cos(), (now * 17.).sin())
         } else {
             Vec2::new((k.steer * 0.9 - glance * 1.2).clamp(-1., 1.), if k.grounded { -0.1 } else { -0.6 })
         };
         v.gaze = v.gaze.lerp(look, 1. - (-16. * dt).exp());
-        for (e, rest) in v.iris.into_iter().flatten() {
+        for (i, (e, rest)) in v.iris.into_iter().enumerate().filter_map(|(i, e)| e.map(|e| (i, e))) {
             if let Ok((mut tr, ..)) = parts.get_mut(e) {
+                let mut gaze = v.gaze;
+                if man.daze == Daze::Eyes && (k.spin_t > 0. || i == 2) {
+                    // Each at its own pace. The spare one is never quite on the job.
+                    let p = now * if k.spin_t > 0. { [15., -21., 9.][i] } else { 0.9 } + i as f32 * 2.;
+                    gaze = Vec2::from_angle(p) * if k.spin_t > 0. { 1. } else { 0.7 };
+                }
                 tr.translation = rest;
-                tr.rotation = Quat::from_rotation_y(-v.gaze.x * 0.19) * Quat::from_rotation_x(v.gaze.y * 0.15);
+                tr.rotation = Quat::from_rotation_y(-gaze.x * 0.19) * Quat::from_rotation_x(gaze.y * 0.15);
             }
         }
         let brow = match mood {
@@ -674,6 +707,7 @@ pub fn animate(
             tr.rotation = Quat::from_rotation_x(-v.chat);
         }
 
+        v.fright = damp(v.fright, if alarmed { 1. } else { 0. }, if alarmed { 24. } else { 5. }, dt);
         // Ears and tail trail behind the motion
         let push = Vec2::new(felt.z * 0.9 + felt.y * 0.5 - k.speed * 0.55, -felt.x * 0.7) * 0.5;
         v.floppy[0].step(push, 130., dt);
@@ -687,7 +721,14 @@ pub fn animate(
             if let Some(Ok((mut e, ..))) = e.map(|e| parts.get_mut(e)) {
                 let f = v.floppy[0].a;
                 let perk = if menu { 0.1 * (now * 1.7 + i as f32 * 2.).sin().max(0.) } else { 0. };
-                e.rotation = Quat::from_euler(EulerRot::XYZ, -f.x + perk, 0., f.y + if i == 0 { 0.05 } else { -0.05 });
+                let s = if i == 0 { 1. } else { -1. };
+                // Pinned back in a fright and drooping in defeat, or standing right out
+                let (back, wide) = match man.daze {
+                    Daze::Flare => (0., v.fright * (0.42 + 0.16 * (now * 34.).sin())),
+                    _ => (v.fright * 0.75, v.fright * 0.2),
+                };
+                let droop = if lost { 0.45 } else { 0. };
+                e.rotation = Quat::from_euler(EulerRot::XYZ, -f.x + perk + back + droop, 0., f.y + s * (0.05 + wide + droop * 0.5));
             }
         }
         if let Some(Ok((mut e, ..))) = v.tail.map(|e| parts.get_mut(e)) {
@@ -708,19 +749,11 @@ pub fn animate(
             let wave = |r: f32, k: f32| Vec3::new(s * (0.36 + 0.07 * (now * r + k).sin()), 1.20 + 0.05 * (now * r * 0.5).cos(), -0.05);
             // Arms grow for a gesture that has to read from the chase camera
             let (mut big, mut reach) = (1., 1.);
-            // A fist punched at the sky, `t` seconds in
-            let punch = |t: f32| Vec3::new(s * 0.27, 1.02 + 0.26 * (t * 11.).sin().abs(), -0.12);
-            if won {
-                // Everyone has their own way to celebrate
-                match k.racer % 3 {
-                    0 => hand = wave(11., i as f32 * 1.3),
-                    1 => hand = punch(now + i as f32 * 0.143),
-                    _ => hand = Vec3::new(s * (0.2 + 0.18 * (now * 8.).sin().abs()), 1.24, -0.1),
+            if let Some(a) = act {
+                (hand, elbow) = (a.hand[i], a.elbow[i]);
+                if !lost {
+                    (big, reach) = (1.18, 1.3);
                 }
-                elbow = Vec3::new(s, 0.2, 0.3);
-            } else if lost {
-                // Slumped over the wheel
-                hand = Vec3::new(s * 0.12, 0.8, -0.18);
             } else if k.spin_t > 0. {
                 hand = Vec3::new(s * 0.45, 1.05 + 0.14 * (now * 23. + s).sin(), -0.1 + 0.12 * (now * 19. + s).cos());
             } else if k.trick_spin > 0. {
@@ -752,9 +785,6 @@ pub fn animate(
                 // An arm over the seat
                 hand = Vec3::new(-0.3, 0.9, 0.42);
                 elbow = Vec3::new(-1., 0.2, 0.);
-            } else if i == 1 && menu && (0.35..2.1).contains(&v.age) {
-                hand = wave(13., 0.);
-                elbow = Vec3::new(1., -0.3, 0.2);
             }
             v.grip[i] = v.grip[i].lerp(hand, 1. - (-if big > 1. { 45. } else { 22. } * dt).exp());
             v.grown[i] = v.grown[i].lerp(Vec2::new(big, reach), 1. - (-40. * dt).exp());

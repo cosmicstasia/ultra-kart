@@ -9,6 +9,7 @@ mod items;
 mod kart;
 mod land;
 mod look;
+mod manner;
 mod materials;
 mod models;
 mod pad;
@@ -21,6 +22,8 @@ mod shots;
 mod track;
 mod tracks;
 mod ui;
+#[cfg(test)]
+mod tune;
 mod util;
 mod view;
 mod visual;

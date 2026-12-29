@@ -1,5 +1,5 @@
 //! Race flow: settings, starting grid, ranking and finishing.
-use crate::{ai, audio::*, fx, items::*, kart::*, materials::*, pad::*, racers::*, track::*, tracks::CUPS, util::*, view::Rigs, visual, world};
+use crate::{ai, audio::*, fx, items::*, kart::*, manner::*, materials::*, pad::*, racers::*, track::*, tracks::CUPS, util::*, view::Rigs, visual, world};
 use bevy::{
     input::gamepad::{GamepadRumbleIntensity, GamepadRumbleRequest},
     prelude::*,
@@ -48,6 +48,8 @@ pub struct Settings {
     /// Button names: 0 follows the device in use.
     pub labels: usize,
     pub rumble: bool,
+    /// Whether racers make themselves heard.
+    pub voices: bool,
     pub fps: bool,
     /// Best average lap of each track in each class.
     pub best: [[f32; CLASS.len()]; TRACKS.len()],
@@ -56,9 +58,9 @@ pub struct Settings {
 pub const CLASS: [(&str, f32); 4] = [("50cc", 0.8), ("100cc", 0.9), ("150cc", 1.), ("200cc", 1.22)];
 /// What everyone raced in before there were classes.
 const OLD_CLASS: usize = 2;
-pub const DIFFICULTY: [(&str, f32); 3] = [("Chill", 0.905), ("Spicy", 0.965), ("Ultra", 1.01)];
+pub const DIFFICULTY: [(&str, f32); 3] = [("Chill", 0.935), ("Spicy", 0.965), ("Ultra", 0.985)];
 /// How sharp the rivals are at each difficulty.
-const WITS: [f32; 3] = [0.15, 0.6, 1.];
+pub const WITS: [f32; 3] = [0.15, 0.6, 1.];
 pub const QUALITY: [&str; 4] = ["Battery Saver", "Steam Deck", "High", "Ray Traced"];
 pub const FIELD: usize = 8;
 
@@ -80,6 +82,7 @@ impl Default for Settings {
             music: 7,
             labels: 0,
             rumble: true,
+            voices: true,
             fps: false,
             best: default(),
         }
@@ -163,6 +166,7 @@ impl Settings {
                 "music" => s.music = i.min(10),
                 "labels" => s.labels = i.min(STYLES.len() - 1),
                 "rumble" => s.rumble = i > 0,
+                "voices" => s.voices = i > 0,
                 "fps" => s.fps = i > 0,
                 _ => {}
             }
@@ -171,8 +175,8 @@ impl Settings {
     }
     fn text(&self) -> String {
         let mut o = format!(
-            "racer={}\nracer2={}\nracer3={}\nracer4={}\nassist={}\nstacked={}\ntrack={}\ndifficulty={}\nclass={}\nlaps={}\nquality={}\nres={}\nmusic={}\nlabels={}\nrumble={}\nfps={}\n",
-            RACERS[self.racers[0]].id, RACERS[self.racers[1]].id, RACERS[self.racers[2]].id, RACERS[self.racers[3]].id, self.assist as u8, self.stacked as u8, self.track, self.difficulty, self.class, self.laps, self.quality, self.res, self.music, self.labels, self.rumble as u8, self.fps as u8
+            "racer={}\nracer2={}\nracer3={}\nracer4={}\nassist={}\nstacked={}\ntrack={}\ndifficulty={}\nclass={}\nlaps={}\nquality={}\nres={}\nmusic={}\nlabels={}\nrumble={}\nvoices={}\nfps={}\n",
+            RACERS[self.racers[0]].id, RACERS[self.racers[1]].id, RACERS[self.racers[2]].id, RACERS[self.racers[3]].id, self.assist as u8, self.stacked as u8, self.track, self.difficulty, self.class, self.laps, self.quality, self.res, self.music, self.labels, self.rumble as u8, self.voices as u8, self.fps as u8
         );
         for (i, b) in self.best.iter().enumerate() {
             for (c, b) in b.iter().enumerate() {
@@ -751,6 +755,8 @@ pub fn podium(
     mut q: Query<(Entity, &mut Kart)>,
     parts: Query<Entity, (With<RacePart>, Without<Kart>)>,
     kit: Res<Kit>,
+    set: Res<Settings>,
+    mut sfx: ResMut<SfxQueue>,
 ) {
     for e in &parts {
         c.entity(e).despawn();
@@ -785,6 +791,9 @@ pub fn podium(
         n.rank = place + 1;
         n.finish = Some(0.);
         n.shield_t = 0.;
+        if place == 0 && set.voices {
+            sfx.play(Sfx::Say(k.racer, Say::Win), 0.9);
+        }
         *k = n;
         c.spawn((
             RacePart,
@@ -818,6 +827,15 @@ pub fn confetti(t: Res<Track>, time: Res<Time>, mut fx: ResMut<fx::Particles>, m
     }
 }
 
+/// What a racer last had to say.
+#[derive(Default)]
+pub struct Talk {
+    /// Seconds until they have finished saying it.
+    quiet: f32,
+    gloat: bool,
+    done: bool,
+}
+
 /// Sounds and rumble from kart events.
 pub fn feedback(
     q: Query<(&Kart, Option<&Player>)>,
@@ -830,6 +848,7 @@ pub fn feedback(
     mut fx: ResMut<fx::Particles>,
     t: Res<Track>,
     mut wet: Local<[bool; FIELD]>,
+    mut talk: Local<[Talk; FIELD]>,
 ) {
     let ears = Ears::new(q.iter().filter(|k| k.1.is_some()).map(|k| k.0.pos));
     // Several players at once should not be several times louder
@@ -838,6 +857,27 @@ pub fn feedback(
         let me = me.map(|p| p.0);
         let v = if me.is_some() { share } else { ears.volume(k.pos) * 0.6 };
         let e = &k.ev;
+        // Said once each time, and not over the top of the last thing
+        let was = &mut talk[k.slot];
+        was.quiet -= time.delta_secs();
+        let gloat = k.gloat_t > 0. && k.gloat_t < 1.;
+        let said = if k.finish.is_some() && !was.done {
+            Some((if k.rank <= 3 { Say::Win } else { Say::Lose }, 0., 3.))
+        } else if e.hit || e.fell {
+            Some((Say::Ouch, 0.4, 1.2))
+        } else if gloat && !was.gloat {
+            Some((Say::Taunt, 0.3, 1.5))
+        } else if e.trick || e.hoop || e.surge || (e.clean && k.chain >= 3) {
+            // Only now and then, or it wears thin
+            Some((Say::Glee, -7., 0.8))
+        } else {
+            None
+        };
+        (was.gloat, was.done) = (gloat, k.finish.is_some());
+        if let Some((say, over, len)) = said.filter(|s| set.voices && was.quiet <= s.1) {
+            was.quiet = len;
+            sfx.play(Sfx::Say(k.racer, say), v * if over < 0. { 0.55 } else { 0.8 });
+        }
         if v < 0.03 {
             continue;
         }
@@ -958,7 +998,7 @@ mod tests {
     use super::*;
     #[test]
     fn saves_round_trip_and_survive_nonsense() {
-        let mut s = Settings { racers: [7, 1, 2, 3], track: 4, res: 2, labels: 3, rumble: false, ..default() };
+        let mut s = Settings { racers: [7, 1, 2, 3], track: 4, res: 2, labels: 3, rumble: false, voices: false, ..default() };
         s.best[4][3] = 61.25;
         s.class = 3;
         s.trophies[1][2] = 3;

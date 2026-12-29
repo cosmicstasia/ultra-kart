@@ -177,6 +177,25 @@ Set `KERNEL` to a readable Linux kernel with serial console support if the runni
 kernel image is elsewhere. Each guest uses four vCPUs, 768 MiB, no disk and no network.
 Logs go to `target/course-vms/`.
 
+`scripts/tune-vms.sh NAME` plays 2,304 full races between the computer drivers in sixteen more
+guests, in a little over a minute. It covers every track, difficulty and speed class, and reports how close the
+finishes are, what each item is worth, how the racers and parts compare, and where karts crash.
+The races are the same every time, so `scripts/tune.py BEFORE AFTER` shows what a change did.
+Logs go to `target/tune/NAME`. The sixth driver stands in for the player, so treat win
+rates as a guide to the trend and not as a prediction for a person.
+
+### Balancing racers and parts
+
+Parts in `src/racers.rs` list what they do to acceleration, handling, weight and off-road. Top speed
+is worked out from those, so that every part costs what it gives. The exchange rate is `RATE`, and
+these measure whether it is right:
+
+    KARTS=loose scripts/tune-vms.sh a      # stats at random: what each one is worth, course by course
+    KARTS=mixed scripts/tune-vms.sh b      # parts at random: whether any is better than the rest
+    KARTS=stacked scripts/tune-vms.sh c    # parts that all pull one way: where each kind of kart wins
+
+After changing what a stat does in `src/kart.rs`, run `loose` and set `RATE` again.
+
 Run `scripts/film-courses.sh` on a Vulkan host with FFmpeg. Each 150cc race has eight
 drivers and one lap. The script saves silent 10 fps review footage, race logs and
 event stills in `target/course-films/`. Allow several GiB. The renderer advances in
@@ -191,8 +210,8 @@ the screenshot harness to capture full wheel deployment and the first Flux Link.
 ### Course review
 
 All four driving suites passed. The 4,096 solo laps across four classes and 64 extra
-tidal laps recorded no falls. The 150cc medians ranged from 42.10 to 50.07 seconds.
-The widest gap within a cup was 4.83 seconds in Root Cup.
+tidal laps recorded no falls. The 150cc medians ranged from 43.10 to 50.47 seconds.
+The widest gap within a cup was 4.70 seconds in Root Cup.
 
 The separate GPU capture reached the results screen on all 32 courses. One racer
 fell in the eight-kart Moonlit Marina race. Four follow-up races, one per class,

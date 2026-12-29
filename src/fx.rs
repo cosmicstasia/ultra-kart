@@ -52,7 +52,8 @@ impl Particles {
     }
     pub fn explode(&mut self, p: Vec3) {
         self.burst(p, 34, [5., 2.2, 0.5], 13., 0.3, 0.6);
-        self.add(P { pos: p, vel: Vec3::ZERO, size: 1.6, grow: 2.5, col: [6., 3.4, 1.2, 1.], life: 0.16, max: 0.16, drag: 0., grav: 0., add: true, streak: 0. });
+        // High enough that the road does not slice through the flash
+        self.add(P { pos: p + Vec3::Y * 1.4, vel: Vec3::ZERO, size: 1.5, grow: 1.5, col: [6., 3.4, 1.2, 1.], life: 0.16, max: 0.16, drag: 0., grav: 0., add: true, streak: 0. });
         for _ in 0..12 {
             let d = self.rng.dir() * 3.;
             self.smoke(p, d, [0.16, 0.15, 0.16], 0.6, 0.6, 0.9);
@@ -261,6 +262,13 @@ pub fn emit(time: Res<Time>, t: Res<Track>, mut fx: ResMut<Particles>, mut m: Re
             let s = if fx.rng.f() < 0.5 { -1. } else { 1. };
             let j = fx.rng.dir();
             fx.smoke(wheel(s), v * 0.3 + j + Vec3::Y * 1.6, dust, 0.4, 0.4, 0.75);
+        }
+        // A little rises off a loose road
+        let loose = t.loose[t.at(k.s)];
+        if loose > 0.5 && !k.offroad && k.grounded && k.hover < 0.3 && k.speed > 12. && chance(&mut fx, 26.) {
+            let s = if fx.rng.f() < 0.5 { -1. } else { 1. };
+            let j = fx.rng.dir();
+            fx.smoke(wheel(s), v * 0.25 + j * 0.6 + Vec3::Y * 0.8, dust, 0.34, 0.4, 0.7);
         }
         if k.boosting() {
             for s in [-1f32, 1.] {

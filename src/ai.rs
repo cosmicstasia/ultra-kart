@@ -83,7 +83,7 @@ pub fn hazards(t: &Track, k: &Kart, clock: f32, loose: &[(f32, f32)]) -> Vec<(f3
     }
     for m in &t.machines {
         let ahead = t.delta(k.s, m.s);
-        if !(-1. ..34.).contains(&ahead) || m.act == Act::Vent || m.act == Act::Spring {
+        if !(-1. ..52.).contains(&ahead) || m.act == Act::Vent || m.act == Act::Spring {
             continue;
         }
         let then = clock + ahead.max(0.) / pace;
@@ -115,7 +115,7 @@ fn cost(b: &Brain, k: &Kart, t: &Track, see: &Sight, look: f32, line: f32, span:
         // Further off, what counts is where the line ends up
         let then = (c - h.1).abs() - h.2 - 2.;
         let gap = if ahead > look * 0.6 { then } else { gap.min(then + 1.) };
-        sum += if gap < 0. { 5. - gap * 3. } else { 0.7 * (-gap * 1.6).exp() };
+        sum += if gap < 0. { 8. - gap * 3. } else { 0.7 * (-gap * 1.6).exp() };
     }
     for g in see.goodies {
         let ahead = t.delta(k.s, g.0);
@@ -157,12 +157,14 @@ pub fn drive(b: &mut Brain, k: &Kart, t: &Track, see: &Sight, dt: f32) -> Input 
     let room = f.hw - 2.;
     // Keep to one side of a split, and out of deep water
     let mut span = (-room, room);
+    let mut wet = false;
     for ahead in [look, 34., 56.] {
         // Still time to leave a side that is under water
         let lat = if t.wall(k.s).is_none() && t.flooded(k.s + ahead, see.tide) { 0. } else { k.lat };
         let (a, z) = t.dry(k.s + ahead, lat, see.tide);
         if a > -t.frame(k.s + ahead).hw || z < t.frame(k.s + ahead).hw {
             span = (span.0.max(a), span.1.min(z));
+            wet = true;
         }
     }
     let here = t.dry(k.s, k.lat, see.tide);
@@ -200,7 +202,19 @@ pub fn drive(b: &mut Brain, k: &Kart, t: &Track, see: &Sight, dt: f32) -> Input 
         }
     }
     b.want = damp(b.want, best.1, 14., dt);
-    let aim = t.point(k.s + look, b.want.clamp(span.0, span.1));
+    // Whatever stands in the way has to be cleared by the time it is reached, not some way beyond it
+    let block = if k.glide { None } else {
+        see.hazards.iter().map(|h| (t.delta(k.s, h.0), h.1, h.2 + 1.7)).filter(|h| (-1. ..46.).contains(&h.0) && (k.lat - h.1).abs() < h.2).min_by(|a, c| a.0.total_cmp(&c.0))
+    };
+    let mut short = false;
+    let mut near = look;
+    if let Some((ahead, lat, reach)) = block {
+        near = (ahead - 1.).clamp(7., look);
+        // How far across there is to go, and how far there is time for
+        let across = reach - (k.lat - lat) * (b.want - lat).signum();
+        short = ahead > 0. && across > (ahead - 3.).max(0.) * mix(0.19, 0.24, b.level) && k.speed > 15.;
+    }
+    let aim = t.point(k.s + near, b.want.clamp(span.0, span.1));
     // Steer from the direction of travel, so slides are corrected for.
     let facing = k.yaw + wrap_angle(k.travel - k.yaw) * 0.5;
     let err = wrap_angle(facing - yaw_of(aim - k.pos));
@@ -209,7 +223,10 @@ pub fn drive(b: &mut Brain, k: &Kart, t: &Track, see: &Sight, dt: f32) -> Input 
     // Long bends are worth a drift.
     let bend = (0..5).map(|n| t.frame(k.s + 4. + n as f32 * 6.).curv).sum::<f32>() / 5.;
     let after = t.frame(k.s + 14.).curv;
-    if !b.drifting && bend.abs() > mix(0.0195, 0.0175, b.level) && k.speed > 20. && k.grounded && i.steer * bend.signum() > 0.3 {
+    let slid = block.is_some_and(|h| h.0 < 40. && (b.want - k.lat) * k.drift_dir < 0.)
+        // Or into the sea
+        || wet && if k.drift_dir > 0. { k.lat > span.1 - 1.5 } else { k.drift_dir < 0. && k.lat < span.0 + 1.5 };
+    if !b.drifting && block.is_none_or(|h| h.0 > 30.) && bend.abs() > mix(0.0195, 0.0175, b.level) && k.speed > 20. && k.grounded && i.steer * bend.signum() > 0.3 {
         b.drifting = true;
         b.late = 0.;
         i.drift_pressed = true;
@@ -223,7 +240,7 @@ pub fn drive(b: &mut Brain, k: &Kart, t: &Track, see: &Sight, dt: f32) -> Input 
         let next = TIERS.iter().find(|c| **c > k.drift_charge).is_some_and(|c| c - k.drift_charge < 0.22);
         let wide = (k.lat * k.drift_dir) < -room * 0.7;
         let hold = b.late < 0.35 * b.level && !wide && k.drift_charge > 0.4 && (off.abs() > 0.28 || next);
-        if !waiting && (k.drift_dir == 0. || turned || (spent && !hold)) {
+        if !waiting && (k.drift_dir == 0. || turned || slid || (spent && !hold)) {
             b.drifting = false;
         }
     }
@@ -248,6 +265,10 @@ pub fn drive(b: &mut Brain, k: &Kart, t: &Track, see: &Sight, dt: f32) -> Input 
     if err.abs() > 0.8 && k.speed > 14. && !k.glide {
         i.gas = 0.;
         i.brake = 0.5;
+    }
+    if short && k.grounded {
+        i.gas = 0.;
+        i.brake = 0.55;
     }
     b.stuck = if k.speed.abs() < 2. && k.spin_t <= 0. && k.respawn_t <= 0. { b.stuck + dt } else { (b.stuck - dt).max(0.) };
     if b.stuck > 1.5 && k.progress > 5. {

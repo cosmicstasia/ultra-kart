@@ -274,7 +274,7 @@ pub fn drive(
             "purse" => k.coins >= 6,
             "draft" => k.draft > 0.7,
             "hit" => k.spin_t > 0. && k.spin_t < 0.9,
-            "slow" => k.slow_t > 0. && k.slow_t < 3.3,
+            "slow" => k.slow_t > 0. && k.slow_t < 2.3,
             "trail" => k.trail && k.throw_t > 0.5,
             "block" => k.ev.block,
             "glide" => k.glide && k.air > 1.5,
@@ -285,7 +285,7 @@ pub fn drive(
             "wade" => k.wade > 0.18 && k.grounded,
             "float" => k.wade > 0.9,
             "shield" => k.shield_t > 0. && k.shield_t < 8.,
-            "over" => k.over_t > 0. && k.over_t < 6.,
+            "over" => k.over_t > 0. && k.over_t < 4.5,
             "squash" => k.squash_t > 0. && k.squash_t < 1.4,
             "fell" => k.respawn_t > 0. && k.respawn_t < 0.8,
             // `m3`: coming up to the fourth machine

@@ -1,0 +1,376 @@
+//! Whole races between computer drivers, without a picture, for tuning. `scripts/tune-vms.sh` runs
+//! thousands of these in small virtual machines and `scripts/tune.py` sums them up.
+//!
+//! Everything here is seeded, so the same races can be run again after a change and compared.
+use crate::{ai, audio::SfxQueue, fx::Particles, items, items::Item, kart::*, materials::*, pad::Controls, race::*, racers::*, track::*, util::*};
+use bevy::prelude::*;
+
+const DT: f32 = 1. / 60.;
+/// How long after using an item its worth is measured.
+const LATER: usize = 60 * 8;
+
+/// What the field drives.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Garage {
+    /// Everyone in the kart they come with, as in the game.
+    Stock,
+    /// Parts picked at random, and drivers of every skill without a handicap.
+    Mixed,
+    /// The same, with stats that no parts add up to, to find what each one is worth.
+    Loose,
+    /// The same, with parts that all pull towards one stat.
+    Stacked,
+}
+
+/// The build with the most of one stat, whoever is driving.
+fn stacked(stat: usize) -> Build {
+    let mut b = Build([0; 12]);
+    for (slot, parts) in [(BODY, &BODIES[..]), (TIRES, &WHEEL_SETS[..]), (WING, &WINGS[..])] {
+        let of = |p: &Part| [p.d.speed, p.d.accel, p.d.handling, p.d.weight, p.d.offroad][stat];
+        b.0[slot] = (0..parts.len()).max_by(|x, y| of(&parts[*x]).total_cmp(&of(&parts[*y]))).unwrap() as u8;
+    }
+    b
+}
+
+pub struct Heat {
+    pub garage: Garage,
+    pub track: usize,
+    pub class: usize,
+    pub difficulty: usize,
+    /// How sharp the driver standing in for the player is, as `ai::Brain` counts it.
+    pub skill: f32,
+    pub seed: u32,
+}
+
+#[derive(Default, Clone, Copy)]
+struct Tally {
+    hits: u32,
+    /// Hits by someone's item, as opposed to by the track.
+    struck: u32,
+    falls: u32,
+    bumps: u32,
+    blocks: u32,
+    boosts: u32,
+    drafts: u32,
+    /// Seconds spent spinning, slowed, flattened or falling.
+    lost: f32,
+    /// Most hits taken in any twelve seconds.
+    pile: u32,
+    slow: f32,
+    air: f32,
+}
+
+#[derive(Resource, Default)]
+struct Blows(Vec<(usize, usize, Item)>);
+/// What everyone held before the item systems ran.
+#[derive(Resource, Default)]
+struct Hands(Vec<(usize, Option<Item>, u8)>);
+
+fn hands(mut h: ResMut<Hands>, q: Query<&Kart>) {
+    h.0.clear();
+    h.0.extend(q.iter().map(|k| (k.slot, k.item, k.item_n)));
+}
+fn used(h: Res<Hands>, mut log: ResMut<Used>, q: Query<&Kart>) {
+    // A phantom lifts things from others, which is not using them
+    let theft = q.iter().any(|k| k.ghost_t > 5.99);
+    for k in &q {
+        let Some(&(_, Some(it), n)) = h.0.iter().find(|x| x.0 == k.slot) else { continue };
+        let gone = k.item != Some(it) || k.item_n < n;
+        if gone && (!theft || k.input.item || it.trails() && !k.input.item_held) {
+            log.0.push((k.slot, it));
+        }
+    }
+}
+#[derive(Resource, Default)]
+struct Used(Vec<(usize, Item)>);
+
+fn blows(race: Res<Race>, mut b: ResMut<Blows>) {
+    b.0.extend(race.blows.iter().copied());
+}
+
+fn world(track: usize) -> World {
+    use bevy::ecs::system::RunSystemOnce;
+    let mut w = World::new();
+    // The renderer asks for this in the game
+    w.register_required_components::<Mesh3d, Visibility>();
+    w.init_resource::<Assets<Mesh>>();
+    w.init_resource::<Assets<StandardMaterial>>();
+    w.init_resource::<Assets<ModelMaterial>>();
+    w.init_resource::<Particles>();
+    w.init_resource::<SfxQueue>();
+    w.init_resource::<Time>();
+    w.init_resource::<Controls>();
+    w.init_resource::<Blows>();
+    w.init_resource::<Hands>();
+    w.init_resource::<Used>();
+    w.run_system_once(crate::materials::setup).unwrap();
+    w.run_system_once(items::setup_art).unwrap();
+    w.insert_resource(Track::new(track));
+    w.run_system_once(|mut c: Commands, art: Res<items::ItemArt>, kit: Res<Kit>, t: Res<Track>| {
+        items::spawn_boxes(&mut c, &art, &kit, &t);
+        items::spawn_coins(&mut c, &art, &kit, &t);
+    })
+    .unwrap();
+    w
+}
+
+/// Run one race to the end, printing a line for the race, each kart, and each use of an item.
+pub fn heat(h: &Heat) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+    let mut w = world(h.track);
+    let set = Settings { track: h.track, class: h.class, difficulty: h.difficulty, laps: 3, ..default() };
+    let mut rng = Rng::new(h.seed * 977 + h.track as u32 * 31 + 5);
+    // The same grid as `race::spawn_karts`: a shuffled field, with the player sixth
+    let mut order: Vec<usize> = (0..CAST).collect();
+    for i in (1..CAST).rev() {
+        order.swap(i, rng.index(i + 1));
+    }
+    order.truncate(FIELD);
+    let me = 5;
+    let mut rides = [(Build([0; 12]), RACERS[0].stats, 0.); FIELD];
+    for (slot, r) in order.iter().enumerate() {
+        let t = w.resource::<Track>();
+        let build = match h.garage {
+            Garage::Stock | Garage::Loose => RACERS[*r].build,
+            Garage::Mixed => Build::random(&mut rng),
+            // Five specialists and three karts from the crowd
+            Garage::Stacked => if slot < 5 { stacked((slot + h.seed as usize) % 5) } else { Build::random(&mut rng) },
+        };
+        let mut k = Kart::new(*r, build, t, slot);
+        if h.garage == Garage::Loose {
+            let mut any = |a: f32, b: f32| rng.range(a, b);
+            k.stats = Stats { speed: any(0.96, 1.06), accel: any(0.72, 1.32), handling: any(0.92, 1.10), weight: any(0.5, 1.9), offroad: any(0.47, 0.85) };
+        }
+        k.rush = CLASS[h.class].1;
+        let level = if h.garage != Garage::Stock { WITS[rng.index(WITS.len())] } else if slot == me { h.skill } else { WITS[h.difficulty] };
+        rides[slot] = (build, k.stats, level);
+        let brain = ai::Brain::new(h.seed * 131 + *r as u32 + slot as u32 * 9, level);
+        let mut e = w.spawn((k, brain, Transform::default(), Visibility::Inherited));
+        // Those with a player at the wheel are neither helped along nor held back
+        if slot == me || h.garage != Garage::Stock {
+            e.insert(Player(0));
+        }
+    }
+    w.insert_resource(set);
+    let mut race = Race::default();
+    (race.clock, race.autopilot) = (-0.5, true);
+    race.rng = Rng::new(h.seed * 7919 + h.track as u32);
+    w.insert_resource(race);
+    w.resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f32(DT));
+
+    let mut run = Schedule::default();
+    run.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
+    run.add_systems((simulate, hands, items::fire, used, items::powers, items::shots, blows, items::tally, items::boxes, items::coins).chain());
+    let mut karts = w.query::<&Kart>();
+    let len = w.resource::<Track>().len;
+    let goal = len * 3.;
+
+    let mut tally = [Tally::default(); FIELD];
+    let mut recent: [Vec<usize>; FIELD] = default();
+    let mut uses: Vec<(usize, usize, Item, usize, f32)> = vec![];
+    let mut history: Vec<[f32; FIELD]> = vec![];
+    let mut ranks: Vec<[u8; FIELD]> = vec![];
+    let (mut leader, mut leads, mut late_leads, mut passes) = (FIELD, 0, 0, 0);
+    let mut last_ranks = [0usize; FIELD];
+    let mut spots: Vec<(char, i32)> = vec![];
+    let mut landed = [0u32; Item::ALL.len()];
+    let mut front = 0.;
+    for tick in 0.. {
+        run.run(&mut w);
+        w.resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f32(DT));
+        w.resource_mut::<Particles>().clear();
+        w.insert_resource(SfxQueue::default());
+        let clock = w.resource::<Race>().clock;
+        let hit_by = std::mem::take(&mut w.resource_mut::<Blows>().0);
+        let gone = std::mem::take(&mut w.resource_mut::<Used>().0);
+        let (mut prog, mut rank) = ([0f32; FIELD], [0u8; FIELD]);
+        let mut home = 0;
+        for k in karts.iter(&w) {
+            prog[k.slot] = k.progress;
+            rank[k.slot] = k.rank as u8;
+            front = k.progress.max(front);
+            home += k.finish.is_some() as usize;
+            if k.finish.is_some() {
+                continue;
+            }
+            let t = &mut tally[k.slot];
+            let e = k.ev;
+            t.falls += e.fell as u32;
+            t.bumps += (e.bump > 9.) as u32;
+            t.blocks += (e.block || e.shield_pop) as u32;
+            t.boosts += e.boost as u32;
+            t.drafts += e.draft as u32;
+            t.lost += (k.spin_t > 0. || k.squash_t > 0. || k.respawn_t > 0. || k.slow_t > 0.) as u8 as f32 * DT;
+            t.slow += (k.offroad && k.grounded) as u8 as f32 * DT;
+            t.air += (!k.grounded) as u8 as f32 * DT;
+            for (on, c) in [(e.hit, 'h'), (e.fell, 'f'), (e.bump > 12., 'b')] {
+                if on {
+                    spots.push((c, k.s as i32 / 10 * 10));
+                }
+            }
+            if e.hit {
+                t.hits += 1;
+                let r = &mut recent[k.slot];
+                r.push(tick);
+                t.pile = t.pile.max(r.iter().filter(|x| **x + 720 > tick).count() as u32);
+            }
+            // Places swapped for longer than a moment
+            if tick % 60 == 0 && clock > 3. {
+                passes += (last_ranks[k.slot] > k.rank) as u32;
+                last_ranks[k.slot] = k.rank;
+                if k.rank == 1 && leader != k.slot {
+                    leads += (leader < FIELD) as u32;
+                    late_leads += (leader < FIELD && k.progress > len * 2.) as u32;
+                    leader = k.slot;
+                }
+            }
+        }
+        for (by, on, it) in hit_by {
+            landed[it as usize] += 1;
+            if by != on && !matches!(it, Item::Pulse | Item::Hook) {
+                tally[on].struck += 1;
+            }
+        }
+        for (slot, it) in gone {
+            uses.push((tick, slot, it, rank[slot] as usize, clock));
+        }
+        history.push(prog);
+        ranks.push(rank);
+        if home == FIELD || clock > 420. {
+            break;
+        }
+    }
+    let end = |slot: usize| history.iter().position(|p| p[slot] >= goal).unwrap_or(history.len() - 1);
+    let mut order: Vec<_> = karts.iter(&w).map(|k| (k.rank, k.slot, k.racer, k.finish.unwrap_or(999.), k.coins)).collect();
+    order.sort_by_key(|o| o.0);
+    let t0 = order[0].3;
+    writeln!(
+        out,
+        "R {} {} {} {} {} time={t0:.2} second={:.2} fourth={:.2} last={:.2} me={} leads={leads} late={late_leads} passes={passes}",
+        h.track, h.class, h.difficulty, h.skill, h.seed, order[1].3 - t0, order[3].3 - t0, order[7].3 - t0, order.iter().find(|o| o.1 == me).unwrap().0
+    )
+    .unwrap();
+    for (rank, slot, racer, time, coins) in &order {
+        let t = tally[*slot];
+        let (b, s, level) = &rides[*slot];
+        writeln!(
+            out,
+            "K {} {} {} {} {} racer={racer} grid={} rank={rank} time={time:.2} hits={} struck={} falls={} bumps={} blocks={} boosts={} drafts={} lost={:.1} pile={} off={:.1} air={:.1} coins={coins} level={level} body={} tires={} wing={} speed={:.4} accel={:.3} handling={:.4} weight={:.3} offroad={:.3}",
+            h.track, h.class, h.difficulty, h.skill, h.seed, slot + 1, t.hits, t.struck, t.falls, t.bumps, t.blocks, t.boosts, t.drafts, t.lost, t.pile, t.slow, t.air,
+            b.0[BODY], b.0[TIRES], b.0[WING], s.speed, s.accel, s.handling, s.weight, s.offroad
+        )
+        .unwrap();
+    }
+    // Ground made up on the rest of the field, in metres
+    let gain = |tick: usize, slot: usize| {
+        let (a, b) = (&history[tick], history.get(tick + LATER)?);
+        if history[tick + LATER].iter().any(|p| *p >= goal) || end(slot) < tick + LATER {
+            return None;
+        }
+        let rest = |p: &[f32; FIELD]| (p.iter().sum::<f32>() - p[slot]) / 7.;
+        Some((b[slot] - a[slot]) - (rest(b) - rest(a)))
+    };
+    for (tick, slot, it, rank, _) in &uses {
+        if let Some(g) = gain(*tick, *slot) {
+            writeln!(out, "U {} {rank} {g:.1}", *it as usize).unwrap();
+        }
+    }
+    for tick in (300..history.len()).step_by(300) {
+        for slot in 0..FIELD {
+            if let Some(g) = gain(tick, slot) {
+                writeln!(out, "B {} {g:.1}", ranks[tick][slot]).unwrap();
+            }
+        }
+    }
+    writeln!(out, "L {}", landed.map(|n| n.to_string()).join(" ")).unwrap();
+    for (c, s) in spots {
+        writeln!(out, "S {} {c} {s}", h.track).unwrap();
+    }
+    out
+}
+
+/// The seconds a lone kart takes over two laps, for comparing parts.
+fn alone(t: &Track, racer: usize, b: Build) -> f32 {
+    let mut k = Kart::new(racer, b, t, 0);
+    let mut brain = ai::Brain::new(3, 1.);
+    let mut time = 0.;
+    while k.progress < 2. * t.len && time < 300. {
+        k.ev = default();
+        let see = ai::Sight { hazards: ai::hazards(t, &k, time, &[]), tide: -99., ..default() };
+        k.input = ai::drive(&mut brain, &k, t, &see, DT);
+        k.clock = time;
+        for _ in 0..2 {
+            k.step(t, DT / 2.);
+            k.input.drift_pressed = false;
+        }
+        k.touch_pads(t);
+        time += DT;
+    }
+    time
+}
+
+/// The heats of one sweep. Each track meets every difficulty and skill, `rounds` times over.
+fn sweep(rounds: u32, garage: Garage) -> Vec<Heat> {
+    let mut v = vec![];
+    for round in 0..rounds {
+        for track in 0..TRACKS.len() {
+            for difficulty in 0..3 {
+                for skill in WITS {
+                    // Mostly at the usual speed, with every fourth heat in another class
+                    let n = v.len() as u32;
+                    let class = if n % 4 == 3 { [0, 1, 3][(n / 4 % 3) as usize] } else { 2 };
+                    v.push(Heat { garage, track, class, difficulty, skill, seed: round * 1000 + n });
+                }
+            }
+        }
+    }
+    v
+}
+
+#[test]
+fn a_heat_finishes_and_repeats_exactly() {
+    let h = Heat { garage: Garage::Stock, track: 18, class: 2, difficulty: 1, skill: 0.6, seed: 3 };
+    let a = heat(&h);
+    assert_eq!(a, heat(&h));
+    assert!(a.lines().filter(|l| l.starts_with("U ")).count() > 10, "items go unused: {a}");
+    assert_eq!(a.lines().filter(|l| l.starts_with("K ") && !l.contains("time=999")).count(), FIELD, "{a}");
+}
+
+/// TUNE is `shard/of/rounds`, with `mixed`, `loose` or `stacked` after it for karts other than the usual, or
+/// `parts/shard/of`.
+#[test]
+#[ignore]
+fn tune() {
+    let plan = std::env::var("TUNE").unwrap_or("0/64/1".into());
+    let f: Vec<&str> = plan.split('/').collect();
+    let n = |i: usize| f[i].parse::<usize>().unwrap();
+    // The test's own name is still on this line
+    println!();
+    if f[0] == "parts" {
+        for track in (0..TRACKS.len()).filter(|t| t % n(2) == n(1)) {
+            let t = Track::new(track);
+            let plain = Build([0; 12]);
+            for (slot, count) in [(BODY, BODIES.len()), (TIRES, WHEEL_SETS.len()), (WING, WINGS.len())] {
+                for part in 0..count {
+                    let mut b = plain;
+                    b.0[slot] = part as u8;
+                    println!("P {track} {slot} {part} {:.2}", alone(&t, 10, b));
+                }
+            }
+            for r in 0..CAST {
+                println!("P {track} 9 {r} {:.2}", alone(&t, r, RACERS[r].build));
+            }
+        }
+        return;
+    }
+    let garage = match f.get(3) {
+        Some(&"mixed") => Garage::Mixed,
+        Some(&"loose") => Garage::Loose,
+        Some(&"stacked") => Garage::Stacked,
+        _ => Garage::Stock,
+    };
+    for (_, h) in sweep(n(2) as u32, garage).iter().enumerate().filter(|h| h.0 % n(1) == n(0)) {
+        print!("{}", heat(h));
+    }
+}

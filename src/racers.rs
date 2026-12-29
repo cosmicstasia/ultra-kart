@@ -11,8 +11,30 @@ pub struct Stats {
     /// How much speed survives leaving the road.
     pub offroad: f32,
 }
-const fn st(speed: f32, accel: f32, handling: f32, weight: f32, offroad: f32) -> Stats {
-    Stats { speed, accel, handling, weight, offroad }
+/// What a point of each stat is worth, in percent of a race, averaged over every course. Measured by racing
+/// karts with stats at random: `KARTS=loose scripts/tune-vms.sh NAME`. Measure again after changing what a stat does.
+const RATE: Stats = Stats { speed: 45., accel: 4.4, handling: 8.1, weight: 1., offroad: 2.2 };
+/// A part, by what it adds and takes away. Top speed pays for the rest, so no part is better than another:
+/// each has courses and drivers it suits.
+const fn trade(accel: f32, handling: f32, weight: f32, offroad: f32) -> Stats {
+    let cost = RATE.accel * accel + RATE.handling * handling + RATE.weight * weight + RATE.offroad * offroad;
+    Stats { speed: -cost / RATE.speed, accel, handling, weight, offroad }
+}
+/// A racer, on the same terms.
+const fn cast(accel: f32, handling: f32, weight: f32, offroad: f32) -> Stats {
+    let d = trade(accel - 1.03, handling - 1.01, weight - 1., offroad - 0.57);
+    Stats { speed: 1. + d.speed, accel, handling, weight, offroad }
+}
+
+impl Stats {
+    /// How well the kart copes with loose ground: below 0 for slicks, up to 1.
+    pub fn tread(&self) -> f32 {
+        ((self.offroad - 0.55) / 0.4).clamp(-0.5, 1.)
+    }
+    /// How much less a heavy kart is bothered by a blow or the wind, about 1. Light ones are above it.
+    pub fn toss(&self) -> f32 {
+        1.27 - 0.27 * self.weight.min(2.5)
+    }
 }
 
 pub struct Racer {
@@ -53,50 +75,50 @@ const fn part(name: &'static str, model: &'static str, blurb: &'static str, d: S
 }
 
 pub static BODIES: [Part; 16] = [
-    part("Dart", "body.dart", "A nimble open-wheeler. Good at everything", st(0., 0., 0.01, 0., 0.)),
-    part("Brute", "body.brute", "Heavy muscle. Fast once it gets going", st(0.012, -0.09, -0.02, 0.3, 0.04)),
-    part("Comet", "body.comet", "Built for the long straights", st(0.018, -0.04, -0.025, -0.05, -0.02)),
-    part("Bubble", "body.bubble", "A cheerful roadster that leaps off the line", st(-0.012, 0.11, 0.015, -0.1, 0.)),
-    part("Hopper", "body.hopper", "A dune buggy. Roads are only a suggestion", st(-0.008, 0.03, 0., 0.05, 0.07)),
-    part("Hauler", "body.hauler", "A pickup with somewhere to put the trophies", st(0.008, -0.07, -0.015, 0.28, 0.05)),
-    part("Teapot", "body.teapot", "A classic of computer graphics. Short and stout", st(-0.004, 0.06, 0.01, 0.08, 0.)),
-    part("Mainframe", "body.mainframe", "Beige box, warm heart, loud fans", st(0.006, -0.05, 0., 0.22, 0.)),
-    part("Vintage", "body.vintage", "A grand old racer with leather straps", st(0.012, -0.03, 0.005, -0.02, 0.)),
-    part("Wedge", "body.wedge", "All corners, and quick out of them", st(0.015, -0.02, -0.01, 0.02, -0.03)),
-    part("Banana", "body.banana", "Slippery, in a good way", st(-0.006, 0.08, 0.02, -0.14, -0.01)),
-    part("Saucer", "body.saucer", "Came in peace. Stayed for the racing", st(-0.004, 0.04, 0.03, -0.12, 0.01)),
-    part("Tub", "body.tub", "Good clean fun", st(-0.01, 0.10, 0., 0.04, 0.)),
-    part("Rocket", "body.rocket", "Pointy end first", st(0.018, -0.06, -0.02, 0., -0.02)),
-    part("Loco", "body.loco", "Gathers steam, then stops for nobody", st(0.014, -0.09, -0.025, 0.35, 0.03)),
-    part("Tractor", "body.tractor", "Goes anywhere, and in no hurry about it", st(-0.012, 0.02, -0.01, 0.25, 0.10)),
+    part("Dart", "body.dart", "A nimble open-wheeler. Good at everything", trade(0., 0., 0., 0.)),
+    part("Brute", "body.brute", "Heavy muscle. Fast once it gets going", trade(-0.15, -0.02, 0.4, 0.02)),
+    part("Comet", "body.comet", "Built for the long straights", trade(-0.1, -0.045, -0.05, -0.03)),
+    part("Bubble", "body.bubble", "A cheerful roadster that leaps off the line", trade(0.16, 0., -0.1, 0.)),
+    part("Hopper", "body.hopper", "A dune buggy. Roads are only a suggestion", trade(0.03, 0., 0.05, 0.1)),
+    part("Hauler", "body.hauler", "A pickup with somewhere to put the trophies", trade(-0.09, -0.015, 0.45, 0.05)),
+    part("Teapot", "body.teapot", "A classic of computer graphics. Short and stout", trade(0.07, 0.01, 0.12, 0.)),
+    part("Mainframe", "body.mainframe", "Beige box, warm heart, loud fans", trade(-0.08, 0.02, 0.3, 0.)),
+    part("Vintage", "body.vintage", "A grand old racer with leather straps", trade(-0.08, 0.02, -0.04, 0.)),
+    part("Wedge", "body.wedge", "All corners, and quick out of them", trade(0.04, 0.045, 0., -0.04)),
+    part("Banana", "body.banana", "Slippery, in a good way", trade(0.05, 0.05, -0.2, -0.01)),
+    part("Saucer", "body.saucer", "Came in peace. Stayed for the racing", trade(-0.02, 0.07, -0.15, 0.01)),
+    part("Tub", "body.tub", "Good clean fun", trade(0.11, -0.02, 0.06, 0.02)),
+    part("Rocket", "body.rocket", "Pointy end first", trade(-0.17, 0., 0., -0.03)),
+    part("Loco", "body.loco", "Gathers steam, then stops for nobody", trade(-0.16, -0.035, 0.55, 0.03)),
+    part("Tractor", "body.tractor", "Goes anywhere, and in no hurry about it", trade(0.04, -0.03, 0.25, 0.13)),
 ];
 pub static WHEEL_SETS: [Part; 12] = [
-    part("Street", "wheel.street", "Dependable grip on asphalt", st(0., 0., 0., 0., 0.)),
-    part("Mudder", "wheel.mudder", "Chunky tread that shrugs off sand and snow", st(-0.012, 0.04, -0.01, 0.1, 0.16)),
-    part("Turbine", "wheel.turbine", "Slippery rims for more top speed", st(0.012, -0.05, -0.01, 0., -0.03)),
-    part("Halo", "wheel.halo", "Feather-light, and quick to turn", st(-0.006, 0.03, 0.03, -0.12, -0.02)),
-    part("Whitewall", "wheel.whitewall", "For cruising the boulevard, briskly", st(0.004, 0., -0.004, 0.06, 0.)),
-    part("Wire", "wheel.wire", "Laced spokes that weigh next to nothing", st(0.003, 0.02, 0.008, -0.10, -0.01)),
-    part("Cog", "wheel.cog", "Machined from one very large gear", st(0.006, -0.03, 0., 0.12, 0.02)),
-    part("Doughnut", "wheel.donut", "Please do not eat the tires", st(-0.008, 0.05, 0.004, 0.02, 0.03)),
-    part("Slick", "wheel.slick", "No tread, no grip off the road, no regrets", st(0.008, 0.02, 0.012, 0., -0.08)),
-    part("Disc", "wheel.disc", "Digitally remastered", st(0.008, -0.01, 0., -0.06, -0.03)),
-    part("Daisy", "wheel.daisy", "Flower power", st(-0.004, 0.03, 0.01, -0.04, 0.02)),
-    part("Scoop", "wheel.scoop", "Paddles for the deep stuff", st(-0.014, 0.03, -0.01, 0.05, 0.18)),
+    part("Street", "wheel.street", "Dependable grip on asphalt", trade(0., 0., 0., 0.)),
+    part("Mudder", "wheel.mudder", "Chunky tread that shrugs off sand and snow", trade(0., -0.01, 0.1, 0.16)),
+    part("Turbine", "wheel.turbine", "Slippery rims for more top speed", trade(-0.08, -0.02, 0., -0.03)),
+    part("Halo", "wheel.halo", "Feather-light, and quick to turn", trade(0.02, 0.05, -0.12, -0.02)),
+    part("Whitewall", "wheel.whitewall", "For cruising the boulevard, briskly", trade(-0.02, -0.01, 0.1, 0.)),
+    part("Wire", "wheel.wire", "Laced spokes that weigh next to nothing", trade(0.02, 0.02, -0.12, -0.01)),
+    part("Cog", "wheel.cog", "Machined from one very large gear", trade(-0.07, 0.01, 0.2, 0.02)),
+    part("Doughnut", "wheel.donut", "Please do not eat the tires", trade(0.09, 0., 0.02, 0.03)),
+    part("Slick", "wheel.slick", "No tread, no grip off the road, no regrets", trade(-0.02, 0.02, 0., -0.12)),
+    part("Disc", "wheel.disc", "Digitally remastered", trade(-0.03, -0.015, -0.06, -0.04)),
+    part("Daisy", "wheel.daisy", "Flower power", trade(0.04, 0.02, -0.04, 0.04)),
+    part("Scoop", "wheel.scoop", "Paddles for the deep stuff", trade(0.05, -0.02, 0.05, 0.18)),
 ];
 pub static WINGS: [Part; 12] = [
-    part("None", "", "Nothing to hold you back", st(0.002, 0.02, -0.004, -0.04, 0.)),
-    part("Blade", "wing.blade", "Holds the corners", st(-0.003, 0., 0.018, 0., 0.)),
-    part("Fins", "wing.fins", "Cuts through the air", st(0.007, -0.02, 0., 0., 0.)),
-    part("Jet Pod", "wing.jet", "Extra shove out of bends", st(0., 0.05, -0.01, 0.05, 0.)),
-    part("Lucky Duck", "wing.duck", "Quack", st(0., 0.02, 0.006, -0.03, 0.02)),
-    part("GT", "wing.gt", "One tall plank on swan necks", st(-0.005, 0.01, 0.022, 0.02, 0.)),
-    part("Biplane", "wing.biplane", "Twice the wing, half the sense", st(-0.004, 0.03, 0.01, 0., 0.)),
-    part("Propeller", "wing.prop", "Contact!", st(0.004, 0.03, -0.008, 0.02, 0.)),
-    part("Boombox", "wing.boombox", "Louder is faster", st(0.003, 0.01, 0., 0.10, 0.)),
-    part("Bat", "wing.bat", "Only comes out at night, and on Sundays", st(0.005, -0.01, 0.004, -0.02, 0.)),
-    part("Surfboard", "wing.surf", "For after the race", st(0., 0.01, 0.002, 0.02, 0.02)),
-    part("Dish", "wing.dish", "Five hundred channels, all of them racing", st(-0.002, 0.03, 0.004, 0., 0.01)),
+    part("None", "", "Nothing to hold you back", trade(0.03, -0.01, -0.06, 0.)),
+    part("Blade", "wing.blade", "Holds the corners", trade(-0.02, 0.035, 0., 0.)),
+    part("Fins", "wing.fins", "Cuts through the air", trade(-0.05, -0.01, 0., -0.01)),
+    part("Jet Pod", "wing.jet", "Extra shove out of bends", trade(0.09, -0.015, 0.05, 0.)),
+    part("Lucky Duck", "wing.duck", "Quack", trade(0.02, 0.01, -0.04, 0.03)),
+    part("GT", "wing.gt", "One tall plank on swan necks", trade(0., 0.045, 0.05, -0.01)),
+    part("Biplane", "wing.biplane", "Twice the wing, half the sense", trade(0.045, 0.025, -0.03, 0.)),
+    part("Propeller", "wing.prop", "Contact!", trade(0.04, -0.035, 0., 0.)),
+    part("Boombox", "wing.boombox", "Louder is faster", trade(0., -0.01, 0.22, 0.)),
+    part("Bat", "wing.bat", "Only comes out at night, and on Sundays", trade(-0.045, 0.015, -0.04, 0.)),
+    part("Surfboard", "wing.surf", "For after the race", trade(0., 0., 0.02, 0.05)),
+    part("Dish", "wing.dish", "Five hundred channels, all of them racing", trade(0.05, 0., 0., 0.02)),
 ];
 /// Gliders all fly the same, so nobody has to give up a favourite.
 pub const GLIDERS: [(&str, &str, &str); 5] = [
@@ -228,22 +250,22 @@ const fn r(id: &'static str, name: &'static str, blurb: &'static str, stats: Sta
 }
 pub const CAST: usize = 16;
 pub static RACERS: [Racer; CAST] = [
-    r("ferris", "Ferris", "Fast, fearless and memory safe", st(1.005, 1.0, 1.02, 1.05, 0.57), [0, 2, 1, 0, 2, 42, 0, 9, 14, 0, 0, 1]),
-    r("tux", "Tux", "Runs on fish and uptime", st(0.995, 1.06, 1.0, 1.05, 0.58), [7, 9, 8, 4, 9, 91, 18, 16, 7, 0, 0, 4]),
-    r("gopher", "Gopher", "Never panics, only recovers", st(0.985, 1.14, 1.03, 0.82, 0.58), [3, 10, 4, 1, 8, 9, 18, 2, 11, 20, 4, 6]),
-    r("konqi", "Konqi", "Has a setting for every corner", st(1.005, 0.98, 1.03, 0.95, 0.56), [9, 2, 2, 2, 1, 33, 15, 4, 19, 16, 7, 2]),
-    r("zero", "Zero", "No hidden control flow, no hidden brakes", st(1.015, 0.96, 1.0, 1.0, 0.57), [13, 4, 0, 3, 6, 7, 0, 14, 16, 0, 1, 5]),
-    r("godette", "Godette", "Every lap is a scene", st(0.985, 1.12, 1.05, 0.75, 0.55), [2, 3, 2, 0, 4, 14, 3, 2, 8, 0, 4, 1]),
-    r("gnu", "Gnu", "Free as in freewheeling", st(1.025, 0.84, 0.96, 1.5, 0.60), [14, 0, 0, 4, 0, 83, 0, 4, 15, 16, 2, 0]),
-    r("wilber", "Wilber", "Paints the town, then laps it", st(1.0, 1.02, 1.01, 0.98, 0.57), [6, 5, 0, 1, 5, 95, 0, 3, 22, 0, 5, 6]),
-    r("duke", "Duke", "Write once, race anywhere", st(1.01, 0.95, 0.98, 1.2, 0.56), [8, 5, 0, 4, 2, 96, 0, 0, 2, 0, 0, 3]),
-    r("suzanne", "Suzanne", "Fully subdivided, never outmodelled", st(0.99, 1.1, 1.03, 0.85, 0.58), [10, 7, 4, 1, 10, 2, 0, 13, 31, 0, 0, 0]),
-    r("fennick", "Fennick", "Quick wits, quicker corners", st(1.0, 1.0, 1.0, 1.0, 0.56), [4, 1, 3, 2, 3, 64, 0, 0, 12, 17, 0, 9]),
-    r("cog", "Cog", "Built from three toasters and a dream", st(1.015, 0.92, 0.98, 1.25, 0.55), [5, 6, 8, 0, 9, 10, 0, 2, 14, 31, 9, 0]),
-    r("zib", "Zib", "Three eyes on the prize", st(0.98, 1.16, 1.05, 0.75, 0.55), [11, 3, 11, 3, 11, 51, 19, 6, 18, 0, 10, 12]),
-    r("lottie", "Lottie", "Regrows her confidence after every crash", st(0.985, 1.14, 1.02, 0.8, 0.58), [12, 10, 4, 1, 8, 20, 21, 8, 20, 0, 4, 14]),
-    r("finley", "Finley", "Smells victory from a mile away", st(1.02, 0.93, 0.99, 1.1, 0.53), [1, 8, 10, 3, 1, 77, 18, 10, 19, 0, 1, 17]),
-    r("trixie", "Trixie", "Three horns, zero brakes", st(1.01, 0.9, 0.97, 1.4, 0.60), [15, 11, 0, 4, 7, 66, 0, 11, 22, 23, 0, 8]),
+    r("ferris", "Ferris", "Fast, fearless and memory safe", cast(1., 1.02, 1.05, 0.57), [0, 2, 1, 0, 2, 42, 0, 9, 14, 0, 0, 1]),
+    r("tux", "Tux", "Runs on fish and uptime", cast(1.06, 1., 1.05, 0.58), [7, 9, 8, 4, 9, 91, 18, 16, 7, 0, 0, 4]),
+    r("gopher", "Gopher", "Never panics, only recovers", cast(1.14, 1.03, 0.82, 0.58), [3, 10, 4, 1, 8, 9, 18, 2, 11, 20, 4, 6]),
+    r("konqi", "Konqi", "Has a setting for every corner", cast(0.98, 1.02, 0.95, 0.56), [9, 2, 2, 2, 1, 33, 15, 4, 19, 16, 7, 2]),
+    r("zero", "Zero", "No hidden control flow, no hidden brakes", cast(0.96, 1., 1., 0.57), [13, 4, 0, 3, 6, 7, 0, 14, 16, 0, 1, 5]),
+    r("godette", "Godette", "Every lap is a scene", cast(1.12, 1.05, 0.75, 0.55), [2, 3, 2, 0, 4, 14, 3, 2, 8, 0, 4, 1]),
+    r("gnu", "Gnu", "Free as in freewheeling", cast(0.84, 0.96, 1.5, 0.6), [14, 0, 0, 4, 0, 83, 0, 4, 15, 16, 2, 0]),
+    r("wilber", "Wilber", "Paints the town, then laps it", cast(1.02, 1.01, 0.98, 0.57), [6, 5, 0, 1, 5, 95, 0, 3, 22, 0, 5, 6]),
+    r("duke", "Duke", "Write once, race anywhere", cast(0.95, 0.98, 1.2, 0.56), [8, 5, 0, 4, 2, 96, 0, 0, 2, 0, 0, 3]),
+    r("suzanne", "Suzanne", "Fully subdivided, never outmodelled", cast(1.09, 1.04, 0.85, 0.58), [10, 7, 4, 1, 10, 2, 0, 13, 31, 0, 0, 0]),
+    r("fennick", "Fennick", "Quick wits, quicker corners", cast(1.04, 1.03, 1., 0.56), [4, 1, 3, 2, 3, 64, 0, 0, 12, 17, 0, 9]),
+    r("cog", "Cog", "Built from three toasters and a dream", cast(0.92, 0.98, 1.25, 0.55), [5, 6, 8, 0, 9, 10, 0, 2, 14, 31, 9, 0]),
+    r("zib", "Zib", "Three eyes on the prize", cast(1.11, 1.075, 0.72, 0.55), [11, 3, 11, 3, 11, 51, 19, 6, 18, 0, 10, 12]),
+    r("lottie", "Lottie", "Regrows her confidence after every crash", cast(1.17, 1., 0.8, 0.58), [12, 10, 4, 1, 8, 20, 21, 8, 20, 0, 4, 14]),
+    r("finley", "Finley", "Smells victory from a mile away", cast(0.93, 0.99, 1.1, 0.53), [1, 8, 10, 3, 1, 77, 18, 10, 19, 0, 1, 17]),
+    r("trixie", "Trixie", "Three horns, zero brakes", cast(0.96, 0.99, 1.4, 0.6), [15, 11, 0, 4, 7, 66, 0, 11, 22, 23, 0, 8]),
 ];
 /// Credit owed for the mascots: name, project, artist and licence.
 pub const CREDITS: [(&str, &str, &str); 10] = [
@@ -262,7 +284,7 @@ pub const CREDITS: [(&str, &str, &str); 10] = [
 /// How full each stat bar is, 0..1: speed, acceleration, handling, weight, off-road.
 pub fn bars(s: &Stats) -> [f32; 5] {
     let f = |a: f32, b: f32, x: f32| ((x - a) / (b - a)).clamp(0.04, 1.);
-    [f(0.95, 1.075, s.speed), f(0.68, 1.36, s.accel), f(0.89, 1.12, s.handling), f(0.45, 1.95, s.weight), f(0.45, 0.82, s.offroad)]
+    [f(0.945, 1.065, s.speed), f(0.55, 1.45, s.accel), f(0.87, 1.2, s.handling), f(0.4, 2.4, s.weight), f(0.38, 0.92, s.offroad)]
 }
 
 pub fn rgb(h: u32) -> Color {
@@ -273,6 +295,27 @@ pub fn rgb(h: u32) -> Color {
 mod tests {
     use super::*;
     #[test]
+    fn every_part_is_a_trade() {
+        let of = |d: &Stats| [d.speed, d.accel, d.handling, d.weight, d.offroad];
+        for parts in [&BODIES[..], &WHEEL_SETS[..], &WINGS[..]] {
+            for (i, a) in parts.iter().enumerate() {
+                for b in &parts[..i] {
+                    let gaps: Vec<f32> = of(&a.d).iter().zip(of(&b.d)).map(|(x, y)| x - y).collect();
+                    assert!(gaps.iter().any(|g| *g > 1e-4) && gaps.iter().any(|g| *g < -1e-4), "{} or {} is simply better", a.name, b.name);
+                }
+            }
+        }
+        // Room on every bar for whatever anyone can build
+        for r in 0..CAST {
+            for n in 0..16 * 12 * 12 {
+                let mut b = Build([0; 12]);
+                (b.0[BODY], b.0[TIRES], b.0[WING]) = ((n / 144) as u8, (n / 12 % 12) as u8, (n % 12) as u8);
+                let full = bars(&stats(r, &b)).iter().filter(|x| **x >= 1.).count();
+                assert!(full <= 1, "{} in {:?} fills {full} bars", RACERS[r].name, stats(r, &b));
+            }
+        }
+    }
+    #[test]
     fn builds_survive_saving_and_stay_balanced() {
         let mut r = Rng::new(4);
         for i in 0..4000 {
@@ -280,7 +323,7 @@ mod tests {
             let txt = b.0.map(|v| v.to_string()).join(",");
             assert_eq!(Build::parse(&txt), Some(b));
             let s = stats(i % CAST, &b);
-            assert!((0.94..1.09).contains(&s.speed) && (0.6..1.5).contains(&s.accel) && s.weight >= 0.4 && s.offroad < 0.9, "{s:?}");
+            assert!((0.94..1.07).contains(&s.speed) && (0.5..1.55).contains(&s.accel) && s.weight >= 0.4 && s.offroad < 0.97, "{s:?}");
         }
         assert_eq!(Build::parse("99,0,0,0,0,0,0"), None);
         // A save from before there were gliders to choose keeps its parts and colours

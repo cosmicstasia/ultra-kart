@@ -1,6 +1,6 @@
 //! Music, tunes and engines are synthesised at startup. Knocks, splashes, crowds and weather are
 //! public domain recordings, prepared by `art/sounds.py`.
-use crate::{kart::*, race::*, track::TRACKS, util::*};
+use crate::{kart::*, manner::*, race::*, track::TRACKS, util::*};
 use bevy::{audio::Volume, prelude::*};
 use std::{
     f32::consts::TAU,
@@ -50,6 +50,8 @@ pub enum Sfx {
     Strike,
     Bass,
     Dive,
+    /// A racer, by number, making themselves heard.
+    Say(usize, Say),
 }
 const ALL: [Sfx; 39] = {
     use Sfx::*;
@@ -197,6 +199,7 @@ fn synth(s: Sfx) -> Vec<f32> {
     let mut lp = 0.;
     let mut ph = 0.;
     match s {
+        Sfx::Say(r, say) => speak(r, say, SR),
         Sfx::Beep => tone(0.25, |t, _| (sq(t * 440.) * 0.18 + sin(t * 440.) * 0.3) * (-t * 7.).exp()),
         Sfx::Go => tone(0.8, |t, _| (sq(t * 880.) * 0.14 + sin(t * 880.) * 0.3 + sin(t * 1318.5) * 0.18) * (-t * 3.5).exp()),
         Sfx::Boost => tone(0.7, |t, r| {
@@ -910,6 +913,8 @@ fn song(i: usize) -> &'static Tune {
 pub struct Bank {
     /// One or more versions of each.
     sfx: Vec<Vec<Handle<AudioSource>>>,
+    /// Every racer in turn, saying everything they have to say.
+    voices: Vec<Handle<AudioSource>>,
     airs: Vec<Handle<AudioSource>>,
     air: Option<&'static [(Air, f32)]>,
     rng: Rng,
@@ -941,6 +946,7 @@ pub fn setup(mut c: Commands, mut a: ResMut<Assets<AudioSource>>) {
         if r.is_empty() { vec![wav(&synth(ALL[i]), None)] } else { r.iter().map(|b| ogg(b)).collect() }
     });
     let sfx = sfx.into_iter().map(|v| v.into_iter().map(|w| a.add(w)).collect()).collect();
+    let voices = par(MANNERS.len() * SAYS.len(), |i| wav(&synth(Sfx::Say(i / SAYS.len(), SAYS[i % SAYS.len()])), None)).into_iter().map(|w| a.add(w)).collect();
     let airs = AIRS.iter().map(|b| a.add(ogg(b))).collect();
     let mute = PlaybackSettings::LOOP.with_volume(Volume::Linear(0.));
     let (hum, skid) = (a.add(wav(&engine(), None)), a.add(wav(&skid(), None)));
@@ -951,11 +957,17 @@ pub fn setup(mut c: Commands, mut a: ResMut<Assets<AudioSource>>) {
         c.spawn((SkidLoop(p), AudioPlayer(skid.clone()), mute));
     }
     c.spawn((Crowd, AudioPlayer(a.add(ogg(CROWD))), mute));
-    c.insert_resource(Bank { sfx, airs, air: None, rng: Rng::new(5), pending: default(), asked: [false; SONGS], music: [const { None }; SONGS], playing: None });
+    c.insert_resource(Bank { sfx, voices, airs, air: None, rng: Rng::new(5), pending: default(), asked: [false; SONGS], music: [const { None }; SONGS], playing: None });
 }
 
 pub fn play(mut c: Commands, mut bank: ResMut<Bank>, mut q: ResMut<SfxQueue>) {
     for (s, v, pitch) in q.0.drain(..) {
+        if let Sfx::Say(r, say) = s {
+            let i = r * SAYS.len() + SAYS.iter().position(|x| *x == say).unwrap();
+            let pitch = pitch * bank.rng.range(0.95, 1.06);
+            c.spawn((AudioPlayer(bank.voices[i].clone()), PlaybackSettings::DESPAWN.with_volume(Volume::Linear(v * 0.6)).with_speed(pitch)));
+            continue;
+        }
         let i = ALL.iter().position(|x| *x == s).unwrap();
         let real = !recorded(s).is_empty();
         let n = bank.sfx[i].len();

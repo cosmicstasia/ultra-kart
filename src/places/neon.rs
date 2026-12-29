@@ -196,11 +196,11 @@ pub const METRO: TrackDef = TrackDef {
     blocks: &[(12.6, 0.), (4.7, 0.)],
     movers: &[(2.5, 0.8, 1.1), (10.5, 0.8, 1.2), (14.5, 0.75, 1.3), (20.55, 0.8, 1.2), (20.7, 0.8, 1.4)],
     machines: &[machine(4.4, 0., Act::Cross, 6., 0.), machine(8.5, 0., Act::Cross, 6., 0.5), machine(12.35, 0., Act::Cross, 7., 0.3), machine(6.75, 0., Act::Spring, 1., 0.)],
-    gaps: &[(16.45, 10.)],
-    bridges: &[(0.12, 0.66, 11.), (16.3, 16.85, 6.)],
+    gaps: &[(19.86, 10.)],
+    bridges: &[(0.12, 0.66, 11.), (19.78, 20.15, 6.)],
     surf: &[(6., 10., 2)],
-    boxes: &[(165., Lineup::Right), (363., Lineup::Split), (597., Lineup::Right), (776., Lineup::Sweep), (1008., Lineup::Left), (1345., Lineup::Split)],
-    pads: &[(165., -0.47), (490., 0.55), (690., -0.42), (869., 0.51), (1008., 0.46), (1320., -0.51)],
+    boxes: &[(165., Lineup::Right), (363., Lineup::Split), (597., Lineup::Right), (776., Lineup::Sweep), (1008., Lineup::Left), (1360., Lineup::Split)],
+    pads: &[(165., -0.47), (490., 0.55), (690., -0.42), (869., 0.51), (1008., 0.46), (1276., -0.51)],
     halls: &[Hall { from: 752., to: 902., shape: Room::Vault, skin: Lining::Blocks(0.9, 0.62), hull: Hull::Works, high: 12., grow: [8., 3.], dim: 0.6, cols: [0xDCE6EA, 0x2A3A5E, 0x2C3350], light: [0.8, 0.92, 1.], trims: &[Trim::Strips(0xFF4A8C), Trim::Model("vending", false, 1.)] }],
     ..BASE
 };

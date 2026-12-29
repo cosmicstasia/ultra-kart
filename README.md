@@ -112,6 +112,8 @@ will need the brakes. Each cup has a trophy to win in every class, and best laps
 **Rivals** sets how good the computer drivers are. All of them follow a racing line, drift, collect coins, use slipstreams
 and choose when to use an item. Better ones make fewer mistakes.
 
+Every racer has their own voice, celebration, sulk and way of taking a hit. **Racer voices** in **Options** turns the voices off.
+
 In **Options**, two players can have their pictures stacked or side by side, and **Drift assist** helps newer
 players hold a slide.
 
@@ -128,6 +130,16 @@ Highlight **Tires** to see the wheels deploy and inspect their illuminated tread
 All 12 designs have their own texture and trail color. [See the full set](docs/hover-tires.jpg).
 
 Each racer keeps their own kart. Bodies, tires and wings change how it drives. Everything else is for looks.
+
+No racer or part is better than another. Each gives up something for what it does well, and the course decides what that is worth:
+
+| Stat | What it does | Good on |
+|---|---|---|
+| Speed | Higher top speed | Long straights: Thunderhead, Neon Skyway, Cloudtop Citadel |
+| Accel | Back up to pace sooner, and longer boosts from drifts | Courses full of bends: Sunken City, Mainframe |
+| Handling | Tighter turns, and drifts that charge faster | Tight corners: Oasis Bazaar, Midnight Bakery |
+| Weight | Shoves others, shrugs off hits, wind and walls, and carries a boost for longer | Rough company: Motherboard, Midnight Metro |
+| Off-road | Speed on sand, snow, dirt and moss, through mud and water, and grip on ice | Harvest Hollow, Penguin Floe, Firefly Swamp, Prospector's Gulch |
 
 | Slot | Choices |
 |---|---|
@@ -152,7 +164,7 @@ face pops up on your screen.
 | Item | Effect |
 |---|---|
 | Turbo Cell, Triple Turbo | Speed burst |
-| Coin Stash | Three coins at once |
+| Coin Stash | Three coins at once, and a short burst of speed |
 | Bolt Disc | Flies straight and bounces off barriers |
 | Seeker | Chases the racer in front |
 | Crown Comet | Hunts first place, circles the target and dives. The blast can catch anyone within 5.5 meters |

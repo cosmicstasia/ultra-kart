@@ -360,6 +360,8 @@ pub struct Track {
     /// s, lateral metres, and metres above the usual line
     pub hoops: Vec<(f32, f32, f32)>,
     pub ice: Vec<bool>,
+    /// How loose the road is: 0 for asphalt, 1 for sand or snow.
+    pub loose: Vec<f32>,
     /// Depth below the deck, or 0 on solid ground.
     pub bridge: Vec<f32>,
     pub tidal: Vec<Tidal>,
@@ -713,6 +715,7 @@ impl Track {
             gap,
             hoops: hoops.iter().map(|&(f, l, y)| (f * len, l * hw[at(f)], y)).collect(),
             glides: glides.iter().map(|&(a, b)| (a * len, (b - a) * len)).collect(),
+            loose: vec![],
             ice: spans(&d.ice.iter().map(|r| (w(r.0), w(r.1))).collect::<Vec<_>>()),
             bridge: (0..n)
                 .map(|i| {
@@ -734,6 +737,17 @@ impl Track {
             rail,
             line,
         };
+        t.loose = (0..t.n).map(|i| {
+            use crate::materials::*;
+            let w = t.paving(i as f32 * t.ds, 0.);
+            let soft = |n: usize| match d.look.way[n].tex {
+                SAND | SNOW => 1.,
+                DIRT | LEAVES => 0.9,
+                MOSS | GRASS => 0.7,
+                _ => 0.,
+            };
+            w[0] * soft(0) + w[1] * soft(1) + w[2] * soft(2)
+        }).collect();
         t.build_cut();
         for &(s, lineup) in d.boxes {
             for &(ahead, lat) in lineup.slots() {

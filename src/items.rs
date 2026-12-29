@@ -439,7 +439,7 @@ pub fn fire(
                 sfx.play(Sfx::Shield, vol);
             }
             Overdrive => {
-                k.over_t = 6.5;
+                k.over_t = 5.;
                 k.ev.boost = true;
                 sfx.play(Sfx::Overdrive, vol);
             }
@@ -453,6 +453,7 @@ pub fn fire(
                 for _ in 0..3 {
                     k.collect();
                 }
+                k.boost(0.7);
                 fx.burst(k.pos + Vec3::Y * 1.3, 26, [4.4, 3., 0.5], 7., 0.16, 0.5);
             }
             Pulse => {
@@ -574,7 +575,7 @@ pub fn fire(
                     k.ev.shield_pop = true;
                 } else {
                     race.blows.push((by, k.slot, Pulse));
-                    k.slow_t = 3.6;
+                    k.slow_t = 2.6;
                     k.spoil();
                     k.boost_t = 0.;
                     k.tow = None;

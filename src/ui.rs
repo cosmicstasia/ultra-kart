@@ -1,6 +1,6 @@
 //! Menus, HUD, pause sheet and results. Laid out for 1280x800 and scaled from there.
 mod setup;
-use crate::{audio::*, items::Item, kart::*, materials::texture, pad::*, race::*, racers::*, rays::Rays, track::*, tracks::{CUPS, slot}, util::*, view::{SCENES, STEPS, region}};
+use crate::{audio::*, items::Item, kart::*, manner::Say, materials::texture, pad::*, race::*, racers::*, rays::Rays, track::*, tracks::{CUPS, slot}, util::*, view::{SCENES, STEPS, region}};
 use bevy::{
     asset::RenderAssetUsages,
     image::{CompressedImageFormats, ImageSampler, ImageType},
@@ -176,7 +176,7 @@ const TITLE: [&str; 6] = ["GRAND PRIX", "SINGLE RACE", "SPLIT SCREEN", "GARAGE",
 const PLAYER: [u32; MAX_PLAYERS] = [0xFFC21A, 0x3FC1FF, 0xFF5FA2, 0x6BE36B];
 /// Racer cards per row.
 const COLS: usize = 4;
-const OPTIONS: [&str; 9] = ["GRAPHICS", "RESOLUTION", "MUSIC", "BUTTON LABELS", "RUMBLE", "DRIFT ASSIST", "TWO-PLAYER SPLIT", "FRAME RATE", "CREDITS"];
+const OPTIONS: [&str; 10] = ["GRAPHICS", "RESOLUTION", "MUSIC", "RACER VOICES", "BUTTON LABELS", "RUMBLE", "DRIFT ASSIST", "TWO-PLAYER SPLIT", "FRAME RATE", "CREDITS"];
 const RULES: [&str; 3] = ["CLASS", "RIVALS", "LAPS"];
 const STATS: [&str; 5] = ["SPEED", "ACCEL", "HANDLING", "WEIGHT", "OFF-ROAD"];
 const MAP: f32 = 170.;
@@ -761,6 +761,9 @@ pub fn menu(
                     } else {
                         sel.ready[p] = true;
                         sfx.play(Sfx::Ready, 0.7);
+                        if set.voices {
+                            sfx.play(Sfx::Say(set.racers[p], Say::Glee), 0.8);
+                        }
                     }
                 } else if m.back {
                     if sel.ready[p] {
@@ -858,11 +861,12 @@ pub fn menu(
                     0 => set.quality = cyc(set.quality, by, QUALITY.len()),
                     1 => set.res = cyc(set.res, by, STEPS.len() + 1),
                     2 => set.music = (set.music as i32 + by).clamp(0, 10) as usize,
-                    3 => set.labels = cyc(set.labels, by, STYLES.len()),
-                    4 => set.rumble ^= true,
-                    5 => set.assist ^= true,
-                    6 => set.stacked ^= true,
-                    7 => set.fps ^= true,
+                    3 => set.voices ^= true,
+                    4 => set.labels = cyc(set.labels, by, STYLES.len()),
+                    5 => set.rumble ^= true,
+                    6 => set.assist ^= true,
+                    7 => set.stacked ^= true,
+                    8 => set.fps ^= true,
                     _ => go = Some(Page::Credits),
                 }
                 sfx.play(Sfx::Move, 0.8);
@@ -1012,11 +1016,12 @@ pub fn menu_show(
                     (_, 0) => QUALITY[set.quality].into(),
                     (_, 1) => if set.res == 0 { "Automatic".into() } else { format!("{:.0}%", STEPS[set.res - 1] * 100.) },
                     (_, 2) => if set.music == 0 { "Off".into() } else { format!("{}0%", set.music) },
-                    (_, 3) => STYLES[set.labels].into(),
-                    (_, 4) => if set.rumble { "On" } else { "Off" }.into(),
-                    (_, 5) => if set.assist { "On" } else { "Off" }.into(),
-                    (_, 6) => if set.stacked { "Stacked" } else { "Side by side" }.into(),
-                    (_, 7) => if set.fps { "Shown" } else { "Hidden" }.into(),
+                    (_, 3) => if set.voices { "On" } else { "Off" }.into(),
+                    (_, 4) => STYLES[set.labels].into(),
+                    (_, 5) => if set.rumble { "On" } else { "Off" }.into(),
+                    (_, 6) => if set.assist { "On" } else { "Off" }.into(),
+                    (_, 7) => if set.stacked { "Stacked" } else { "Side by side" }.into(),
+                    (_, 8) => if set.fps { "Shown" } else { "Hidden" }.into(),
                     _ => "Open".into(),
                 };
                 set_text(&mut s, if *i == row { format!("<  {v}  >") } else { v });
@@ -1059,8 +1064,8 @@ pub fn menu_show(
                 match row {
                     0 => ["Longest battery life: no glow, short shadows", "Made for 60 frames a second on Steam Deck", "Sharper shadows and more detail, for a gaming PC", traced][set.quality],
                     1 => if set.res == 0 { "Draws a smaller picture only when frames run late" } else { "Lower is faster" },
-                    5 => "Steers drifts along with the road, for newer players",
-                    3 => if set.labels == 0 { "Follows whatever you last touched" } else { "Always shows these button names" },
+                    6 => "Steers drifts along with the road, for newer players",
+                    4 => if set.labels == 0 { "Follows whatever you last touched" } else { "Always shows these button names" },
                     _ => "",
                 },
             ),

@@ -165,6 +165,12 @@ pub struct Kart {
 /// Charge needed for each spark colour, and the boost each one is worth.
 pub const TIERS: [f32; 3] = [0.8, 1.9, 3.2];
 const TIER_BOOST: [f32; 4] = [0., 0.75, 1.35, 2.1];
+/// How much of a difference in top speed reaches the road. Any more, and the fastest kart always wins.
+const STRETCH: f32 = 0.5;
+/// How far acceleration lengthens the boost out of a drift, which is where nimble karts earn their keep.
+const KICK: f32 = 0.6;
+/// What tread is worth on a road of sand, snow or dirt.
+const LOOSE: f32 = 0.035;
 pub const MAX_CHAIN: u8 = 5;
 
 impl Kart {
@@ -333,7 +339,7 @@ impl Kart {
                     let into = -(heading(self.travel) * self.speed + self.knock).dot(n);
                     if into > 0. {
                         self.ev.bump = self.ev.bump.max(into);
-                        self.speed *= 1. - (into / 40.).min(0.6);
+                        self.speed *= 1. - (into / 40.).min(0.6) * self.stats.toss();
                         self.knock = n * (into * 0.55).min(11.);
                         self.spoil();
                     }
@@ -375,9 +381,11 @@ impl Kart {
             self.ev.shield_pop = true;
             return false;
         }
-        self.spin_t = 1.15;
+        // Heavy karts shrug it off sooner, and hang on to more of their pace
+        let toss = self.stats.toss();
+        self.spin_t = 1.15 * toss;
         self.safe_t = 2.6;
-        self.speed *= 0.25;
+        self.speed *= 0.25 / toss;
         self.boost_t = 0.;
         self.spoil();
         self.tow = None;
@@ -460,19 +468,24 @@ impl Kart {
         }
 
         // --- Speed ---
-        let mut top = BASE_SPEED * st.speed * self.pace * (1. + 0.006 * self.coins as f32);
+        let mut top = BASE_SPEED * mix(1., st.speed, STRETCH) * self.pace * (1. + 0.006 * self.coins as f32);
         if self.offroad && !self.boosting() && self.grounded {
-            top *= st.offroad;
+            top *= st.offroad.min(0.92);
         }
         // Spray slows a kart a little, deep water a lot
         let wet = if self.over_t > 0. || !self.grounded { 0. } else { self.wade };
-        top *= 1. - 0.06 * smooth(0.05, 0.3, wet) - 0.42 * smooth(0.35, 0.95, wet);
+        // Loose ground is what chunky tires are for
+        let tread = st.tread();
+        top *= 1. - (0.06 * smooth(0.05, 0.3, wet) + 0.42 * smooth(0.35, 0.95, wet)) * (1. - 0.8 * tread);
         if self.slow_t > 0. {
             top *= 0.62;
         }
         let (carry, blow, bog) = if self.over_t > 0. { (0., 0., 1.) } else { track.zone(self.s, self.lat, self.clock) };
+        if self.grounded && !self.offroad {
+            top *= 1. + LOOSE * track.loose[track.at(self.s)] * (tread - 0.05) * (1. - self.hover.min(1.));
+        }
         if self.grounded && !self.boosting() {
-            top *= bog;
+            top *= mix(bog, 1., tread);
         }
         if self.over_t > 0. {
             top *= 1.22;
@@ -482,7 +495,7 @@ impl Kart {
             self.speed = damp(self.speed, top, 5., dt);
         }
         if self.tow.is_some() {
-            top *= 1.42;
+            top *= 1.31;
             self.speed = damp(self.speed, top, 4., dt);
         }
         self.lift = damp(self.lift, if self.glide { inp.lift } else { 0. }, 5., dt);
@@ -498,7 +511,8 @@ impl Kart {
                 self.speed = (self.speed + 19. * st.accel * gas * (1.05 - x.powf(1.6)) * dt).min(top);
             }
             if self.speed > top {
-                self.speed = damp(self.speed, top, if self.offroad || wet > 0.35 { 3. } else { 1.6 }, dt);
+                // The heavier the kart, the longer it carries what a boost gave it
+                self.speed = damp(self.speed, top, if self.offroad || wet > 0.35 { 3. } else { 1.6 * st.toss().powf(0.6) }, dt);
             }
             if inp.brake > 0.05 && gas < 0.9 {
                 if self.speed > 0.5 {
@@ -554,7 +568,7 @@ impl Kart {
             if self.speed < 9. {
                 self.spoil();
             } else if !inp.drift {
-                let mut t = TIER_BOOST[before];
+                let mut t = TIER_BOOST[before] * mix(1., st.accel, KICK);
                 let chain = self.chain;
                 self.spoil();
                 if t > 0. {
@@ -575,8 +589,8 @@ impl Kart {
                 // The harder the slide is held, the faster it charges. Running wide barely does.
                 let angle = (self.slip * self.drift_dir / 0.4).clamp(0., 1.);
                 let hold = 0.38 + 0.75 * angle + 0.3 * inward.max(0.);
-                let gain = if self.offroad { 0. } else { hold * if self.apex { 1.45 } else { 1. } };
-                self.drift_charge += dt * gain * mix(1., st.handling, 0.6) * (1. + 0.18 * self.hover);
+                let gain = if self.offroad { hold * tread.max(0.) } else { hold * if self.apex { 1.45 } else { 1. } };
+                self.drift_charge += dt * gain * mix(1., st.handling, 1.1) * (1. + 0.18 * self.hover);
                 self.ev.tier_up |= self.tier() > before;
             }
         }
@@ -602,9 +616,9 @@ impl Kart {
             (_, _, true) => 3.6,
             _ => {
                 if self.offroad {
-                    5.
+                    5. + 4. * tread
                 } else if track.ice[track.at(self.s)] && !self.boosting() {
-                    2.6
+                    2.6 + 5. * tread
                 } else {
                     11.
                 }
@@ -617,7 +631,7 @@ impl Kart {
         // --- Move ---
         self.pos += (heading(self.travel) * self.speed + self.knock) * dt;
         // Belts carry karts along, and wind pushes hardest on those in the air
-        self.pos += (road.tan * if self.grounded { carry } else { 0. } + road.right * blow * if self.grounded { 1. } else { 1.5 }) * dt;
+        self.pos += (road.tan * if self.grounded { carry } else { 0. } + road.right * blow * st.toss() * if self.grounded { 1. } else { 1.5 }) * dt;
         self.knock *= (-5. * dt).exp();
         let (s, d) = track.locate(self.pos, self.s);
         let was = self.s;
@@ -656,7 +670,7 @@ impl Kart {
                 self.ev.bump = self.ev.bump.max(into);
                 // Slide along the rail, losing pace for how squarely it was struck.
                 let along = v.dot(f.tan);
-                let loss = 1. - (into / 34.).min(0.55);
+                let loss = 1. - (into / 34.).min(0.55) * st.toss();
                 if along.abs() > 2. && self.speed > 0. {
                     let turn = wrap_angle(yaw_of(f.tan * along.signum()) - self.yaw);
                     if turn.abs() < 1.6 {
@@ -685,7 +699,7 @@ impl Kart {
                 let into = -(heading(self.travel) * self.speed + self.knock).dot(f.right) * side;
                 if into > 0. {
                     self.ev.bump = self.ev.bump.max(into);
-                    self.speed *= 1. - (into / 40.).min(0.5);
+                    self.speed *= 1. - (into / 40.).min(0.5) * st.toss();
                     let turn = wrap_angle(yaw_of(f.tan) - self.travel);
                     if turn.abs() < 1.5 {
                         self.travel += turn;
@@ -713,7 +727,7 @@ impl Kart {
                 let into = -(heading(self.travel) * self.speed + self.knock).dot(n);
                 if into > 0. {
                     self.ev.bump = self.ev.bump.max(into);
-                    self.speed *= 1. - (into / 40.).min(0.6);
+                    self.speed *= 1. - (into / 40.).min(0.6) * self.stats.toss();
                     self.knock = n * (into * 0.55).min(11.);
                     self.spoil();
                 }
@@ -740,7 +754,7 @@ impl Kart {
                     self.glide = true;
                     self.ev.wing = true;
                     // A slide held off the edge pays out now
-                    let t = TIER_BOOST[self.tier()];
+                    let t = TIER_BOOST[self.tier()] * mix(1., st.accel, KICK);
                     self.spoil();
                     if t > 0. {
                         self.boost(t);
