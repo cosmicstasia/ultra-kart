@@ -137,7 +137,7 @@ pub struct KartVis {
     head: Entity,
     lids: Option<Entity>,
     /// Left and right, with where each rests.
-    iris: [Option<(Entity, Vec3)>; 2],
+    iris: [Option<(Entity, Vec3)>; 3],
     brows: Option<Entity>,
     jaw: Option<Entity>,
     /// Calm, happy and startled.
@@ -190,7 +190,7 @@ pub struct KartVis {
     grown: [Vec2; 2],
 }
 
-const HEAD: Vec3 = Vec3::new(0., 1.0, 0.14);
+const HEAD: Vec3 = Vec3::new(0., 0.955, 0.14);
 /// Where drivers bend, and their right shoulder.
 const HIP: Vec3 = Vec3::new(0., 0.62, 0.2);
 const SHOULDER: Vec3 = Vec3::new(0.2, 0.865, 0.13);
@@ -271,7 +271,7 @@ pub fn dress(c: &mut Commands, art: &KartArt, kit: &Kit, mats: &mut Assets<Model
         art.shapes.get(&n).map(|s| s.pivot).map(|p| (put(c, &n, head, at(p), false), p))
     };
     let lids = face(c, "lids").map(|f| f.0);
-    let iris = [face(c, "iris_l"), face(c, "iris_r")];
+    let iris = [face(c, "iris_l"), face(c, "iris_r"), face(c, "iris_m")];
     let brows = face(c, "brows").map(|f| f.0);
     let jaw = face(c, "jaw").map(|f| f.0);
     let mouths = ["calm", "happy", "ow"].map(|m| face(c, m).map(|f| f.0));
@@ -285,7 +285,7 @@ pub fn dress(c: &mut Commands, art: &KartArt, kit: &Kit, mats: &mut Assets<Model
     let n = format!("{id}.tail");
     let tail = art.shapes.contains_key(&n).then(|| put(c, &n, body, at(pivot(&n)), true));
     let arms = [0, 1].map(|_| put(c, &format!("{id}.arm"), body, default(), false));
-    let hands = [0, 1].map(|_| put(c, &format!("{id}.hand"), body, default(), false));
+    let hands = ["hand_l", "hand"].map(|h| put(c, &format!("{id}.{h}"), body, default(), false));
     let axles = b.axles();
     let tires = axles.map(|(x, z, r)| put(c, b.wheels().model, chassis, Transform::from_xyz(x, r, z).with_scale(Vec3::splat(r)), true));
     let sleeve = &art.sleeves[b.0[TIRES] as usize];
@@ -648,9 +648,8 @@ pub fn animate(
         v.gaze = v.gaze.lerp(look, 1. - (-16. * dt).exp());
         for (e, rest) in v.iris.into_iter().flatten() {
             if let Ok((mut tr, ..)) = parts.get_mut(e) {
-                // Only the front of the eye shows, so sliding across it reads as turning
-                let g = v.gaze * Vec2::new(0.015, 0.012);
-                tr.translation = rest + Vec3::new(g.x, g.y, 0.004 * v.gaze.x * rest.x.signum());
+                tr.translation = rest;
+                tr.rotation = Quat::from_rotation_y(-v.gaze.x * 0.19) * Quat::from_rotation_x(v.gaze.y * 0.15);
             }
         }
         let brow = match mood {

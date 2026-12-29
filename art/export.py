@@ -22,7 +22,8 @@ LIVE = ('karts ferris tux gopher konqi zero godette gnu wilber duke suzanne fenn
 
 
 def finish(m):
-    """(rgb, roughness byte, code byte). Codes: 0-100 metal %, 110 paint, 120 trim, 130 wheel rims, 200 glow."""
+    """(rgb, roughness byte, code byte). Codes: 0-100 metal %, 110 paint, 120 trim, 130 wheel rims,
+    135 skin, 140 fur, 145 cloth, 200 glow."""
     b = next(n for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED')
     r, me, g = (b.inputs[k].default_value for k in ('Roughness', 'Metallic', 'Emission Strength'))
     col = m.diffuse_color[:3]
@@ -37,6 +38,9 @@ def finish(m):
         return (1, 1, 1), int(r * 255), 120
     if m.name.startswith('RIM'):
         return (1, 1, 1), int(r * 255), 130
+    for k, c in (('SKIN', 135), ('HAIR', 135), ('FUR', 140), ('CLOTH', 145)):
+        if m.name.startswith(k):
+            return col, int(r * 255), c
     if g > 0:
         return col, int(min(g / 12, 1) * 255), 200
     return col, int(r * 255), int(me * 100)
@@ -65,6 +69,14 @@ def pack(o, nm, ao_reach, ratio=None):
     co = np.empty(nv * 3, np.float32); me.vertices.foreach_get('co', co); co = co.reshape(-1, 3)
     lv = np.empty(nl, np.int32); me.loops.foreach_get('vertex_index', lv)
     ln = np.empty(nl * 3, np.float32); me.corner_normals.foreach_get('vector', ln); ln = ln.reshape(-1, 3)
+    # Sculpted parts bring the normals of the smooth form they were cut from
+    sn = me.attributes.get('Nrm')
+    if sn:
+        buf = np.empty(nv * 3, np.float32); sn.data.foreach_get('vector', buf); buf = buf.reshape(-1, 3)[lv]
+        k = np.linalg.norm(buf, axis=1, keepdims=True)
+        # Not where a crease has folded the far version over
+        ok = (k[:, 0] > 0.5) & (np.sum(buf * ln, 1) > 0.25)
+        ln[ok] = (buf / np.maximum(k, 1e-6))[ok]
     tl = np.empty(nt * 3, np.int32); me.loop_triangles.foreach_get('loops', tl)
     tm = np.empty(nt, np.int32); me.loop_triangles.foreach_get('material_index', tm)
     a = me.attributes.get('Col')

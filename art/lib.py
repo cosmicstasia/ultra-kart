@@ -434,6 +434,11 @@ def group(name, obs, pivot=(0, 0, 0), at=None):
         if d.color[3] < 0.02:
             d.color = (1, 1, 1, 1)
     tidy(o)
+    bm = bmesh.new(); bm.from_mesh(o.data)
+    if lone := [v for v in bm.verts if not v.link_faces]:
+        bmesh.ops.delete(bm, geom=lone, context='VERTS')
+        bm.to_mesh(o.data)
+    bm.free()
     piv = C @ V(pivot)
     o.data.transform(Matrix.Translation(-piv))
     o.location = piv if at is None else C @ V(at)

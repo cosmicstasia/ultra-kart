@@ -1319,12 +1319,18 @@ def cups():
     for name, col, top in (('kernel', 0x4FB84A, kernel), ('compiler', 0x2F7FE0, gears), ('terminal', 0x2E3A5C, screen), ('daemon', 0x8E1F3C, daemon), ('patch', 0xF07A3A, patch), ('socket', 0x159C92, socket), ('cluster', 0x6A3FD0, cluster), ('root', 0xD02848, crown)):
         G(f'cup.{name}', goblet(col) + top(), ao=0.6)
     # The winners' steps, 2.5 wide and 2.9 deep, with their number on the front
-    digits = [[(0.14, 0.2), (-0.02, 0.34), (-0.02, -0.34)], [(0.2, 0.16), (0.1, 0.33), (-0.12, 0.32), (-0.19, 0.12), (0.2, -0.34), (-0.22, -0.34)], [(0.2, 0.3), (-0.1, 0.34), (-0.19, 0.17), (0.0, 0.01), (-0.2, -0.16), (-0.08, -0.35), (0.2, -0.29)]]
+    # Strokes meet at round joints; the front is seen from -Z, so left is +X
+    arc = lambda cx, cy, r, a0, a1, n=14: [(cx + r * math.cos(math.radians(a0 + (a1 - a0) * j / n)), cy + r * math.sin(math.radians(a0 + (a1 - a0) * j / n))) for j in range(n + 1)]
+    digits = [[[(0.17, 0.20), (0.0, 0.34)], [(0.0, 0.34), (0.0, -0.34)]],
+              [arc(0, 0.14, 0.20, 10, 220) + [(0.20, -0.34)], [(0.20, -0.34), (-0.21, -0.34)]],
+              [arc(0, 0.175, 0.165, 35, 270), arc(0, -0.165, 0.175, 90, 325)]]
     for i, (high, col, rough) in enumerate(((1.5, 0xFFC42E, 0.22), (1.0, 0xD5DCE8, 0.25), (0.65, 0xD98548, 0.28))):
         m = M(f'step {i}', col, rough, 0.75)
-        k = min(1.0, high / 1.0)
+        # The number fits between the two mouldings
+        k = min(1.0, (high - 0.36) / 0.84)
+        put = lambda x, y: (x * k * 1.1, (high - 0.06) / 2 + y * k, -1.39)
         G(f'step{i}', [box((0, high / 2 - 0.05, 0), (1.18, high / 2 - 0.05, 1.38), ink, 0.05), box((0, high - 0.09, 0), (1.27, 0.09, 1.47), m, 0.05), box((0, 0.06, 0), (1.27, 0.06, 1.47), m, 0.04),
-                       tube([(x * k * 1.15, (high - 0.06) / 2 + y * k * 1.05, -1.4) for x, y in digits[i]], 0.075 * k, m, 12, 1 if i == 0 else 3)], ao=0.7)
+                       *[tube([put(*q) for q in l], 0.075 * k, m, 14, 1) for l in digits[i]], *[ell(put(*q), (0.075 * k,) * 3, m, seg=16) for l in digits[i] for q in (l[0], l[-1])]], ao=0.7)
 
 
 def trim_red(): return M('hook red', 0xE0352B, 0.35)

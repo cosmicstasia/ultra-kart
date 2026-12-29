@@ -1,209 +1,280 @@
 """Mascots of free software projects. See CREDITS.md for who drew them and their licences.
 
-Built from the same parts as the original racers, following each project's own artwork.
+Sculpted with the same tools as the original racers, following each project's own artwork.
 """
 from characters import *
 
 
-def rel(c, base):
-    """A vertex tint that turns material colour `base` into `c`."""
-    return tuple(a / max(b, 1e-3) for a, b in zip(lin(c), lin(base)))
-
-
-def oval(h, c, r, m, lift=0.0025, n=26, rows=14):
-    """A crisp-edged oval of another colour, laid on the front of h."""
-    e = lambda u: r[1] * math.sqrt(max(0, 1 - u * u))
-    vs, k = [], n + 1
+def ellipse(clay, c, r, m, lift=0.003, tilt=0.0, n=26, rows=5):
+    """A flat oval on the face, seen from the front."""
+    ct, st = math.cos(tilt), math.sin(tilt)
+    g = []
     for i in range(rows + 1):
-        for j in range(k):
-            u = math.sin(math.pi * (j / n - 0.5))
-            x, y = c[0] + r[0] * u, c[1] + e(u) * (1 - 2 * i / rows)
-            vs.append((x, y, skin_z(h, x, y, lift)))
-    return mk(vs, [(i * k + j, i * k + j + 1, (i + 1) * k + j + 1, (i + 1) * k + j) for i in range(rows) for j in range(n)], m)
+        k = max(i / rows, 0.001)
+        for j in range(n + 1):
+            x, y = r[0] * k * math.cos(TAU * j / n), r[1] * k * math.sin(TAU * j / n)
+            g.append((c[0] + x * ct - y * st, c[1] + x * st + y * ct))
+    p = front(clay, g, lift)
+    o = mk([tuple(map(float, q)) for q in p], [(i * (n + 1) + j, i * (n + 1) + j + 1, (i + 1) * (n + 1) + j + 1, (i + 1) * (n + 1) + j) for i in range(rows) for j in range(n)], m)
+    fix_open(o)
+    return o
 
 
-def seated(name, base, tone, belly=None, wide=1.0, rough=0.6, extra=None, feet=None, scarf=True, tall=1.0):
-    """An unclothed seated body. `belly` is (colour, half width) down the front."""
-    f = M(f'{name} body', base, rough)
-    b = fuse([ell((0, 0.58, 0.2), (0.225 * wide, 0.17, 0.2), f), ell((0, 0.74, 0.165), (0.225 * wide, 0.21, 0.175), f), ell((0, 0.88 * tall, 0.155), (0.185 * wide, 0.1, 0.13), f)]
-             + both(lambda s: [ell((0.175 * s * wide, 0.86, 0.15), 0.09, f), tube([(0.1 * s, 0.55, 0.12), (0.17 * s, 0.6, -0.16), (0.14 * s, 0.45, -0.42)], [0.125, 0.105, 0.08], f)]), f, 0.013, 9, 7000)
-    tint(b, lambda p, n, c: mixc((1, 1, 1), tone, 0.6 * fbm(p, 6)))
-    t = trim()
-    parts = [b]
-    if belly:
-        parts.append(oval(b, (0, 0.80), (belly[1] * wide, 0.15), M(f'{name} belly', belly[0], rough)))
-    if scarf:
-        parts += [torus((0, 0.945, 0.15), 0.135, 0.046, t, None, 30, 12, 1.0), ell((0.07, 0.925, 0.012), (0.045, 0.036, 0.03), t, None, 14),
-                  tube([(0.075, 0.915, 0.0), (0.095, 0.83, -0.035), (0.10, 0.74, -0.045)], [0.03, 0.042, 0.036], t, 12, 4, flat=0.3)]
-    fc = M(f'{name} feet', feet or base, 0.5)
-    parts += both(lambda s: [tube([(0.14 * s, 0.46, -0.40), (0.14 * s, 0.39, -0.50)], [0.075, 0.07], f), ell((0.145 * s, 0.375, -0.56), (0.085, 0.04, 0.13), fc, None, 16)])
-    return group(f'{name}.torso', parts + (extra or []), (0, 0.5, 0.2))
+def spot(clay, x, y, r, m, lift=-0.001):
+    """A small bead on the face: a nostril or a glint."""
+    p = front(clay, [(x, y)], lift)[0]
+    return ell(tuple(map(float, p)), r, m, None, 12)
 
 
-def limbs(name, base, hand=None, rough=0.6, fingers=3):
-    """Bare arms with cuffs in the kart's trim colour."""
-    f, g = M(f'{name} body', base, rough), M(f'{name} hand', hand or base, rough)
-    group(f'{name}.arm', [tube([(0, 0, 0), (0, 0.006, -0.1), (0, 0, -0.21)], [0.080, 0.068, 0.056], f, 16)], (0, 0, 0))
-    h = fuse([ell((0, 0, -0.225), (0.066, 0.056, 0.066), g, None, 16), ell((0, 0.054, -0.215), (0.027, 0.042, 0.031), g, None, 12)]
-             + [ell((0, 0.026 - 0.03 * i, -0.278), (0.058, 0.02, 0.028), g, None, 12) for i in range(fingers)], g, 0.010, 3, 520)
-    group(f'{name}.hand', [tube([(0, 0, 0), (0, 0, -0.09), (0, 0, -0.17)], [0.058, 0.055, 0.05], f, 16), torus((0, 0, -0.165), 0.056, 0.016, trim(), rot(90, 0, 0), 22, 8), h], (0, 0, 0))
+def belly(b, o, m, w, y0, y1):
+    """An oval front of another colour."""
+    c, h = (y0 + y1) / 2, (y1 - y0) / 2
+    return dye(o, on(lambda x, y, z: np.maximum((np.hypot(x / w, (y - c) / h) - 1) * w, z - 0.12)), m, b)
+
+
+def feet(m, r=(0.088, 0.044, 0.135), toes=3):
+    def one(s):
+        c = Clay().add(ball((0.145 * s, 0.375, -0.53), r)).add(limb([(0.14 * s, 0.47, -0.40), (0.14 * s, 0.39, -0.46)], [0.072, 0.06]), 0.04)
+        for k in range(toes):
+            x = (k - (toes - 1) / 2) * r[0] * 0.72
+            c.add(ball((0.145 * s + x, 0.366, -0.53 - r[2] * 0.86), (r[0] * 0.38, r[1] * 0.8, r[2] * 0.30)), 0.012)
+        return c.mesh(m, 0.010, 420)
+    return both(one)
 
 
 # ---- the mascots -----------------------------------------------------------
 
 def tux():
-    n, f = 'tux', fur('tux', 0x1B1C22, 0.32)
-    h = fuse([ell((0, 0.41, 0.02), (0.30, 0.30, 0.295), f, None, 32), ell((0, 0.27, 0.025), (0.305, 0.26, 0.29), f, None, 32), ell((0, 0.10, 0.04), (0.25, 0.14, 0.23), f, None, 28)], f, 0.013, 12, 11000)
-    # A white mask round the eyes that runs down behind the beak
-    wh = M('tux white', 0xF7F8FB, 0.4)
-    mask = [oval(h, (s * 0.098, 0.425), (0.112, 0.148), wh, 0.003 + 0.0006 * (s > 0)) for s in (-1, 1)] + [oval(h, (0, 0.30), (0.165, 0.075), wh, 0.0045)]
-    e, l = eyes(0.098, 0.43, -0.262, 0.082, 0x23232A, 14, 1.34, lid=M('tux lid', 0x2B2D36, 0.4), pupil=0.55, brow=M('tux brow', 0x0C0C10, 0.6), browtilt=-0.12)
-    bk = M('tux beak', 0xFDB515, 0.28)
-    up = fuse([ell((0, 0.292, -0.30), (0.165, 0.052, 0.15), bk, rot(6, 0, 0), 28), ell((0, 0.325, -0.285), (0.085, 0.05, 0.10), bk), ell((0, 0.287, -0.43), (0.062, 0.03, 0.055), bk)], bk, 0.011, 6, 1500)
-    tint(up, lambda p, q, c: mixc((1, 1, 1), (0.86, 0.6, 0.3), smooth(0.285, 0.25, p.y)))
-    nostril = both(lambda s: ell((0.026 * s, 0.348, -0.365), (0.008, 0.006, 0.013), M('tux nostril', 0x5A3A08, 0.7), rot(-30, 0, 0), 8))
-    dk = M('tux beak low', 0xE08A10, 0.35)
-    rig('jaw', [fuse([ell((0, 0.252, -0.285), (0.14, 0.03, 0.125), dk, None, 24), ell((0, 0.253, -0.385), (0.055, 0.02, 0.045), dk)], dk, 0.011, 5, 700),
-                ell((0, 0.268, -0.29), (0.07, 0.02, 0.08), M('tongue', 0xF0697A, 0.4), None, 14)], (0, 0.262, -0.17))
-    shine = ell((0.105, 0.655, -0.11), (0.05, 0.012, 0.075), M('tux shine', 0x6B7080, 0.2), rot(0, 20, -20), 14)
-    head(n, [h, up, shine] + mask + nostril + e, l)
-    seated(n, 0x1B1C22, (0.8, 0.85, 1.0), (0xF7F8FB, 0.165), 1.2, 0.4, feet=0xFDB515)
-    limbs(n, 0x1B1C22, rough=0.4, fingers=2)
-    group(f'{n}.tail', [tube([(0, 0, 0), (0, 0.0, 0.12), (0, 0.06, 0.2)], [0.09, 0.06, 0.006], M('tux body', 0x1B1C22, 0.4), 14, flat=0.5)], (0, 0, 0), (0, 0.56, 0.38))
+    n, f, wh, gold = 'tux', skin('tux', 0x16171D, 0.34), skin('tux white', 0xF6F7FA, 0.42), skin('tux beak', 0xFFB312, 0.30)
+    h = Clay()
+    h.add(ball((0, 0.415, 0.02), (0.285, 0.275, 0.275)))
+    h.add(ball((0, 0.235, 0.025), (0.300, 0.210, 0.280)), 0.12)
+    h.add(limb([(0, 0.12, 0.03), (0, -0.03, 0.02)], [0.235, 0.165]), 0.10)
+    h.both(lambda s: ball((0.155 * s, 0.265, -0.115), (0.125, 0.095, 0.130)), 0.08)
+    e = Eyes(0.094, 0.420, -0.158, 0.112, 9, (0.74, 1.0, 0.86), lid=0.96, mood=-0.05, thick=0.015).set(h)
+    o = h.mesh(f, 0.0076, 9500)
+    face = lambda x, y, z: np.maximum(np.minimum.reduce([(np.hypot((x - 0.098) / 0.118, (y - 0.425) / 0.168) - 1) * 0.12, (np.hypot(x / 0.235, (y - 0.255) / 0.112) - 1) * 0.11]), z + 0.05)
+    dye(o, flip(face), wh, h)
+    up = Clay().add(ball((0, 0.300, -0.315), (0.138, 0.050, 0.125), rot(5, 0, 0))).add(ball((0, 0.335, -0.300), (0.075, 0.050, 0.095)), 0.05).add(limb([(0, 0.310, -0.38), (0, 0.292, -0.455), (0, 0.268, -0.475)], [0.058, 0.036, 0.014]), 0.04)
+    up.cut(ball((0, 0.225, -0.34), (0.24, 0.055, 0.22)), 0.012)
+    up.cuts(lambda s: ball((0.030 * s, 0.358, -0.388), (0.009, 0.007, 0.016), rot(-30, 0, 0)), 0.006)
+    ub = up.mesh(gold, 0.006, 2000)
+    shade(ub, lambda x, y, z: blend((1.06, 1.05, 1.0), (0.92, 0.66, 0.42), step(0.315, 0.272, y)))
+    lo = Clay().add(ball((0, 0.253, -0.300), (0.122, 0.026, 0.112))).add(ball((0, 0.250, -0.392), (0.050, 0.018, 0.045)), 0.03)
+    lo.cut(ball((0, 0.300, -0.33), (0.105, 0.044, 0.110)), 0.008)
+    rig('jaw', [lo.mesh(skin('tux beak low', 0xE48E08, 0.35), 0.006, 900), ell((0, 0.262, -0.300), (0.064, 0.014, 0.080), M('tongue', 0xE8606F, 0.35), rot(4, 0, 0), 16)], (0, 0.262, -0.17))
+    brows(h, [(0.035, 0.585), (0.095, 0.612), (0.165, 0.590)], [0.008, 0.013, 0.004], skin('tux brow', 0x3A3E4C, 0.4), 0.005)
+    head(n, [o, ub] + e.balls(0x2B4C7A, 0.60, 0.58, 1.2, cross=0.16), e.shut(wh))
+    b = trunk(1.12, 1.05, 0.12)
+    j = b.mesh(f, 0.010, 3200)
+    belly(b, j, wh, 0.168, 0.44, 0.965)
+    group(f'{n}.torso', [j] + scarf(b, y=0.945, R=0.150) + feet(gold, (0.105, 0.036, 0.150)), (0, 0.5, 0.2))
+    # Flippers with a fold for a thumb
+    bare(n, f, 2, 1.06, fat=0.98)
+    t = Clay().add(limb([(0, 0, 0), (0, 0.01, 0.12), (0, 0.07, 0.22)], [0.10, 0.07, 0.008], 0.55, (0, 1, -0.4)), 0.02)
+    group(f'{n}.tail', [t.mesh(f, 0.009, 500)], (0, 0, 0), (0, 0.56, 0.36))
 
 
 def ferris():
-    n, f = 'ferris', fur('ferris', 0xF7510A, 0.35)
-    h = fuse([ell((0, 0.31, 0.03), (0.46, 0.245, 0.35), f, None, 32), ell((0, 0.22, -0.02), (0.42, 0.15, 0.33), f, None, 32), ell((0, 0.08, 0.04), (0.2, 0.1, 0.17), f)], f, tris=6400)
-    lo = rel(0xB23006, 0xF7510A)
-    def shell(p, q, c):
-        k = mixc((1, 1, 1), (1.05, 1.35, 1.3), smooth(0.34, 0.54, p.y) * 0.5)
-        k = mixc(k, (0.72, 0.6, 0.6), 0.55 * smooth(0.60, 0.68, fbm(p + V((2, 7, 1)), 7, 2)) * smooth(0.3, 0.4, p.y))
-        return mixc(k, lo, smooth(0.155, 0.115, p.y - 0.16 * p.x * p.x))
-    tint(h, shell)
-    sp = []
-    for z, r, m, k in ((0.03, 1.0, 13, 1.0), (0.2, 0.86, 9, 0.75)):
+    n, f = 'ferris', skin('ferris', 0xF8560E, 0.46)
+    lowc, dk = skin('ferris under', 0xFF9A55, 0.45), M('ferris line', 0x5E1604, 0.6)
+    h = Clay()
+    h.add(ball((0, 0.325, 0.02), (0.430, 0.215, 0.315)))
+    h.add(ball((0, 0.245, -0.055), (0.360, 0.150, 0.260)), 0.12)
+    h.add(limb([(0, 0.16, 0.03), (0, -0.05, 0.02)], [0.16, 0.10]), 0.12)
+    h.both(lambda s: ball((0.285 * s, 0.275, -0.09), (0.115, 0.090, 0.150)), 0.08)
+    # Two rows of spikes that grow out of the shell
+    for z, r, m, k in ((0.03, 1.0, 13, 1.0), (0.175, 0.86, 9, 0.8)):
         for i in range(m):
-            a = math.radians(4 + 172 * i / (m - 1))
-            o = V((math.cos(a) * 0.44 * r, 0.30 + math.sin(a) * 0.235 * r, z))
-            d = V((math.cos(a) * 0.75, math.sin(a), 0.12 if z > 0.1 else -0.05)).normalized()
-            sp.append(tube([o - d * 0.02, o + d * 0.05 * k, o + d * 0.1 * k], [0.062 * k, 0.038 * k, 0.004], f, 12, 3))
-    # Ferris has solid black eyes with one bright glint
-    bk, w = black(), white()
+            a = math.radians(6 + 168 * i / (m - 1))
+            o_ = V((math.cos(a) * 0.405 * r, 0.325 + math.sin(a) * 0.195 * r, z))
+            d = V((math.cos(a) * 0.80, math.sin(a), 0.16 if z > 0.1 else -0.04)).normalized()
+            l = k * (1.0 + 0.18 * (i % 2))
+            h.add(limb([o_ - d * 0.02, o_ + d * 0.055 * l, o_ + d * 0.118 * l], [0.058 * k, 0.036 * k, 0.003]), 0.022)
+    # Soft hollows under each brow give the eyes somewhere to sit
+    e = Eyes(0.135, 0.312, -0.182, 0.118, 10, (0.72, 0.92, 0.80), lid=1.0, thick=0.014, soft=0.05).set(h)
+    o = h.mesh(f, 0.0078, 12500)
+    shade(o, lambda x, y, z: blend((1.0, 1.0, 1.0), (1.02, 1.5, 1.4), 0.55 * step(0.40, 0.60, y)))
+    dye(o, throat(0.155, 0.0, 0.085, 1.6), lowc, h)
+    black_ = lambda e_, a: (0.003, 0.003, 0.005)
+    bk, gl = M('EYE iris', 0xFFFFFF, 0.05), M('EYE glint', 0xFFFFFF, 0.1, 0, 1.5)
+    balls = [e.dome(s, e.R, bk, 1.5, rings=10, seg=32, tone=lambda e_, a: mixc((0.003, 0.003, 0.005), (0.050, 0.018, 0.010), smooth(0.0, -0.9, math.sin(a) * e_))) for s in (-1, 1)]
     for s, k in ((-1, 'iris_l'), (1, 'iris_r')):
-        o = (0.125 * s, 0.30, skin_z(h, 0.125 * s, 0.30) + 0.018)
-        rig(k, [ell(o, (0.07, 0.095, 0.045), bk, rot(0, -8 * s, 0), 28), ell(V(o) + V((0.022, 0.042, -0.038)), (0.022, 0.03, 0.012), w, None, 14), ell(V(o) + V((-0.024, -0.036, -0.036)), (0.01, 0.013, 0.008), w, None, 10)], o)
-    l = both(lambda s: [ell((0.125 * s, 0.30, skin_z(h, 0.125 * s, 0.30) + 0.02), (0.08, 0.105, 0.056), f, rot(0, -8 * s, 0), 22),
-                        tube([(0.125 * s + 0.07 * k, 0.285 + 0.02 * k * k, skin_z(h, 0.125 * s, 0.30) - 0.036 + 0.02 * k * k) for k in (-1, -0.5, 0, 0.5, 1)], 0.007, M('ferris line', 0x6E1D05, 0.6), 6, 3)])
-    rig('brows', both(lambda s: tube([(0.07 * s, 0.425, skin_z(h, 0.07 * s, 0.425, 0.002)), (0.125 * s, 0.442, skin_z(h, 0.125 * s, 0.442, 0.004)), (0.185 * s, 0.425, skin_z(h, 0.185 * s, 0.425, 0.002))], [0.008, 0.015, 0.006], M('ferris line', 0x6E1D05, 0.6), 10)))
-    smile(h, 0.075, 0.195, 0.018, M('ferris line', 0x6E1D05, 0.6), 0.010, open_=0.8, teeth=False)
-    cheeks = both(lambda s: ell((0.235 * s, 0.235, skin_z(h, 0.235 * s, 0.235) + 0.012), (0.04, 0.026, 0.02), M('ferris blush', 0xFF9A6A, 0.6), rot(0, -s * 28, 0), 14))
-    head(n, [h] + sp + cheeks, l)
+        rig(k, [e.dome(s, e.R * 1.012, gl, 0.225, (0.16, 0.34), (1, 1.2), 3, 20), e.dome(s, e.R * 1.012, gl, 0.095, (-0.22, -0.30), (1, 1), 2, 14)], e.frame(s)[0])
+    brows(h, [(0.070, 0.462), (0.130, 0.484), (0.205, 0.458)], [0.008, 0.0145, 0.005], dk, 0.004)
+    mouths(h, 0.074, 0.188, 0.022, 0x5E1604, 0.0085, 0.072, teeth=0)
+    blush = [ellipse(h, (0.262 * s, 0.232), (0.042, 0.026), skin('ferris blush', 0xFFB08A, 0.55)) for s in (-1, 1)]
+    head(n, [o] + balls + blush, e.shut(f))
+    b = trunk(1.08, 1.05, 0.10)
     # Walking legs folded over the cockpit sides
-    legs = []
-    for s in (-1, 1):
-        for i in range(3):
-            z = 0.02 + 0.13 * i
-            legs += [tube([(0.16 * s, 0.74, z), (0.36 * s, 0.84 - 0.03 * i, z - 0.02), (0.47 * s, 0.68 - 0.02 * i, z - 0.01), (0.50 * s, 0.54, z + 0.02)], [0.055, 0.046, 0.03, 0.004], f, 12, 5),
-                     ell((0.36 * s, 0.84 - 0.03 * i, z - 0.02), 0.05, f, None, 12)]
-    seated(n, 0xF7510A, (0.85, 0.8, 0.8), (0xFFB27A, 0.15), 1.1, 0.4, legs)
-    # Claws
-    g = M('ferris body', 0xF7510A, 0.4)
-    group(f'{n}.arm', [tube([(0, 0, 0), (0, 0.006, -0.1), (0, 0, -0.21)], [0.07, 0.052, 0.05], g, 16), ell((0, 0, -0.21), 0.06, g, None, 14)], (0, 0, 0))
-    palm = fuse([ell((0, 0.0, -0.215), (0.078, 0.085, 0.10), g, None, 20), tube([(0, 0.05, -0.26), (0, 0.095, -0.33), (0, 0.075, -0.41), (0, 0.03, -0.45)], [0.066, 0.06, 0.04, 0.006], g, 14, 5)], g, 0.012, 4, 900)
-    thumb = tube([(0, -0.045, -0.25), (0, -0.085, -0.31), (0, -0.07, -0.37), (0, -0.03, -0.41)], [0.046, 0.042, 0.03, 0.005], g, 14, 5)
-    nubs = [ell((0, 0.045 - 0.004 * k, -0.33 - 0.03 * k), 0.013, M('ferris claw tooth', 0xFFD9B8, 0.4), None, 8) for k in range(3)]
-    group(f'{n}.hand', [tube([(0, 0, 0), (0, 0, -0.1), (0, 0, -0.16)], [0.052, 0.046, 0.05], g, 14), torus((0, 0, -0.135), 0.05, 0.016, trim(), rot(90, 0, 0), 20, 8), palm, thumb] + nubs, (0, 0, 0))
+    for i in range(3):
+        z = 0.03 + 0.125 * i
+        b.both(lambda s: limb([(0.15 * s, 0.76, z), (0.34 * s, 0.855 - 0.03 * i, z - 0.02)], [0.060, 0.048]), 0.025)
+        b.both(lambda s: limb([(0.35 * s, 0.86 - 0.03 * i, z - 0.02), (0.475 * s, 0.70 - 0.02 * i, z - 0.01), (0.505 * s, 0.54, z + 0.02)], [0.054, 0.034, 0.004]), 0.012)
+    j = b.mesh(f, 0.0095, 6000)
+    belly(b, j, lowc, 0.150, 0.46, 0.935)
+    for y in (0.83, 0.75, 0.67):
+        w = 0.135 * math.sqrt(1 - ((y - 0.70) / 0.24) ** 2)
+        RIG.setdefault('_', [[], (0, 0, 0)])[0].append(line(b, [(-w, y + 0.008), (0, y - 0.004), (w, y + 0.008)], [0.002, 0.0055, 0.002], skin('ferris fold', 0xD9692C, 0.5), 0.0))
+    folds = RIG.pop('_')[0]
+    group(f'{n}.torso', [j] + folds + scarf(b, y=0.952, R=0.112), (0, 0.5, 0.2))
+    a = Clay().add(limb([(0, 0, 0), (0, 0.006, -0.1), (0, 0, -0.18)], [0.074, 0.054, 0.052]), 0.02).add(ball((0, 0, -0.21), 0.062), 0.02)
+    group(f'{n}.arm', [a.mesh(f, 0.008, 700)], (0, 0, 0))
+    # Great claws, with a hinge and a saw edge
+    c = Clay().add(limb([(0, 0, 0), (0, 0, -0.09), (0, 0, -0.14)], [0.052, 0.044, 0.046]), 0.01)
+    c.add(ball((0, 0.012, -0.225), (0.074, 0.092, 0.100)), 0.02)
+    c.add(limb([(0, 0.055, -0.25), (0, 0.118, -0.335), (0, 0.098, -0.430), (0, 0.040, -0.480)], [0.074, 0.066, 0.044, 0.005], 0.85, (1, 0, 0)), 0.03)
+    for k in range(4):
+        c.add(ball((0, 0.052 + 0.007 * k * (2.2 - k), -0.335 - 0.032 * k), (0.022 - 0.002 * k, 0.017, 0.015)), 0.008)
+    th = Clay().add(limb([(0, -0.035, -0.235), (0, -0.090, -0.310), (0, -0.074, -0.385), (0, -0.018, -0.438)], [0.050, 0.047, 0.034, 0.004], 0.85, (1, 0, 0)), 0.02)
+    cm = c.mesh(f, 0.0065, 2300)
+    dye(cm, on(lambda x, y, z: z + 0.445), dk, c)
+    tm = th.mesh(f, 0.0065, 700)
+    dye(tm, on(lambda x, y, z: z + 0.402), dk, th)
+    hands(n, [], [cm, tm, cuff(piping(), -0.128, 0.046, 0.012, 1.9)])
 
 
 def gopher():
-    n, f = 'gopher', fur('gopher', 0x6AD7E5, 0.55)
-    h = fuse([ell((0, 0.41, 0.02), (0.315, 0.30, 0.285), f, None, 28), ell((0, 0.22, 0.03), (0.32, 0.23, 0.29), f, None, 28)], f, tris=5600)
-    tint(h, lambda p, q, c: mixc(mixc((1, 1, 1), (0.68, 0.86, 0.95), 0.6 * fbm(p, 6)), (1.25, 1.1, 1.05), 0.5 * smooth(0.5, 0.7, p.y)))
-    e, l = eyes(0.155, 0.46, -0.228, 0.122, 0x111116, 15, 1.04, lid=f, pupil=0.3)
-    # Small pupils are what make a gopher a gopher
-    for k in ('iris_l', 'iris_r'):
-        o = V(RIG[k][1])
-        for x in RIG[k][0]:
-            deform(x, lambda p: o + V(((p.x - o.x) * 0.5, (p.y - o.y) * 0.62, (p.z - o.z) * 1.03)))
-    tan, nose = M('gopher tan', 0xF6D2A2, 0.6), black()
-    muz = fuse(both(lambda s: ell((0.05 * s, 0.285, -0.285), (0.082, 0.062, 0.065), tan)) + [ell((0, 0.265, -0.28), (0.07, 0.05, 0.06), tan)], tan, 0.012, 6, 900)
-    tooth = [box((0.0185 * s, 0.212, -0.318), (0.0175, 0.036, 0.011), white(), 0.008, None, 3) for s in (-1, 1)]
+    n, f, tan = 'gopher', fur('gopher', 0x5ACBE6, 0.7), skin('gopher tan', 0xF4CD98, 0.6)
+    h = Clay()
+    h.add(ball((0, 0.415, 0.02), (0.300, 0.275, 0.272)))
+    h.add(ball((0, 0.215, 0.025), (0.315, 0.205, 0.285)), 0.14)
+    h.add(limb([(0, 0.12, 0.03), (0, -0.03, 0.02)], [0.245, 0.170]), 0.10)
+    e = Eyes(0.150, 0.455, -0.170, 0.142, 13, (0.86, 0.88, 0.86), lid=1.0, thick=0.015, soft=0.03).set(h)
+    o = h.mesh(f, 0.0078, 9000)
+    shade(o, lambda x, y, z: blend((1.12, 1.06, 1.03), (0.86, 0.92, 0.98), step(0.55, 0.12, y)))
+    mz = Clay().both(lambda s: ball((0.048 * s, 0.285, -0.300), (0.082, 0.062, 0.066)), 0.035).add(ball((0, 0.262, -0.285), (0.070, 0.050, 0.060)), 0.03)
+    mo = mz.mesh(tan, 0.006, 1300)
+    nose = Clay().add(ball((0, 0.338, -0.352), (0.050, 0.033, 0.034)), 0.01).mesh(black(), 0.006, 500)
+    tooth = both(lambda s: box((0.0185 * s, 0.206, -0.322), (0.0172, 0.036, 0.0115), M('tooth', 0xFFFBF2, 0.2), 0.009, rot(-6, 0, 0), 3))
     lip = M('gopher lip', 0x7A5230, 0.7)
-    rig('calm', [tube([(-0.075, 0.262, -0.333), (-0.03, 0.247, -0.348), (0, 0.262, -0.35), (0.03, 0.247, -0.348), (0.075, 0.262, -0.333)], 0.007, lip, 8, 4)])
-    maw = M('maw', 0x5A1420, 0.6)
-    rig('happy', [ell((0, 0.215, -0.292), (0.075, 0.062, 0.03), maw, rot(-8, 0, 0), 22), ell((0, 0.183, -0.305), (0.045, 0.026, 0.024), M('tongue', 0xF0697A, 0.4), None, 14)])
-    rig('ow', [ell((0, 0.21, -0.292), (0.045, 0.058, 0.03), maw, rot(-8, 0, 0), 20)])
-    whisk = both(lambda s: [ell((0.075 * s, 0.283 - 0.014 * k, -0.343 + 0.005 * k), 0.005, lip, None, 6) for k in range(2)])
-    head(n, [h, muz, ell((0, 0.335, -0.342), (0.047, 0.032, 0.03), nose, None, 18), ell((0.012, 0.351, -0.366), (0.014, 0.007, 0.006), white(), None, 8)] + tooth + whisk + e, l)
-    pair(n, lambda s: [ell((0.235 * s, 0.665, 0.03), (0.082, 0.088, 0.05), f, rot(0, -s * 18, -s * 25), 20), ell((0.232 * s, 0.665, -0.008), (0.052, 0.056, 0.03), M('gopher inner', 0x2F93A8, 0.8), rot(0, -s * 18, -s * 25), 16)], (0.2, 0.60, 0.04))
-    seated(n, 0x6AD7E5, (0.7, 0.88, 0.95), (0xC8F3F8, 0.13), 1.15, 0.6, feet=0xF6D2A2)
-    limbs(n, 0x6AD7E5, 0xF6D2A2)
-    group(f'{n}.tail', [ell((0, 0.02, 0.07), (0.06, 0.06, 0.08), M('gopher body', 0x6AD7E5, 0.6), None, 14)], (0, 0, 0), (0, 0.56, 0.38))
+    rig('calm', [line(mz, [(-0.092, 0.276), (-0.045, 0.246), (0, 0.266), (0.045, 0.246), (0.092, 0.276)], [0.003, 0.0065, 0.0065, 0.0065, 0.003], lip, 0.001, 0.8, 5)])
+    maw, red = M('maw', 0x4A0E1A, 0.55), M('tongue', 0xE8606F, 0.35)
+    rig('happy', [ellipse(h, (0, 0.205), (0.078, 0.064), maw, 0.004), ellipse(h, (0, 0.172), (0.046, 0.024), red, 0.008),
+                  line(h, [(0.078 * math.cos(a), 0.205 + 0.064 * math.sin(a)) for a in [TAU * i / 18 for i in range(19)]], 0.006, lip, 0.004, 0.8, 2)])
+    rig('ow', [ellipse(h, (0, 0.198), (0.046, 0.056), maw, 0.004), line(h, [(0.046 * math.cos(a), 0.198 + 0.056 * math.sin(a)) for a in [TAU * i / 18 for i in range(19)]], 0.006, lip, 0.004, 0.8, 2)])
+    whisk = [spot(mz, 0.074 * s, 0.296 - 0.018 * k, 0.0048, lip) for s in (-1, 1) for k in range(2)] + [spot(mz, 0.094 * s, 0.290, 0.0048, lip) for s in (-1, 1)]
+    head(n, [o, mo, nose, spot(Clay().add(ball((0, 0.338, -0.352), (0.050, 0.033, 0.034))), 0.014, 0.356, (0.013, 0.006, 0.005), M('EYE glint', 0xFFFFFF, 0.1, 0, 1.5))] + tooth + whisk + e.balls(0x2A2A33, 0.40, 0.72, 1.15, cross=0.06, glint=1.3), e.shut(f))
+    def ear(s):
+        c = Clay().add(ball((0.232 * s, 0.665, 0.03), (0.084, 0.090, 0.050), rot(0, -s * 18, -s * 25))).add(ball((0.19 * s, 0.61, 0.04), (0.06, 0.06, 0.05)), 0.03)
+        c.cut(ball((0.232 * s, 0.670, -0.022), (0.054, 0.058, 0.034), rot(0, -s * 18, -s * 25)), 0.012)
+        a = c.mesh(f, 0.007, 900)
+        return [dye(a, on(lambda x, y, z: np.sqrt(((x - 0.232 * s) / 0.056) ** 2 + ((y - 0.670) / 0.060) ** 2 + ((z + 0.022) / 0.040) ** 2) - 1.0), fur('gopher inner', 0x2B87A6, 0.8), c)]
+    pair(n, ear, (0.2, 0.60, 0.04))
+    b = trunk(1.12, 1.06, 0.13)
+    j = b.mesh(f, 0.010, 3200)
+    belly(b, j, fur('gopher belly', 0xC4F1F8, 0.7), 0.135, 0.46, 0.93)
+    group(f'{n}.torso', [j] + scarf(b, y=0.945, R=0.155) + feet(tan), (0, 0.5, 0.2))
+    bare(n, f, 4, 0.98, palm=tan)
+    group(f'{n}.tail', [Clay().add(ball((0, 0.025, 0.07), (0.062, 0.062, 0.080))).warp(lambda p: 0.004 * np.sin(p[:, 0] * 90) * np.sin(p[:, 1] * 90)).mesh(f, 0.009, 400)], (0, 0, 0), (0, 0.56, 0.38))
 
 
 def konqi():
-    n, f = 'konqi', fur('konqi', 0x5DBB2B, 0.45)
-    h = fuse([ell((0, 0.43, 0.07), (0.315, 0.285, 0.29), f, None, 28), ell((0, 0.275, -0.18), (0.255, 0.165, 0.27), f, None, 28), ell((0, 0.31, -0.33), (0.20, 0.13, 0.13), f), ell((0, 0.1, 0.06), (0.16, 0.13, 0.14), f)] + both(lambda s: ell((0.19 * s, 0.25, -0.05), (0.14, 0.13, 0.18), f)), f, tris=6200)
-    lo = rel(0xB6E57A, 0x5DBB2B)
-    tint(h, lambda p, q, c: mixc(mixc((1, 1, 1), (0.62, 0.85, 0.6), 0.7 * fbm(p, 5)), lo, smooth(0.20, 0.13, p.y - 0.06 * smooth(-0.1, -0.4, p.z))))
-    e, l = eyes(0.178, 0.475, -0.185, 0.098, 0x33363D, 26, 1.42, lid=f, pupil=0.5, brow=M('konqi brow', 0x2E7012, 0.6), browtilt=0.1)
-    smile(h, 0.185, 0.225, 0.045, M('konqi line', 0x2C5A14, 0.6), 0.012, open_=0.5)
-    nos = both(lambda s: ell((0.055 * s, 0.365, skin_z(h, 0.055 * s, 0.365) + 0.004), (0.015, 0.02, 0.01), M('konqi line', 0x2C5A14, 0.6), rot(0, 0, -20 * s), 10))
-    head(n, [h, fang(h, 0.115, 0.236, None, 0.036, 0.014)] + nos + e, l)
-    hn = M('konqi horn', 0xFBAF2C, 0.4)
+    n, f = 'konqi', skin('konqi', 0x55B52A, 0.44)
+    pale, hn, ln = skin('konqi pale', 0xD9F0A0, 0.5), skin('konqi horn', 0xFFB02A, 0.36), 0x234D10
+    h = Clay()
+    h.add(ball((0, 0.435, 0.06), (0.285, 0.255, 0.262)))
+    h.add(limb([(0, 0.310, -0.08), (0, 0.292, -0.265), (0, 0.300, -0.360)], [0.205, 0.168, 0.115]), 0.10)
+    h.both(lambda s: ball((0.088 * s, 0.345, -0.385), (0.072, 0.060, 0.070)), 0.05)
+    h.add(ball((0, 0.190, -0.235), (0.150, 0.075, 0.170)), 0.07)
+    h.both(lambda s: ball((0.195 * s, 0.265, -0.04), (0.115, 0.105, 0.145)), 0.07)
+    h.add(limb([(0, 0.17, 0.05), (0, -0.06, 0.02)], [0.13, 0.092]), 0.09)
+    h.cuts(lambda s: ball((0.074 * s, 0.372, -0.452), (0.017, 0.012, 0.018), rot(0, 0, -25 * s)), 0.010)
+    # Small ridges down the back of the head
+    for y, z, k in ((0.665, 0.13, 0.9), (0.60, 0.245, 1.0), (0.49, 0.315, 0.9), (0.36, 0.330, 0.75)):
+        d = V((0, y - 0.40, z - 0.05)).normalized()
+        h.add(limb([V((0, y, z)) - d * 0.03, V((0, y, z)) + d * 0.030 * k, V((0, y, z)) + d * 0.075 * k + V((0, -0.01, 0.01))], [0.045 * k, 0.030 * k, 0.004], 0.6, (1, 0, 0)), 0.02)
+    e = Eyes(0.122, 0.500, -0.130, 0.122, 13, (0.76, 1.0, 0.76), lid=0.94, mood=0.05, slant=0.05).set(h)
+    o = h.mesh(f, 0.0077, 11500)
+    dye(o, throat(0.195, -0.04, 0.045), pale, h)
+    shade(o, lambda x, y, z: blend((1.08, 1.06, 1.0), (0.66, 0.84, 0.72), step(0.02, 0.30, z)))
+    mouths(h, 0.165, 0.232, 0.055, ln, 0.0105, 0.085, teeth=0.22)
+    brows(h, [(0.050, 0.632), (0.125, 0.672), (0.205, 0.640)], [0.009, 0.016, 0.005], skin('konqi dark', 0x2B6B12, 0.5), 0.004)
+    head(n, [o, fang(h, 0.108, 0.258, 0.034, 0.012), fang(h, -0.108, 0.258, 0.034, 0.012)] + e.balls(0x33506B, 0.62, 0.56, 1.25, cross=0.14), e.shut(f))
     def horn(s):
-        # Jagged like a lightning bolt, with one side branch
-        pts = [(0.0, 0.0), (0.035, 0.13), (0.10, 0.115), (0.115, 0.215), (0.20, 0.20), (0.265, 0.37), (0.155, 0.285), (0.135, 0.33), (0.07, 0.22), (0.035, 0.27), (-0.01, 0.17), (-0.055, 0.02)]
-        return [plate([(x * s * 0.95, y * 0.95) for x, y in pts], 0.05, hn, rot(-12, -s * 24, 0), (0.16 * s, 0.665, 0.12), 0.014, 3)]
-    pair(n, horn, (0.16, 0.68, 0.12))
-    red = paint()
-    scarf = [torus((0, 0.95, 0.15), 0.15, 0.045, red, None, 32, 10, 1.0), plate([(-0.17, 0.0), (0.17, 0.0), (0.0, -0.24)], 0.022, red, rot(-10, 0, 0), (0, 0.935, -0.035), 0.009),
-             plate([(-0.10, -0.03), (0.10, -0.03), (0.0, -0.17)], 0.026, trim(), rot(-10, 0, 0), (0, 0.935, -0.037), 0.005)]
-    seated(n, 0x5DBB2B, (0.65, 0.86, 0.62), (0xD7F2A6, 0.13), 1.0, 0.5, scarf, scarf=False)
-    limbs(n, 0x5DBB2B)
-    t = tube([(0, 0, 0), (0, 0.0, 0.18), (0.04, 0.08, 0.38), (0.05, 0.26, 0.5), (0.03, 0.42, 0.52)], [0.13, 0.11, 0.08, 0.045, 0.005], M('konqi body', 0x5DBB2B, 0.5), 18, 6)
-    sp = [plate([(-0.05, 0.0), (0.05, 0.0), (0.02, 0.09)], 0.03, hn, rot(-a, -90, 0), c, 0.008) for a, c in ((10, (0, 0.09, 0.1)), (-15, (0.02, 0.105, 0.25)), (-50, (0.045, 0.2, 0.36)))]
-    group(f'{n}.tail', [t] + sp, (0, 0, 0), (0, 0.58, 0.38))
+        # Jagged like a bolt of lightning, with one side branch
+        pts_ = [(0.0, -0.02), (0.035, 0.13), (0.100, 0.118), (0.118, 0.215), (0.200, 0.205), (0.270, 0.375), (0.158, 0.288), (0.135, 0.335), (0.070, 0.225), (0.030, 0.275), (-0.012, 0.17), (-0.058, 0.0)]
+        c = Clay().add(slab([(x * s * 0.95, y * 0.95) for x, y in pts_], 0.062, 0.017, (0.165 * s, 0.655, 0.10), rot(-12, -s * 24, 0)))
+        return [c.mesh(hn, 0.006, 1300)]
+    pair(n, horn, (0.16, 0.66, 0.10))
+    b = trunk(1.0, 1.06, 0.095)
+    j = b.mesh(f, 0.010, 3400)
+    belly(b, j, pale, 0.130, 0.44, 0.95)
+    folds = [line(b, [(-w, y + 0.01), (0, y - 0.004), (w, y + 0.01)], [0.002, 0.0055, 0.002], skin('konqi fold', 0xB4D274, 0.5), 0.0) for y, w in ((0.80, 0.105), (0.73, 0.118), (0.66, 0.118))]
+    red = suit(0.75)
+    sc = Clay().add(ring((0, 0.950, 0.146), 0.108, 0.036, rot(9, 0, 0), 1.1), 0.02)
+    sc.add(slab([(-0.150, 0.0), (0.150, 0.0), (0.012, -0.215), (-0.012, -0.215)], 0.024, 0.010, (0, 0.935, -0.016), rot(-5, 0, 0)), 0.03)
+    sm = sc.mesh(red, 0.0075, 2000)
+    tri = [plate([(-0.082, -0.030), (0.082, -0.030), (0.0, -0.142)], 0.014, piping(), rot(-5, 0, 0), (0, 0.932, -0.026), 0.003)]
+    knot = Clay().add(ball((0, 0.945, 0.275), (0.034, 0.030, 0.028))).both(lambda s: limb([(0, 0.94, 0.28), (0.05 * s, 0.875, 0.315), (0.075 * s, 0.80, 0.32)], [0.014, 0.034, 0.012], 0.35, (0, 0, 1)), 0.008).mesh(red, 0.008, 900)
+    group(f'{n}.torso', [j, sm, knot] + folds + tri + feet(f), (0, 0.5, 0.2))
+    bare(n, f, 4, 1.02)
+    t = Clay().add(limb([(0, 0, 0), (0, 0.0, 0.18), (0.04, 0.08, 0.38), (0.05, 0.26, 0.5), (0.03, 0.42, 0.52)], [0.13, 0.11, 0.08, 0.045, 0.008]), 0.02)
+    tip = Clay().add(slab([(-0.055, 0.0), (0, -0.05), (0.055, 0.0), (0.085, 0.09), (0.03, 0.075), (0, 0.16), (-0.03, 0.075), (-0.085, 0.09)], 0.034, 0.012, (0.03, 0.43, 0.515), rot(-10, 0, 0)))
+    sp = [tube([a, V(a) + V(d) * 0.045, V(a) + V(d) * 0.095], [0.036, 0.024, 0.002], hn, 12, 3) for a, d in (((0, 0.095, 0.10), (0, 1, 0.3)), ((0.015, 0.10, 0.225), (0, 0.95, -0.1)), ((0.040, 0.155, 0.345), (0, 0.6, -0.75)), ((0.048, 0.27, 0.445), (0, 0.1, -1)))]
+    group(f'{n}.tail', [t.mesh(f, 0.010, 1500), tip.mesh(hn, 0.007, 700)] + sp, (0, 0, 0), (0, 0.58, 0.38))
 
 
 def zero():
-    n, f = 'zero', fur('zero', 0x718A40, 0.5)
-    h = fuse([ell((0, 0.35, 0.07), (0.225, 0.195, 0.235), f), ell((0, 0.29, -0.14), (0.155, 0.115, 0.22), f, rot(-6, 0, 0)), ell((0, 0.265, -0.29), (0.12, 0.085, 0.10), f), ell((0, 0.13, 0.08), (0.14, 0.16, 0.14), f)]
-             + both(lambda s: [ell((0.125 * s, 0.445, -0.02), (0.075, 0.055, 0.12), f), ell((0.15 * s, 0.26, 0.04), (0.10, 0.10, 0.13), f)]), f, 0.014, 8, 5600)
-    lo = rel(0xA9BC6C, 0x718A40)
-    tint(h, lambda p, q, c: mixc(mixc((1.05, 1.05, 1.0), (0.55, 0.62, 0.5), smooth(0.42, 0.62, fbm(p, 14, 3))), lo, smooth(0.235, 0.17, p.y)))
-    e, l = eyes(0.135, 0.385, -0.095, 0.064, 0xE8DE62, 38, 1.05, lid=f, pupil=0.62, slit=0.42, brow=M('zero brow', 0x4B5E27, 0.6), browtilt=0.35)
-    line = M('zero line', 0x2A3512, 0.6)
-    smile(h, 0.135, 0.232, 0.035, line, 0.009, open_=0.55, teeth=False)
-    teeth = [fang(h, x, 0.236 + 0.035 * (x / 0.135) ** 2, None, 0.03, 0.0095) for x in (-0.112, -0.06, 0.018, 0.085)]
-    crest = [tube([(x, 0.50 - 0.05 * k, 0.17 + 0.07 * k), (x * 1.2, 0.545 - 0.05 * k, 0.235 + 0.07 * k), (x * 1.3, 0.56 - 0.05 * k, 0.30 + 0.07 * k)], [0.036, 0.024, 0.003], f, 10, 3) for k in range(3) for x in (0.0,)] \
-        + both(lambda s: [tube([(0.17 * s, 0.38 - 0.09 * k, 0.18), (0.215 * s, 0.40 - 0.09 * k, 0.24), (0.235 * s, 0.415 - 0.09 * k, 0.295)], [0.032, 0.02, 0.003], f, 10, 3) for k in range(2)])
-    nos = both(lambda s: ell((0.045 * s, 0.315, skin_z(h, 0.045 * s, 0.315) + 0.003), (0.011, 0.008, 0.008), line, None, 8))
-    gold = M('zero gold', 0xE9C93C, 0.35)
-    ring = torus((0, 0.035, 0.0), 0.30, 0.036, gold, None, 44, 12, 0.9)
-    face = [h] + crest + nos + teeth + e
-    # Fill the helmet better
-    big = lambda p: V((p.x * 1.17, (p.y - 0.05) * 1.17 + 0.05, p.z * 1.17 + 0.015))
-    for o in face + l + [o for k in RIG.values() for o in k[0]]:
-        deform(o, big)
-    for k in RIG.values():
-        k[1] = tuple(big(V(k[1]))) if any(k[1]) else k[1]
-    head(n, face + [ring], l)
-    group(f'{n}.glass', [ell((0, 0.33, 0.0), (0.425, 0.40, 0.44), glass(), None, 48)])
-    dk, amber = M('zero pack', 0x2E3B43, 0.45, 0.3), M('zero mark', 0xF7A41D, 0.4)
-    pack = [box((0, 0.78, 0.415), (0.17, 0.19, 0.075), dk, 0.045, None, 4), box((0, 0.99, 0.40), (0.13, 0.035, 0.06), dk, 0.02)]
-    # The Zig mark on the pack
-    z = 0.4935
-    pack += [plate([(-0.10, 0.075), (0.045, 0.075), (0.025, 0.045), (-0.08, 0.045)], 0.008, amber, None, (0, 0.785, z), 0.002), plate([(0.10, -0.075), (-0.045, -0.075), (-0.025, -0.045), (0.08, -0.045)], 0.008, amber, None, (0, 0.785, z), 0.002),
-             plate([(0.115, 0.095), (0.055, 0.075), (-0.115, -0.095), (-0.055, -0.075)], 0.008, amber, None, (0, 0.785, z + 0.001), 0.002)]
-    pack += both(lambda s: [lathe([(0.03, 0.05), (0.055, 0.03), (0.06, -0.03), (0.045, -0.06), (0.035, -0.05)], M('gunmetal', 0x59636B, 0.3, 0.8), 'y', 20, (0.095 * s, 0.57, 0.42)), tube([(0.12 * s, 0.93, 0.33), (0.155 * s, 0.93, 0.1), (0.13 * s, 0.76, -0.005), (0.15 * s, 0.62, 0.05)], 0.02, dk, 8, 5, flat=0.5)])
-    torso(n, 0.95, 1.0, pack)
-    arms(n, 0xE9C93C, 0.95)
-    t = tube([(0, 0, 0), (0.02, -0.02, 0.2), (0.07, 0.07, 0.42), (0.10, 0.28, 0.52), (0.07, 0.48, 0.47), (0.0, 0.58, 0.38)], [0.11, 0.105, 0.085, 0.06, 0.035, 0.004], f, 18, 6)
-    tint(t, lambda p, q, c: mixc((1, 1, 1), (0.6, 0.66, 0.5), smooth(0.42, 0.62, fbm(p, 12, 3))))
-    sp = [tube([c, V(c) + V(d) * 0.05, V(c) + V(d) * 0.1], [0.03, 0.02, 0.003], f, 8, 2) for c, d in (((0.02, 0.07, 0.2), (0, 1, 0.3)), ((0.05, 0.12, 0.34), (0, 0.8, -0.3)), ((0.09, 0.22, 0.43), (0, 0.4, -0.9)), ((0.09, 0.36, 0.46), (0, 0.1, -1)))]
-    group(f'{n}.tail', [t] + sp, (0, 0, 0), (0, 0.56, 0.4))
+    n, f, pale = 'zero', skin('zero', 0x6C8E3A, 0.5), skin('zero pale', 0xC3CF86, 0.5)
+    dk = skin('zero dark', 0x46602A, 0.5)
+    h = Clay()
+    h.add(ball((0, 0.385, 0.055), (0.250, 0.210, 0.235)))
+    h.add(limb([(0, 0.325, -0.07), (0, 0.300, -0.215), (0, 0.292, -0.300)], [0.175, 0.135, 0.094]), 0.09)
+    h.both(lambda s: ball((0.155 * s, 0.260, 0.02), (0.100, 0.095, 0.125)), 0.07)
+    h.add(ball((0, 0.205, -0.145), (0.120, 0.062, 0.165)), 0.06)
+    # A dewlap under the chin
+    h.add(limb([(0, 0.17, -0.15), (0, 0.075, -0.115), (0, 0.045, -0.02)], [0.040, 0.044, 0.045], 0.5, (1, 0, 0)), 0.05)
+    h.add(limb([(0, 0.16, 0.05), (0, -0.05, 0.02)], [0.125, 0.092]), 0.09)
+    h.cuts(lambda s: ball((0.044 * s, 0.342, -0.386), (0.012, 0.009, 0.014)), 0.008)
+    e = Eyes(0.142, 0.415, -0.080, 0.094, 26, (0.82, 0.84, 0.72), lid=0.62, mood=0.20, slant=0.10, thick=0.016).set(h)
+    o = h.mesh(f, 0.0072, 10500)
+    dye(o, throat(0.220, -0.05, 0.030), pale, h)
+    # Stripes over the crown
+    dye(o, flip(lambda x, y, z: np.maximum.reduce([np.abs(((z - 0.10 * x) * 11.0) % 1 - 0.5) / 11 - 0.017 * step(0.38, 0.56, y), 0.46 - y, -0.03 - z])), dk, h)
+    mouths(h, 0.120, 0.246, 0.040, 0x26330F, 0.0085, 0.070, teeth=0.2)
+    fangs = [fang(h, x, 0.262, 0.028, 0.009) for x in (-0.095, 0.095)]
+    crest = []
+    for k in range(6):
+        a = math.radians(66 - 27 * k)
+        c0 = V((0, 0.385 + 0.200 * math.sin(a), 0.055 + 0.228 * math.cos(a)))
+        d = V((0, math.sin(a), math.cos(a)))
+        l = 0.105 - 0.008 * abs(k - 1.5)
+        crest.append(tube([c0 - d * 0.02, c0 + d * l * 0.5 + V((0, 0, 0.012)), c0 + d * l + V((0, 0.0, 0.045))], [0.030, 0.021, 0.002], skin('zero spine', 0xE8D35A, 0.45), 10, 3, flat=1.0))
+    cheeks = [spot(h, 0.195 * s, 0.255, 0.026, dk, 0.0) for s in (-1, 1)]
+    brows(h, [(0.080, 0.500), (0.145, 0.525), (0.210, 0.510)], [0.009, 0.014, 0.004], dk, 0.003)
+    parts = [o] + crest + fangs + cheeks + e.balls(0xE9C32E, 0.66, 0.62, 1.05, slit=0.36)
+    lids = e.shut(f)
+    gold, mt = M('zero gold', 0xF0B429, 0.28, 0.6), M('zero metal', 0xDCE3EA, 0.25, 0.6)
+    ring_ = [lathe(curvy([(0.262, -0.030), (0.318, -0.026), (0.330, 0.0), (0.318, 0.026), (0.285, 0.030), (0.262, 0.012)], 3), mt, 'y', 48, (0, 0.020, 0.0), deg=60),
+             torus((0, 0.020, 0), 0.330, 0.010, gold, None, 48, 8)] + [box(rot(0, a, 0) @ V((0, 0.020, -0.328)) , (0.030, 0.020, 0.014), gold, 0.008, rot(0, a, 0)) for a in (0, 90, 180, 270)]
+    head(n, parts + ring_, lids)
+    group(f'{n}.glass', [ell((0, 0.33, 0.0), (0.405, 0.385, 0.415), glass(), None, 48)])
+    # A pressure suit with a pack on the back that carries the Zig mark
+    b = trunk(1.04, 1.02, 0.10)
+    j = b.mesh(suit(0.55), 0.010, 3600)
+    dye(j, flip(lambda x, y, z: np.maximum(np.abs(y - 0.665 + 0.2 * (z - 0.1)) - 0.020, z - 0.4)), dark(), b)
+    dye(j, flip(lambda x, y, z: np.maximum(0.105 - x, 0.835 - y)), M('CLOTH zero white', 0xF4F1E6, 0.7), b)
+    pk, amber = M('zero pack', 0xE9ECEE, 0.4), M('zero mark', 0xF7A41D, 0.4)
+    pc = Clay().add(block((0, 0.785, 0.405), (0.165, 0.180, 0.075), 0.05)).add(block((0, 0.965, 0.395), (0.115, 0.040, 0.055), 0.03), 0.02)
+    pc.cut(block((0, 0.785, 0.487), (0.130, 0.115, 0.012), 0.008), 0.006)
+    pack = [pc.mesh(pk, 0.009, 1900)]
+    dye(pack[0], on(lambda x, y, z: np.maximum.reduce([np.abs(x) - 0.126, np.abs(y - 0.785) - 0.111, 0.468 - z])), dark(), pc)
+    z = 0.482
+    pack += [plate([(-0.098, 0.075), (0.045, 0.075), (0.022, 0.045), (-0.078, 0.045)], 0.012, amber, None, (0, 0.785, z), 0.002), plate([(0.098, -0.075), (-0.045, -0.075), (-0.022, -0.045), (0.078, -0.045)], 0.012, amber, None, (0, 0.785, z), 0.002),
+             plate([(0.108, 0.092), (0.052, 0.075), (-0.108, -0.092), (-0.052, -0.075)], 0.012, amber, None, (0, 0.785, z + 0.002), 0.002)]
+    pack += both(lambda s: [lathe(curvy([(0.02, 0.055), (0.052, 0.035), (0.055, -0.03), (0.040, -0.05), (0.052, -0.085), (0.040, -0.085)], 3), M('gunmetal', 0x59636B, 0.3, 0.8), 'y', 24, (0.095 * s, 0.585, 0.415), deg=50),
+                             cord(b, [(0.10 * s, 0.93, 0.28), (0.125 * s, 0.94, 0.15), (0.125 * s, 0.85, 0.02), (0.135 * s, 0.74, 0.0), (0.18 * s, 0.68, 0.12)], 0.020, dark(), 0.002, 8, flat=0.4)])
+    fr = float(front(b, [(0, 0.79)], 0)[0][2])
+    unit = [box((0, 0.785, fr - 0.004), (0.050, 0.036, 0.016), pk, 0.012, None, 4), ell((-0.022, 0.795, fr - 0.021), (0.011, 0.011, 0.005), M('zero lamp', 0x54F07A, 0.3, 0, 4), None, 12), box((0.016, 0.795, fr - 0.021), (0.016, 0.009, 0.003), M('EYE screen', 0x070C14, 0.05), 0.002), box((0, 0.768, fr - 0.021), (0.034, 0.005, 0.003), amber, 0.002)]
+    neckr = [torus((0, 0.945 + 0.022 * k, 0.146), 0.108, 0.015, dark(), None, 30, 8) for k in range(3)]
+    group(f'{n}.torso', [j] + pack + unit + neckr + boots(M('CLOTH zero white', 0xF4F1E6, 0.7)), (0, 0.5, 0.2))
+    gloves(n, 0xF4F1E6, band=gold, sleeve_=suit(0.55))
+    t = Clay().add(limb([(0, 0, 0), (0.02, -0.02, 0.2), (0.07, 0.07, 0.42), (0.10, 0.28, 0.52), (0.07, 0.48, 0.47), (0.0, 0.58, 0.38)], [0.115, 0.105, 0.082, 0.058, 0.034, 0.006]), 0.02)
+    tm = t.mesh(f, 0.010, 2200)
+    dye(tm, on(lambda x, y, z: np.maximum(np.abs(((y + z) * 6.2) % 1 - 0.5) / 6.2 - 0.022, 0.22 - z - y)), dk, t)
+    sp = [tube([c_, V(c_) + V(d) * 0.05, V(c_) + V(d) * 0.1], [0.03, 0.02, 0.002], skin('zero spine', 0xE8D35A, 0.45), 10, 2) for c_, d in (((0.02, 0.07, 0.2), (0, 1, 0.3)), ((0.05, 0.12, 0.34), (0, 0.8, -0.3)), ((0.09, 0.22, 0.43), (0, 0.4, -0.9)), ((0.09, 0.36, 0.46), (0, 0.1, -1)))]
+    group(f'{n}.tail', [tm] + sp, (0, 0, 0), (0, 0.56, 0.4))
 
 
 def glass():
@@ -215,156 +286,253 @@ def glass():
 
 def duke():
     n = 'duke'
-    bk = fur('duke', 0x17181C, 0.25)
+    bk, wh = skin('duke', 0x14151A, 0.24), skin('duke white', 0xF5F6FA, 0.34)
     # A tall, slightly bent drop, black above and white below, with the famous nose
-    prof = [(0.001, 0.86), (0.03, 0.845), (0.07, 0.79), (0.125, 0.68), (0.19, 0.55), (0.255, 0.42), (0.305, 0.30), (0.325, 0.19), (0.30, 0.09), (0.24, 0.02), (0.15, -0.01), (0.001, -0.015)]
-    ps = [tuple(q) for q in spline(prof, 14)]
-    h = lathe(ps, bk, 'y', 72, (0, 0, 0.02), None, deg=180)
-    deform(h, lambda p: V((p.x + 0.05 * smooth(0.35, 0.9, p.y) ** 2, p.y, p.z + 0.16 * smooth(0.3, 0.9, p.y) ** 1.5)))
-    wh = rel(0xF6F7FA, 0x17181C)
-    # A curved line between the two halves, dipping under the nose
-    tint(h, lambda p, q, c: mixc((1, 1, 1), wh, smooth(0.005, -0.005, p.y - (0.175 + 0.5 * p.x * p.x + 0.02 * math.sin(p.x * 9)))))
-    red = M('duke nose', 0xE3202B, 0.12)
-    z = skin_z(h, 0, 0.30)
-    nose = [ell((0, 0.30, z - 0.045), (0.118, 0.112, 0.11), red, None, 36), ell((0.04, 0.352, z - 0.135), (0.026, 0.018, 0.012), white(), rot(-25, -20, 0), 14)]
-    head(n, [h] + nose)
-    seated(n, 0xF4F5F8, (0.86, 0.88, 0.95), None, 1.12, 0.35, scarf=True, feet=0x17181C)
-    limbs(n, 0xF4F5F8, 0xFFFFFF, 0.4)
+    h = Clay()
+    h.add(ball((0, 0.215, 0.02), (0.312, 0.225, 0.300)))
+    h.add(limb([(0, 0.26, 0.02), (0, 0.44, 0.03), (0.010, 0.62, 0.06), (0.030, 0.77, 0.115), (0.055, 0.865, 0.180)], [0.275, 0.215, 0.132, 0.068, 0.022]), 0.12)
+    h.add(limb([(0, 0.10, 0.03), (0, -0.05, 0.02)], [0.20, 0.13]), 0.10)
+    o = h.mesh(bk, 0.0085, 6500)
+    edge = lambda x, y, z: y - (0.182 + 0.42 * x * x + 0.018 * np.sin(x * 9) * (z < 0))
+    dye(o, on(edge), wh, h)
+    z = float(front(h, [(0, 0.305)], 0)[0][2])
+    red = M('EYE nose', 0xE01C28, 0.08)
+    nose = [ell((0, 0.305, z - 0.042), (0.122, 0.115, 0.112), red, None, 40), ell((0.043, 0.360, z - 0.132), (0.027, 0.017, 0.010), M('EYE glint', 0xFFFFFF, 0.1, 0, 1.5), rot(-28, -20, 0), 16)]
+    head(n, [o] + nose)
+    b = trunk(1.06, 1.04, 0.125)
+    j = b.mesh(wh, 0.010, 3000)
+    group(f'{n}.torso', [j] + scarf(b, y=0.945, R=0.128) + feet(bk, (0.090, 0.050, 0.130), 0), (0, 0.5, 0.2))
+    gloves_ = M('CLOTH duke glove', 0xFFFFFF, 0.55)
+    bare(n, wh, 3, 1.10, palm=gloves_, fat=0.88)
 
 
 def suzanne():
-    n, f = 'suzanne', fur('suzanne', 0x8A5430, 0.7)
-    bpy.ops.mesh.primitive_monkey_add(size=2)
-    o = bpy.context.object
-    # Take out the built-in eyeballs, which are loose pieces
-    bm = bmesh.new(); bm.from_mesh(o.data)
-    seen, isl = set(), []
-    for v in bm.verts:
-        if v in seen:
-            continue
-        st, isle = [v], []
-        seen.add(v)
-        while st:
-            a = st.pop(); isle.append(a)
-            for e in a.link_edges:
-                b = e.other_vert(a)
-                if b not in seen:
-                    seen.add(b); st.append(b)
-        isl.append(isle)
-    isl.sort(key=len)
-    bmesh.ops.delete(bm, geom=[v for i in isl[:-1] for v in i], context='VERTS')
-    k = 0.315
-    # Blender's monkey faces -Y with Z up; ours faces +Y in Blender space
-    for v in bm.verts:
-        x, y, z = v.co
-        t = max(0.0, -z)
-        v.co = C @ V((x * k * (1.06 + 0.22 * t), z * k * (0.95 - 0.12 * t) + 0.37, y * k + 0.03))
-    bm.to_mesh(o.data); bm.free()
-    o.data.materials.clear(); o.data.materials.append(f)
-    mod(o, 'SUBSURF', levels=2, render_levels=2)
-    if 'Col' not in o.data.attributes:
-        o.data.color_attributes.new('Col', 'FLOAT_COLOR', 'POINT')
-    o.data.attributes['Col'].data.foreach_set('color', [1.0] * (4 * len(o.data.vertices)))
-    bake(o); fix(o); o.data.shade_smooth()
-    nk = tint(ell((0, 0.11, 0.05), (0.125, 0.15, 0.125), f), lambda p, q, c: (0.9, 0.9, 0.9))
-    face = rel(0xF1C08E, 0x8A5430)
-    def skin(p, q, c):
-        k = mixc((1.05, 1.05, 1.05), (0.62, 0.58, 0.55), fbm(p, 8))
-        w = max(region(p, (0.115, 0.43, -0.24), (0.125, 0.115, 0.17), 0.12), region(p, (-0.115, 0.43, -0.24), (0.125, 0.115, 0.17), 0.12), region(p, (0, 0.20, -0.25), (0.165, 0.135, 0.2), 0.12), region(p, (0, 0.33, -0.27), (0.07, 0.12, 0.14), 0.12))
-        ears = smooth(0.29, 0.33, abs(p.x)) * smooth(0.05, -0.1, q.z)
-        return mixc(k, face, max(w, ears * 0.85))
-    tint(o, skin)
-    e, l = eyes(0.119, 0.440, -0.203, 0.080, 0x2B6FC9, 13, 1.14, lid=M('suzanne lid', 0xD9A06C, 0.7), pupil=0.5, brow=M('suzanne brow', 0x4A2A14, 0.85), browtilt=0.05)
-    smile(o, 0.115, 0.185, 0.032, M('suzanne mouth', 0x5C2A1C, 0.7), 0.010)
-    nos = both(lambda s: ell((0.022 * s, 0.288, skin_z(o, 0.022 * s, 0.288) + 0.003), (0.011, 0.008, 0.008), M('suzanne mouth', 0x5C2A1C, 0.7), rot(0, 0, 20 * s), 8))
-    head(n, [o, nk] + nos + goggles(0.585, 0.05, 20, 0xFF8A1F, 0.262, 0x1E3FA8, 0.1, 0.082) + tuft((0, 0.63, 0.02), f, 3, 0.14, 24, 0.042) + e, l)
-    t = tube([(0, 0, 0), (0, 0.0, 0.2), (0.1, 0.12, 0.36), (0.16, 0.36, 0.38), (0.06, 0.52, 0.36), (-0.04, 0.44, 0.36), (0.02, 0.36, 0.36)], [0.045, 0.045, 0.043, 0.04, 0.037, 0.033, 0.018], f, 14, 7)
-    group(f'{n}.tail', [t], (0, 0, 0), (0, 0.58, 0.4))
-    torso(n, 0.65); arms(n, 0xF1C08E)
+    n, f, face = 'suzanne', fur('suzanne', 0x7C4726, 0.8), skin('suzanne face', 0xF0B983, 0.55)
+    h = Clay()
+    h.add(ball((0, 0.425, 0.045), (0.275, 0.245, 0.262)))
+    h.add(ball((0, 0.415, -0.150), (0.215, 0.110, 0.095)), 0.06)
+    h.add(ball((0, 0.242, -0.150), (0.168, 0.118, 0.158)), 0.07)
+    h.add(ball((0, 0.170, -0.155), (0.115, 0.070, 0.115)), 0.06)
+    h.add(limb([(0, 0.16, 0.05), (0, -0.06, 0.02)], [0.125, 0.088]), 0.08)
+    # The heavy brow that everyone knows from the default monkey
+    h.both(lambda s: limb([(0.012 * s, 0.500, -0.225), (0.105 * s, 0.545, -0.215), (0.205 * s, 0.500, -0.140)], [0.030, 0.034, 0.024]), 0.035)
+    h.add(limb([(0, 0.385, -0.235), (0, 0.318, -0.292)], [0.026, 0.036]), 0.035)
+    h.cuts(lambda s: ball((0.019 * s, 0.306, -0.326), (0.0095, 0.0075, 0.014)), 0.007)
+    bald = Clay(); bald.ops = list(h.ops); bald.lo, bald.hi = h.lo, h.hi
+    for x, l, k in ((-0.045, 0.09, 0.9), (0.0, 0.13, 1.0), (0.045, 0.10, 0.9)):
+        h.add(limb([(x * 0.6, 0.64, 0.03), (x, 0.69, -0.01), (x * 1.5 + 0.02, 0.675 + l * 0.55, -0.035), (x * 1.6 + 0.055, 0.665 + l * 0.7, -0.075)], [0.050 * k, 0.040 * k, 0.026 * k, 0.003], 0.75), 0.022)
+    e = Eyes(0.108, 0.418, -0.148, 0.108, 11, (0.76, 0.86, 0.76), lid=0.90, mood=0.02, slant=0.06).set(h)
+    o = h.mesh(f, 0.0075, 11500)
+    mask = lambda x, y, z: np.maximum(np.minimum.reduce([(np.hypot((x - 0.105) / 0.128, (y - 0.428) / 0.112) - 1) * 0.115, (np.hypot(x / 0.075, (y - 0.33) / 0.12) - 1) * 0.075]), z + 0.055)
+    muzzle = lambda x, y, z: (np.sqrt((x / 0.205) ** 2 + ((y - 0.215) / 0.135) ** 2 + ((z + 0.215) / 0.190) ** 2) - 1) * 0.14
+    whole = lambda x, y, z: np.minimum(mask(x, y, z), muzzle(x, y, z))
+    dye(o, flip(whole), face, h)
+    mouths(h, 0.112, 0.196, 0.036, 0x4E2015, 0.0085, 0.082, teeth=0.26)
+    brows(h, [(0.045, 0.548), (0.108, 0.576), (0.190, 0.545)], [0.010, 0.016, 0.005], fur('suzanne brow', 0x3E210F, 0.85), 0.002)
+    head(n, [o] + e.balls(0x2E7BD6, 0.64) + goggles(bald, 0xFF8A1F, 0.640, 0.050, 26, 0.27, 0.098, 0.066, 0x24408F, 0x2A2C33), e.shut(face))
+    def ear(s):
+        c = Clay().add(ball((0.345 * s, 0.415, 0.055), (0.098, 0.112, 0.042), rot(0, s * 22, 0))).add(ball((0.262 * s, 0.40, 0.06), (0.05, 0.06, 0.05)), 0.03)
+        c.cut(ball((0.350 * s, 0.415, 0.005), (0.066, 0.080, 0.036), rot(0, s * 22, 0)), 0.014)
+        a = c.mesh(f, 0.0075, 1000)
+        return [dye(a, on(lambda x, y, z: np.sqrt(((x - 0.350 * s) / 0.074) ** 2 + ((y - 0.415) / 0.088) ** 2 + ((z - 0.005) / 0.045) ** 2) - 1.0), face, c)]
+    pair(n, ear, (0.27, 0.40, 0.06))
+    t = Clay().add(limb([(0, 0, 0), (0, 0.0, 0.2), (0.1, 0.12, 0.36), (0.16, 0.36, 0.38), (0.06, 0.52, 0.36), (-0.04, 0.44, 0.36), (0.02, 0.36, 0.36)], [0.048, 0.046, 0.044, 0.041, 0.038, 0.034, 0.024]), 0.01)
+    group(f'{n}.tail', [t.mesh(f, 0.009, 1500)], (0, 0, 0), (0, 0.58, 0.4))
+    # Dungarees over a striped jersey
+    b = trunk(1.0)
+    j = b.mesh(M('CLOTH jersey', 0xF7F4EA, 0.85), 0.010, 4200)
+    dye(j, on(lambda x, y, z: np.abs(((y + 0.06 * z) * 15.0) % 1 - 0.5) / 15 - 0.013), piping(0.85), b)
+    dye(j, flip(lambda x, y, z: np.minimum(y - 0.690, np.maximum.reduce([x - 0.098 - 0.25 * (0.80 - y), y - 0.825, z - 0.14]))), suit(0.8), b)
+    straps = both(lambda s: cord(b, [(0.075 * s, 0.815, 0.0), (0.092 * s, 0.88, 0.03), (0.105 * s, 0.93, 0.14), (0.085 * s, 0.87, 0.29), (0.045 * s, 0.72, 0.34)], 0.021, suit(0.8), 0.003, 8, flat=0.4))
+    btn = [ell(tuple(map(float, front(b, [(0.078 * s, 0.808)], 0.008)[0])), (0.013, 0.013, 0.006), M('brass', 0xE8B64C, 0.25, 1.0), None, 14) for s in (-1, 1)]
+    pocket = [line(b, [(-0.05, 0.775), (-0.05, 0.715), (0, 0.702), (0.05, 0.715), (0.05, 0.775), (-0.05, 0.775)], 0.0035, piping(0.85), 0.0, 0.8, 4)]
+    group(f'{n}.torso', [j] + straps + btn + pocket + scarf(b, y=0.952, r=0.028) + boots(M('CLOTH boot2', 0x5A3A22, 0.6)), (0, 0.5, 0.2))
+    bare(n, f, 4, 1.02, palm=face, sleeve_=(M('CLOTH jersey', 0xF7F4EA, 0.85), 1.0))
+    for o_ in (bpy.data.objects[f'{n}.arm'],):
+        dye(o_, on(lambda x, y, z: np.abs((z * 15.0) % 1 - 0.5) / 15 - 0.013), piping(0.85))
 
 
 def wilber():
-    n, f = 'wilber', fur('wilber', 0x8B8074, 0.8)
-    h = fuse([ell((0, 0.37, 0.04), (0.315, 0.265, 0.29), f), ell((0, 0.245, -0.20), (0.16, 0.115, 0.22), f), ell((0, 0.265, -0.36), (0.10, 0.08, 0.09), f), ell((0, 0.11, 0.06), (0.15, 0.13, 0.13), f)]
-             + both(lambda s: [ell((0.19 * s, 0.24, -0.03), (0.16, 0.14, 0.19), f), tube([(0.25 * s, 0.26, 0.02), (0.37 * s, 0.20, 0.06), (0.42 * s, 0.14, 0.08)], [0.1, 0.06, 0.005], f), tube([(0.24 * s, 0.17, 0.02), (0.33 * s, 0.10, 0.06), (0.36 * s, 0.045, 0.07)], [0.085, 0.05, 0.005], f)]), f, tris=6000)
-    lo = rel(0xD6CCBE, 0x8B8074)
-    tint(h, lambda p, q, c: mixc(mixc((1.05, 1.05, 1.05), (0.58, 0.56, 0.55), fbm(p, 9)), lo, max(region(p, (0, 0.2, -0.27), (0.17, 0.085, 0.24)), 0.7 * region(p, (0.22, 0.16, -0.08), (0.14, 0.08, 0.2)), 0.7 * region(p, (-0.22, 0.16, -0.08), (0.14, 0.08, 0.2)))))
-    e, l = eyes(0.112, 0.435, -0.235, 0.102, 0x26262C, 14, 1.24, lid=f, pupil=0.5, brow=M('wilber brow', 0x3B342E, 0.85), browtilt=-0.1)
-    line = M('wilber line', 0x2E2622, 0.7)
-    smile(h, 0.12, 0.19, 0.03, line, 0.010)
-    nose = [ell((0, 0.315, -0.435), (0.082, 0.058, 0.055), black(), None, 26), ell((0.022, 0.348, -0.472), (0.026, 0.012, 0.01), white(), rot(-30, 0, 0), 12)]
+    n, f, pale = 'wilber', fur('wilber', 0x85786A, 0.85), fur('wilber pale', 0xE2D8C8, 0.85)
+    ink = fur('wilber dark', 0x3B332D, 0.85)
+    h = Clay()
+    h.add(ball((0, 0.385, 0.04), (0.280, 0.245, 0.262)))
+    h.add(limb([(0, 0.275, -0.10), (0, 0.262, -0.26), (0, 0.262, -0.365)], [0.150, 0.112, 0.078]), 0.09)
+    h.both(lambda s: ball((0.155 * s, 0.250, -0.04), (0.130, 0.115, 0.145)), 0.06)
+    h.add(ball((0, 0.168, -0.225), (0.092, 0.060, 0.120)), 0.05)
+    h.add(limb([(0, 0.16, 0.05), (0, -0.06, 0.02)], [0.125, 0.090]), 0.08)
+    for a, b_, r in (((0.20, 0.30, 0.03), (0.390, 0.265, 0.085), 0.080), ((0.20, 0.24, 0.02), (0.385, 0.150, 0.080), 0.085), ((0.15, 0.18, 0.0), (0.295, 0.045, 0.060), 0.080)):
+        h.both(lambda s: limb([(a[0] * s, *a[1:]), ((a[0] * 0.45 + b_[0] * 0.55) * s, a[1] * 0.45 + b_[1] * 0.55 - 0.014, b_[2]), (b_[0] * s, *b_[1:])], [r, r * 0.66, 0.004], 0.62, (0.35 * s, 0, -1)), 0.035)
+    for x, l in ((-0.07, 0.09), (-0.01, 0.15), (0.055, 0.11)):
+        h.add(limb([(x * 0.7, 0.60, 0.05), (x, 0.655, -0.01), (x * 1.3 - 0.015, 0.655 + l * 0.6, -0.045), (x * 1.4 - 0.055, 0.640 + l * 0.8, -0.105)], [0.055, 0.045, 0.030, 0.003], 0.7), 0.025)
+    e = Eyes(0.112, 0.425, -0.140, 0.128, 11, (0.78, 0.98, 0.80), lid=0.98, mood=-0.04, slant=0.02).set(h)
+    o = h.mesh(f, 0.0076, 12000)
+    dye(o, flip(lambda x, y, z: np.maximum(y - (0.258 + 0.05 * step(0.05, 0.17, x) - 0.03 * step(-0.2, -0.36, z) * 0 - 0.5 * np.clip(x - 0.20, 0, 1)), z - 0.02 - 0.5 * (0.24 - y))), pale, h)
+    shade(o, lambda x, y, z: blend((1.12, 1.10, 1.06), (0.78, 0.76, 0.76), step(0.0, 0.28, z)))
+    ns = Clay().add(ball((0, 0.330, -0.425), (0.082, 0.060, 0.056))).cuts(lambda s: ball((0.034 * s, 0.312, -0.478), (0.014, 0.010, 0.014)), 0.008)
+    nose = [ns.mesh(M('EYE wilber nose', 0x0E0D10, 0.14), 0.006, 900), spot(ns, 0.026, 0.358, (0.022, 0.009, 0.007), M('EYE glint', 0xFFFFFF, 0.1, 0, 1.5))]
+    mouths(h, 0.112, 0.200, 0.040, 0x2E2622, 0.0088, 0.075, teeth=0.24)
+    phil = line(h, [(0, 0.285), (0, 0.245), (0, 0.206)], 0.0045, M('mouth 2E2622', 0x2E2622, 0.7))
+    brows(h, [(0.045, 0.580), (0.118, 0.618), (0.205, 0.585)], [0.010, 0.0175, 0.005], ink, 0.004)
     # A paintbrush held in the teeth, loaded with the kart's own colour
-    a, b = V((-0.10, 0.185, -0.30)), V((0.42, 0.165, -0.42))
-    d = (b - a).normalized()
-    wood, tip = M('brush wood', 0xE0A33C, 0.35), paint()
-    brush = [tube([a, a.lerp(b, 0.5), b], [0.011, 0.018, 0.015], wood, 12), tube([b - d * 0.01, b + d * 0.06], [0.019, 0.026], chrome(), 14, cap=True), tube([b + d * 0.055, b + d * 0.11, b + d * 0.155, b + d * 0.21 + V((0, 0.02, 0))], [0.027, 0.036, 0.026, 0.003], tip, 14, 4)]
-    head(n, [h] + nose + brush + tuft((0, 0.60, 0.0), f, 3, 0.16) + e, l)
-    pair(n, lambda s: ear(s, (0.2, 0.56, 0.07), (0.33, 0.88, 0.12), 0.12, f, M('wilber inner', 0x4B4038, 0.9)), (0.2, 0.58, 0.07))
-    t = tube([(0, 0, 0), (0, 0.05, 0.16), (0.04, 0.18, 0.32), (0.05, 0.40, 0.38), (0.02, 0.58, 0.32)], [0.05, 0.09, 0.13, 0.115, 0.006], f, 18, 7)
-    tint(t, lambda p, q, c: mixc((1, 1, 1), lo, smooth(0.40, 0.46, p.y)))
-    group(f'{n}.tail', [t], (0, 0, 0), (0, 0.6, 0.42))
-    torso(n, 0.65); arms(n, 0x8B8074)
+    a, b_ = V((-0.02, 0.188, -0.330)), V((0.42, 0.172, -0.415))
+    d = (b_ - a).normalized()
+    wood, tip = M('brush wood', 0xE0A33C, 0.35), M('PAINT wet', 0xF2541B, 0.15)
+    brush = [tube([a, a.lerp(b_, 0.35), a.lerp(b_, 0.8), b_], [0.009, 0.015, 0.018, 0.013], wood, 14), tube([b_ - d * 0.008, b_ + d * 0.03, b_ + d * 0.062], [0.0165, 0.021, 0.024], M('ferrule', 0xD9DEE6, 0.2, 1.0), 18), torus(b_ + d * 0.02, 0.0205, 0.003, chrome(), rot(0, 0, 90), 18, 6),
+             tube([b_ + d * 0.055, b_ + d * 0.105, b_ + d * 0.155, b_ + d * 0.215 + V((0, 0.024, 0))], [0.025, 0.037, 0.028, 0.002], tip, 18, 5)]
+    head(n, [o, phil] + nose + brush + e.balls(0x4A3A66, 0.60, 0.62, 1.25, cross=0.14), e.shut(f))
+    def ear(s):
+        c = Clay().add(limb([(0.170 * s, 0.55, 0.07), (0.240 * s, 0.70, 0.10), (0.300 * s, 0.86, 0.12)], [0.100, 0.085, 0.008], 0.55, (0.3 * s, 0, -1)), 0.01)
+        c.cut(limb([(0.175 * s, 0.58, 0.005), (0.243 * s, 0.715, 0.05), (0.290 * s, 0.82, 0.088)], [0.064, 0.052, 0.004], 0.6, (0.3 * s, 0, -1)), 0.012)
+        a_ = c.mesh(f, 0.007, 1500)
+        dye(a_, on(lambda x, y, z: np.maximum(limb([(0.175 * s, 0.58, 0.005), (0.243 * s, 0.715, 0.05), (0.290 * s, 0.82, 0.088)], [0.071, 0.059, 0.010], 0.6, (0.3 * s, 0, -1))(np.stack([x, y, z], 1)), y - 0.86)), fur('wilber inner', 0xC9998A, 0.85), c)
+        return [a_]
+    pair(n, ear, (0.18, 0.57, 0.07))
+    t = Clay().add(limb([(0, 0, 0), (0, 0.05, 0.16), (0.04, 0.18, 0.32), (0.05, 0.40, 0.38), (0.02, 0.60, 0.32)], [0.055, 0.092, 0.132, 0.118, 0.006]), 0.02)
+    for k in range(5):
+        q = TAU * k / 5 + 0.4
+        t.add(limb([(0.045 + 0.06 * math.cos(q), 0.33, 0.36 + 0.06 * math.sin(q)), (0.045 + 0.105 * math.cos(q), 0.45, 0.365 + 0.105 * math.sin(q)), (0.035 + 0.08 * math.cos(q), 0.555, 0.35 + 0.08 * math.sin(q))], [0.055, 0.042, 0.003]), 0.03)
+    tl = t.mesh(f, 0.011, 3000)
+    dye(tl, on(lambda x, y, z: 0.40 + 0.025 * np.abs(((np.arctan2(z - 0.36, x - 0.045) * 1.9) % 2) - 1) - y), pale, t)
+    group(f'{n}.tail', [tl], (0, 0, 0), (0, 0.6, 0.42))
+    # A painter's apron that has seen some work
+    b = trunk(1.02)
+    j = b.mesh(suit(0.8), 0.010, 4200)
+    ap = M('CLOTH apron', 0xF6EFDF, 0.9)
+    dye(j, flip(lambda x, y, z: np.maximum.reduce([x - 0.105 - 0.9 * np.clip(0.78 - y, 0, 0.09), y - 0.850, z - 0.10])), ap, b)
+    straps = both(lambda s: cord(b, [(0.088 * s, 0.845, 0.02), (0.098 * s, 0.92, 0.09), (0.06 * s, 0.955, 0.20)], 0.013, ap, 0.003, 8, flat=0.5))
+    blot = []
+    for x, y, r, col in ((0.055, 0.80, 0.022, 0xE8384F), (-0.060, 0.765, 0.026, 0x2FA8E0), (0.020, 0.735, 0.018, 0xF7C52B), (-0.022, 0.822, 0.013, 0x46B84A), (0.084, 0.745, 0.012, 0x2FA8E0)):
+        blot += [ellipse(b, (x, y), (r, r * 0.9), M(f'CLOTH blot {col:06X}', col, 0.45), 0.003, 0.4, 18, 3), ellipse(b, (x + r * 1.35, y + r * 0.6), (r * 0.32, r * 0.32), M(f'CLOTH blot {col:06X}', col, 0.45), 0.003, 0, 12, 2)]
+    group(f'{n}.torso', [j] + straps + blot + scarf(b, y=0.952, r=0.030) + boots(M('CLOTH boot3', 0x3E3A44, 0.6)), (0, 0.5, 0.2))
+    bare(n, f, 4, 1.02, sleeve_=(suit(0.8), 0.95))
 
 
 def gnu():
-    n, f = 'gnu', fur('gnu', 0x7D5A3C, 0.8)
-    h = fuse([ell((0, 0.41, 0.05), (0.265, 0.235, 0.265), f), ell((0, 0.29, -0.13), (0.175, 0.17, 0.20), f), ell((0, 0.19, -0.27), (0.145, 0.115, 0.125), f), ell((0, 0.11, 0.07), (0.17, 0.14, 0.15), f)] + both(lambda s: ell((0.15 * s, 0.29, 0.02), (0.13, 0.14, 0.18), f)), f, tris=5800)
-    lo, dkc = rel(0xCDB08C, 0x7D5A3C), rel(0x3D2A1C, 0x7D5A3C)
-    tint(h, lambda p, q, c: mixc(mixc(mixc((1.05, 1.05, 1.05), (0.6, 0.56, 0.52), fbm(p, 9)), lo, region(p, (0, 0.18, -0.32), (0.155, 0.115, 0.13), 0.2)), dkc, 0.65 * region(p, (0, 0.40, -0.22), (0.05, 0.16, 0.2), 0.4)))
-    e, l = eyes(0.142, 0.42, -0.185, 0.074, 0x7A4B1E, 26, 1.12, lid=f, pupil=0.55, brow=M('gnu brow', 0x33231A, 0.9), browtilt=-0.2)
-    line = M('gnu line', 0x33201A, 0.7)
-    smile(h, 0.095, 0.142, 0.022, line, 0.010)
-    nos = both(lambda s: ell((0.062 * s, 0.232, skin_z(h, 0.062 * s, 0.232) + 0.006), (0.027, 0.02, 0.014), line, rot(0, 0, 24 * s), 12))
-    ivory = M('gnu horn', 0xE6D3A8, 0.35)
-    horns = both(lambda s: tint(tube([(0.10 * s, 0.60, 0.05), (0.26 * s, 0.625, 0.05), (0.40 * s, 0.655, 0.03), (0.445 * s, 0.79, 0.0), (0.36 * s, 0.89, -0.03), (0.285 * s, 0.86, -0.05)], [0.075, 0.066, 0.055, 0.042, 0.026, 0.004], ivory, 18, 7),
-                                      lambda p, q, c: mixc((1, 1, 1), (0.45, 0.35, 0.25), 0.55 * smooth(0.3, 0.9, math.sin(p.x * 95 + p.y * 40)) * smooth(0.42, 0.2, abs(p.x)))))
-    hair = M('gnu hair', 0x35241A, 0.9)
-    fringe = [tube([(x, 0.62, 0.02), (x * 1.2 + 0.01, 0.615, -0.13), (x * 1.5, 0.53 - 0.03 * (k % 2), -0.215)], [0.05, 0.045, 0.004], hair, 10, 4) for k, x in enumerate((-0.085, -0.045, 0.0, 0.045, 0.085))]
-    mane = [tube([(x, 0.60 - 0.09 * k, 0.24 + 0.01 * k), (x * 1.3, 0.56 - 0.09 * k, 0.36), (x * 1.5, 0.48 - 0.09 * k, 0.40)], [0.07, 0.05, 0.004], hair, 10, 4) for k in range(4) for x in (-0.07, 0.07)]
-    # The beard
-    beard = [tube([(x, 0.10, -0.25 + abs(x) * 0.5), (x * 1.15, 0.0, -0.275 + abs(x) * 0.4), (x * 0.7, -0.12 + abs(x) * 0.5, -0.25)], [0.045, 0.045, 0.004], M('gnu beard', 0xCDB08C, 0.9), 10, 5) for x in (-0.09, -0.045, 0, 0.045, 0.09)]
-    head(n, [h] + nos + horns + fringe + mane + beard + e, l)
-    pair(n, lambda s: ear(s, (0.245, 0.47, 0.08), (0.46, 0.385, 0.09), 0.075, f, M('gnu inner', 0xC98F74, 0.85)), (0.24, 0.47, 0.08))
-    group(f'{n}.tail', [tube([(0, 0, 0), (0, -0.02, 0.16), (0.05, 0.02, 0.32)], [0.032, 0.026, 0.024], f, 12, 5)] + [tube([(0.05, 0.02, 0.31), (0.06 + a, 0.05 + b, 0.41), (0.07 + a * 0.6, 0.12 + b, 0.52)], [0.03, 0.045, 0.004], hair, 10, 4) for a, b in ((0, 0.02), (0.035, 0), (-0.035, 0), (0, -0.03))], (0, 0, 0), (0, 0.6, 0.4))
-    torso(n, 0.65, 1.08); arms(n, 0x4A3424)
+    n, f = 'gnu', fur('gnu', 0x74502F, 0.85)
+    pale, dk, line_ = skin('gnu muzzle', 0xCDAA82, 0.6), fur('gnu hair', 0x2F1F15, 0.9), 0x2C1A13
+    h = Clay()
+    h.add(ball((0, 0.425, 0.05), (0.250, 0.225, 0.245)))
+    h.add(limb([(0, 0.345, -0.08), (0, 0.255, -0.215), (0, 0.215, -0.290)], [0.190, 0.158, 0.120]), 0.09)
+    h.both(lambda s: ball((0.076 * s, 0.232, -0.330), (0.078, 0.070, 0.072)), 0.045)
+    h.add(ball((0, 0.148, -0.250), (0.108, 0.060, 0.110)), 0.05)
+    h.both(lambda s: ball((0.140 * s, 0.300, 0.02), (0.115, 0.125, 0.160)), 0.07)
+    h.add(limb([(0, 0.17, 0.06), (0, -0.06, 0.02)], [0.145, 0.098]), 0.08)
+    h.cuts(lambda s: ball((0.074 * s, 0.248, -0.402), (0.025, 0.018, 0.020), rot(0, 0, 28 * s)), 0.012)
+    e = Eyes(0.128, 0.442, -0.118, 0.096, 18, (0.82, 0.88, 0.76), lid=0.78, mood=-0.14, slant=-0.02).set(h)
+    o = h.mesh(f, 0.0076, 11000)
+    dye(o, flip(lambda x, y, z: (np.sqrt((x / 0.185) ** 2 + ((y - 0.195) / 0.110) ** 2 + ((z + 0.330) / 0.180) ** 2) - 1) * 0.11), pale, h)
+    shade(o, lambda x, y, z: blend((1.08, 1.05, 1.02), (0.74, 0.70, 0.68), step(0.0, 0.26, z)))
+    mouths(h, 0.092, 0.168, 0.026, line_, 0.0088, 0.055, teeth=0.32)
+    brows(h, [(0.052, 0.565), (0.125, 0.570), (0.205, 0.525)], [0.014, 0.019, 0.006], dk, 0.004)
+    ivory = M('gnu horn', 0xE9D6AC, 0.34)
+    def grow(s):
+        c = Clay().add(limb([(0.085 * s, 0.600, 0.05), (0.24 * s, 0.630, 0.055), (0.385 * s, 0.655, 0.035), (0.445 * s, 0.775, 0.0), (0.375 * s, 0.885, -0.03), (0.290 * s, 0.865, -0.055)], [0.082, 0.070, 0.058, 0.044, 0.027, 0.003], sub=8), 0.02)
+        c.warp(lambda p: 0.0045 * np.sin(np.abs(p[:, 0]) * 135 + p[:, 1] * 60) * step(0.44, 0.24, np.abs(p[:, 0])) * step(0.80, 0.70, p[:, 1]))
+        m_ = c.mesh(ivory, 0.0085, 1700)
+        return shade(m_, lambda x, y, z: blend((0.62, 0.50, 0.38), (1, 1, 1), np.maximum(step(0.12, 0.30, np.abs(x)), 0.0)) * blend((1, 1, 1), (0.55, 0.46, 0.40), step(0.36, 0.29, np.abs(x)) * step(0.80, 0.86, y)))
+    # Curls over the brow, a mane, and the beard
+    hair = Clay()
+    for k, x in enumerate((-0.10, -0.055, -0.005, 0.045, 0.095)):
+        hair.add(limb([(x * 0.7, 0.640, 0.05), (x, 0.672, -0.06), (x * 1.15, 0.625, -0.175), (x * 1.3 + 0.012, 0.560 - 0.018 * (k % 2), -0.215)], [0.055, 0.052, 0.042, 0.004], 0.8, (0, 0.6, -1)), 0.014)
+    for k in range(5):
+        y, z = 0.62 - 0.105 * k, 0.215 + 0.05 * math.sin(k * 0.8)
+        for x in (-0.075, 0, 0.075):
+            hair.add(limb([(x, y, z), (x * 1.35, y - 0.035, z + 0.085), (x * 1.6, y - 0.12, z + 0.105)], [0.066, 0.050, 0.004], 0.85), 0.014)
+    beard = Clay()
+    for x, l in ((-0.075, 0.13), (-0.040, 0.185), (0.0, 0.215), (0.040, 0.185), (0.075, 0.13)):
+        beard.add(limb([(x, 0.140, -0.265 + abs(x) * 0.5), (x * 1.25, 0.118 - l * 0.45, -0.290 + abs(x) * 0.4), (x * 0.85 + 0.01, 0.118 - l, -0.262)], [0.040, 0.041, 0.003], 0.85), 0.012)
+    head(n, [o, grow(-1), grow(1), hair.mesh(dk, 0.009, 3200), beard.mesh(fur('gnu beard', 0xE0CBA8, 0.9), 0.0075, 1500)] + e.balls(0x8A5A22, 0.66, 0.55), e.shut(f))
+    def ear(s):
+        c = Clay().add(limb([(0.215 * s, 0.475, 0.08), (0.33 * s, 0.440, 0.09), (0.455 * s, 0.375, 0.09)], [0.052, 0.074, 0.006], 0.5, (0, 0.5, -1)), 0.01)
+        c.cut(limb([(0.250 * s, 0.470, 0.030), (0.335 * s, 0.445, 0.045), (0.42 * s, 0.395, 0.060)], [0.026, 0.044, 0.004], 0.6, (0, 0.5, -1)), 0.012)
+        a_ = c.mesh(f, 0.007, 1000)
+        return [dye(a_, limb([(0.245 * s, 0.473, 0.022), (0.335 * s, 0.448, 0.038), (0.425 * s, 0.392, 0.055)], [0.030, 0.049, 0.005], 0.8, (0, 0.5, -1)), skin('gnu inner', 0xD9A088, 0.7), c)]
+    pair(n, ear, (0.22, 0.475, 0.08))
+    tl = Clay().add(limb([(0, 0, 0), (0, -0.02, 0.16), (0.05, 0.02, 0.32)], [0.036, 0.028, 0.026]), 0.01)
+    tf = Clay()
+    for a, b_ in ((0, 0.02), (0.035, 0), (-0.035, 0), (0, -0.03)):
+        tf.add(limb([(0.05, 0.02, 0.30), (0.06 + a, 0.05 + b_, 0.41), (0.07 + a * 0.6, 0.13 + b_, 0.52)], [0.034, 0.048, 0.003]), 0.012)
+    group(f'{n}.tail', [tl.mesh(f, 0.008, 500), tf.mesh(dk, 0.008, 800)], (0, 0, 0), (0, 0.6, 0.4))
+    # A knitted poncho with a patterned border
+    b = trunk(1.08, 1.04)
+    b.add(ball((0, 0.83, 0.15), (0.255, 0.105, 0.185)), 0.05)
+    j = b.mesh(suit(0.9), 0.010, 4200)
+    cr = M('CLOTH poncho', 0xF3E3C2, 0.9)
+    hem = lambda x, y, z: y - (0.775 - 0.45 * np.clip(0.19 - x, 0, 0.19) * (z < 0.15) - 0.25 * np.clip(0.19 - x, 0, 0.19) * (z >= 0.15))
+    dye(j, flip(lambda x, y, z: np.abs(hem(x, y, z) - 0.050) - 0.0085), piping(0.9), b)
+    dye(j, flip(lambda x, y, z: np.abs(hem(x, y, z) - 0.018 - 0.010 * np.abs(((np.arctan2(z - 0.15, x) * 7) % 2) - 1)) - 0.0065), cr, b)
+    dye(j, flip(lambda x, y, z: np.maximum(hem(x, y, z), 0.70 - y - 9)), M('CLOTH gnu shirt', 0x3C3A44, 0.85), b)
+    nk = fleece([(0.112 * math.cos(a), 0.942, 0.147 + 0.110 * math.sin(a)) for a in [TAU * i / 16 for i in range(17)]], 0.032, piping(0.9), 1100)
+    group(f'{n}.torso', [j, nk] + boots(M('CLOTH boot', 0x4A2A1A, 0.6)), (0, 0.5, 0.2))
+    bare(n, f, 3, 1.10, fat=1.0, sleeve_=(M('CLOTH gnu shirt', 0x3C3A44, 0.85), 1.0))
 
 
 def godette():
-    n, f = 'godette', fur('godette', 0xFFD3C0, 0.55)
-    h = fuse([ell((0, 0.35, -0.005), (0.275, 0.275, 0.262), f, None, 28), ell((0, 0.225, -0.07), (0.20, 0.155, 0.185), f, None, 28), ell((0, 0.165, -0.12), (0.105, 0.075, 0.10), f), ell((0, 0.06, 0.05), (0.082, 0.13, 0.082), f)] + both(lambda s: ell((0.268 * s, 0.32, 0.02), (0.035, 0.06, 0.045), f)), f, tris=5200)
-    pink = lin(0xF29C9C)
-    tint(h, lambda p, q, c: mixc((1, 1, 1), tuple(a / b for a, b in zip(pink, lin(0xFFD3C0))), 0.7 * max(region(p, (0.165, 0.245, -0.18), (0.062, 0.036, 0.1), 0.6), region(p, (-0.165, 0.245, -0.18), (0.062, 0.036, 0.1), 0.6))))
-    blue = M('godette hair', 0x3F86BE, 0.42)
-    e, l = eyes(0.122, 0.325, -0.205, 0.08, 0x27C9A8, 20, 1.3, lash=M('lash', INK, 0.6), lid=f, pupil=0.45, brow=M('godette brow', 0x1F5D92, 0.7), browtilt=0.0)
-    smile(h, 0.058, 0.187, 0.016, M('godette lip', 0xB4544F, 0.6), 0.0075, open_=0.95)
-    nose = ell((0, 0.247, skin_z(h, 0, 0.247) + 0.012), (0.017, 0.015, 0.022), f, None, 10)
-    # Hair: a cap open at the face, then a fringe of locks laid over it
-    cap = cut(ell((0, 0.385, 0.03), (0.312, 0.30, 0.292), blue, None, 40), box((0, 0.20, -0.25), (0.262, 0.245, 0.25), blue, 0.05, rot(4, 0, 0)), 32, 0.012)
-    strand = lambda p, q, c: mixc((1.12, 1.12, 1.1), (0.68, 0.72, 0.8), smooth(-0.6, 0.9, math.sin(p.x * 60 + p.y * 12 + math.sin(p.z * 22) * 1.5)))
-    tint(cap, strand)
-    wht = M('godette streak', 0xFAFBFF, 0.4)
-    locks = []
-    for k, (x, y, w) in enumerate(((-0.215, 0.40, 0.05), (-0.145, 0.445, 0.056), (-0.07, 0.462, 0.056), (0.0, 0.468, 0.054), (0.07, 0.452, 0.05), (0.14, 0.445, 0.056), (0.215, 0.40, 0.05))):
-        z = -math.sqrt(max(0.0, 1 - (x / 0.30) ** 2)) * 0.268
-        locks.append(tube([(x * 0.35, 0.672, -0.03), (x * 0.75, 0.60, z * 0.72), (x, y + 0.03, z), (x * 1.04 + 0.012, y - 0.045, z * 1.02 - 0.005)], [w * 0.6, w, w * 0.85, 0.004], wht if k == 4 else blue, 12, 5, flat=0.55))
-    side = both(lambda s: tube([(0.262 * s, 0.42, -0.10), (0.285 * s, 0.30, -0.085), (0.272 * s, 0.16, -0.075), (0.25 * s, 0.09, -0.07)], [0.042, 0.04, 0.028, 0.003], blue, 12, 5, flat=0.7))
-    nape = [tube([(x, 0.22, 0.25), (x * 1.1, 0.12, 0.25), (x * 1.2, 0.045, 0.215)], [0.06, 0.045, 0.004], blue, 10, 4) for x in (-0.13, -0.045, 0.045, 0.13)]
-    stud = both(lambda s: ell((0.283 * s, 0.268, 0.0), 0.012, M('gold', 0xF7C948, 0.2, 1.0), None, 8))
-    head(n, [h, nose, cap] + locks + side + nape + stud + e, l)
+    n, f = 'godette', skin('godette', 0xFFD2BC, 0.52)
+    blue, tealm = M('HAIR godette', 0x3585C6, 0.36), M('CLOTH teal', 0x1FC7A5, 0.7)
+    h = Clay()
+    h.add(ball((0, 0.375, 0.02), (0.258, 0.250, 0.245)))
+    h.add(ball((0, 0.262, -0.062), (0.205, 0.150, 0.178)), 0.10)
+    h.add(ball((0, 0.165, -0.130), (0.072, 0.048, 0.070)), 0.09)
+    h.both(lambda s: ball((0.115 * s, 0.235, -0.130), (0.078, 0.060, 0.080)), 0.06)
+    h.add(limb([(0, 0.17, 0.045), (0, -0.07, 0.015)], [0.070, 0.062]), 0.05)
+    h.add(limb([(0, 0.285, -0.222), (0, 0.262, -0.248)], [0.010, 0.016]), 0.025)
+    h.both(lambda s: ball((0.262 * s, 0.300, 0.02), (0.024, 0.052, 0.038), rot(0, 0, -10 * s)), 0.02)
+    e = Eyes(0.108, 0.330, -0.130, 0.106, 13, (0.80, 1.02, 0.80), lid=0.92, mood=0.0, slant=0.06, thick=0.013, soft=0.045).set(h)
+    o = h.mesh(f, 0.0072, 8500)
+    blush = [ellipse(h, (0.162 * s, 0.222), (0.036, 0.019), skin('godette blush', 0xFBA59B, 0.6), 0.0028) for s in (-1, 1)]
+    mouths(h, 0.052, 0.180, 0.016, 0x9C3F3E, 0.0065, 0.056, teeth=0.26, ow=(0.026, 0.034))
+    brows(h, [(0.055, 0.468), (0.110, 0.484), (0.178, 0.466)], [0.005, 0.0095, 0.003], M('HAIR brow', 0x1F5D92, 0.5), 0.003)
+    # The hair is one sculpted mass with locks that part round the face
+    cap = Clay().add(ball((0, 0.405, 0.045), (0.292, 0.275, 0.272)))
+    cap.cut(ball((0, 0.265, -0.30), (0.232, 0.235, 0.285)), 0.02)
+    cap.cut(block((0, 0.06, 0.0), (0.4, 0.14, 0.4), 0.02), 0.03)
+    white_ = Clay()
+    fringe = ((-0.225, 0.385, 0.050, 0), (-0.158, 0.425, 0.056, 0), (-0.088, 0.442, 0.056, 0), (-0.018, 0.440, 0.052, 0), (0.052, 0.452, 0.050, 1), (0.122, 0.440, 0.056, 0), (0.195, 0.410, 0.056, 0))
+    for x, y, w, streak in fringe:
+        z = -math.sqrt(max(0.0, 1 - (x / 0.30) ** 2)) * 0.252
+        c = white_ if streak else cap
+        c.add(limb([(x * 0.30 + 0.02, 0.672, 0.02), (x * 0.72 + 0.01, 0.640, z * 0.62), (x, y + 0.075, z * 0.99), (x * 1.03 + 0.016, y - 0.010, z * 1.03 - 0.006), (x * 1.0 + 0.030, y - 0.062, z * 1.0)], [w * 0.7, w, w, w * 0.62, 0.003], 0.5, (x * 2.2, 0.25, z)), 0.010)
+    for s in (-1, 1):
+        cap.add(limb([(0.235 * s, 0.47, -0.06), (0.278 * s, 0.34, -0.085), (0.278 * s, 0.20, -0.080), (0.245 * s, 0.085, -0.075)], [0.050, 0.050, 0.038, 0.003], 0.55, (s, 0, -0.4)), 0.012)
+        cap.add(limb([(0.255 * s, 0.42, 0.05), (0.290 * s, 0.27, 0.06), (0.278 * s, 0.13, 0.07), (0.235 * s, 0.045, 0.075)], [0.06, 0.056, 0.042, 0.003], 0.6, (s, 0, 0)), 0.012)
+    for x in (-0.18, -0.09, 0.0, 0.09, 0.18):
+        cap.add(limb([(x, 0.34, 0.255 - x * x * 2), (x * 1.12, 0.18, 0.285 - x * x * 2), (x * 1.15, 0.045 + abs(x) * 0.1, 0.235 - x * x * 2)], [0.066, 0.056, 0.003], 0.65, (x, 0, 1)), 0.012)
+    hm = cap.mesh(blue, 0.0072, 9000)
+    wm = white_.mesh(M('HAIR streak', 0xF7F9FF, 0.38), 0.0065, 900)
+    gl = lambda x, y, z: blend((0.80, 0.84, 0.92), (1.22, 1.18, 1.10), step(0.52, 0.60, y) * step(0.68, 0.61, y) + 0.35 * step(0.1, 0.4, y))
+    shade(hm, gl)
+    stud = both(lambda s: ell((0.270 * s, 0.252, 0.0), 0.012, M('gold', 0xF7C948, 0.2, 1.0), None, 10))
+    head(n, [o, hm, wm] + blush + stud + e.balls(0x1FC3A0, 0.70, 0.50, 1.25, glint=1.2) + e.lashes(0.085, 0.36), e.shut(f))
     def bun(s):
-        c = V((0.245 * s, 0.63, 0.10))
-        coil = [tube([c + V((0.088 * math.cos(a * 1.0 + t) * (1 - 0.0), 0.088 * math.sin(a + t), 0.06 * math.cos(3 * a))) for a in [TAU * k / 12 for k in range(13)]], 0.042, blue, 10, 2, cap=False) for t in (0,)]
-        b = tint(ell(c, (0.108, 0.108, 0.10), blue, None, 24), lambda p, q, k: mixc((1.1, 1.1, 1.08), (0.7, 0.74, 0.82), smooth(-0.6, 0.9, math.sin(math.atan2(p.y - c.y, p.x - c.x) * 7 + 14 * (p - c).length * 6))))
-        return [b] + coil + [torus(c - V((0.055 * s, 0.07, 0.02)), 0.062, 0.017, M('godette teal', 0x1FC7A5, 0.5), rot(0, 0, 38 * s), 22, 8)]
-    pair(n, bun, (0.2, 0.55, 0.09))
-    teal, ribbon, grey, w = M('godette teal', 0x1FC7A5, 0.5), M('godette ribbon', 0x1C1C22, 0.6), M('godette pack', 0x55565C, 0.7), M('godette white', 0xF7F8FB, 0.65)
-    ex = both(lambda s: [plate([(0, 0), (0.115 * s, -0.012), (0.095 * s, -0.095), (0.022 * s, -0.062)], 0.018, teal, rot(-26, -s * 22, 0), (0.008 * s, 0.965, 0.02), 0.006),
-                         plate([(0, 0), (0.10 * s, 0.045), (0.105 * s, -0.045)], 0.022, ribbon, rot(-14, -s * 10, 0), (0, 0.885, -0.028), 0.008),
-                         plate([(0, 0), (0.055 * s, -0.015), (0.065 * s, -0.175), (0.02 * s, -0.15)], 0.014, ribbon, rot(-8, -s * 6, 0), (0.004 * s, 0.875, -0.03), 0.005)])
-    ex += [ell((0, 0.885, -0.045), (0.021, 0.021, 0.013), M('godette hair', 0x3F86BE, 0.42), None, 14), box((0, 0.775, 0.40), (0.165, 0.165, 0.07), grey, 0.05, None, 4), box((0, 0.725, 0.475), (0.115, 0.075, 0.02), M('godette pack2', 0x3D3E44, 0.7), 0.015)]
-    ex += both(lambda s: tube([(0.12 * s, 0.93, 0.32), (0.15 * s, 0.94, 0.12), (0.145 * s, 0.80, -0.0), (0.16 * s, 0.63, 0.04)], 0.019, grey, 8, 5, flat=0.5))
-    ex += [torus((0, 0.845, 0.155), 0.196, 0.024, w, None, 36, 8, 1.5)]
-    torso(n, 0.8, 0.88, ex); arms(n, 0xF7F8FB, 0.8)
+        c0 = V((0.232 * s, 0.655, 0.09))
+        c = Clay()
+        for k in range(3):
+            a0 = TAU * k / 3 + 0.4
+            c.add(limb([c0 + V((0.066 * math.cos(a0 + t), 0.066 * math.sin(a0 + t), 0.034 * math.cos(1.5 * t + k * 2.1))) for t in (0, 0.8, 1.6, 2.4, 3.1)], [0.034, 0.052, 0.056, 0.050, 0.022]), 0.006)
+        c.add(ball(c0, 0.062), 0.01)
+        b_ = c.mesh(blue, 0.0072, 2000)
+        d = V((0.55 * s, 0.75, 0.05)).normalized()
+        return [b_, torus(c0 - d * 0.072, 0.062, 0.019, tealm, rot(0, 0, -34 * s), 26, 10, 1.1)]
+    pair(n, bun, (0.2, 0.60, 0.09))
+    # A cropped jacket over a white shirt, a ribbon, and a backpack with a flap
+    w = M('CLOTH white', 0xF8F9FC, 0.8)
+    b = trunk(0.90, 0.92, 0.068)
+    j = b.mesh(suit(0.7), 0.009, 4200)
+    dye(j, flip(lambda x, y, z: np.maximum.reduce([x - 0.034 - 0.30 * np.clip(y - 0.70, 0, 1), 0.66 - y, z - 0.02])), w, b)
+    dye(j, on(lambda x, y, z: np.abs(y - 0.655) - 0.018), dark(), b)
+    lap = both(lambda s: cord(b, [(0.030 * s, 0.665, -0.05), (0.052 * s, 0.76, 0.0), (0.090 * s, 0.88, 0.03), (0.088 * s, 0.935, 0.10)], [0.008, 0.013, 0.021, 0.018], tealm, 0.003, 8, flat=0.5))
+    rib = M('CLOTH ribbon', 0x23232B, 0.7)
+    fz = float(front(b, [(0, 0.875)], 0)[0][2])
+    rb = Clay().both(lambda s: limb([(0, 0.878, fz - 0.014), (0.034 * s, 0.892, fz - 0.018), (0.068 * s, 0.890, fz - 0.008)], [0.010, 0.026, 0.032], 0.4), 0.006).add(ball((0, 0.878, fz - 0.018), (0.015, 0.016, 0.013)), 0.005).both(lambda s: limb([(0, 0.872, fz - 0.012), (0.020 * s, 0.82, fz - 0.014), (0.034 * s, 0.775, fz - 0.012)], [0.008, 0.018, 0.014], 0.35), 0.005).mesh(rib, 0.0058, 1300)
+    col = [collar(w, 0.082, 0.036, 0.930, 0.014, 0.045, 0.014)]
+    bp = Clay().add(block((0, 0.785, 0.385), (0.150, 0.155, 0.078), 0.058)).add(block((0, 0.745, 0.462), (0.105, 0.072, 0.028), 0.024), 0.012)
+    bm_ = bp.mesh(M('CLOTH pack', 0x565A66, 0.8), 0.009, 1600)
+    dye(bm_, on(lambda x, y, z: np.maximum(0.868 - y + 0.10 * np.cos(x * 9) * 0.3, 0.30 - z)), tealm, bp)
+    strap = both(lambda s: cord(b, [(0.10 * s, 0.90, 0.27), (0.125 * s, 0.925, 0.15), (0.128 * s, 0.84, 0.03), (0.135 * s, 0.74, 0.02), (0.165 * s, 0.68, 0.14)], 0.018, M('CLOTH pack', 0x565A66, 0.8), 0.003, 8, flat=0.45))
+    group(f'{n}.torso', [j, rb, bm_] + lap + col + strap + boots(w, None, 0.9), (0, 0.5, 0.2))
+    gloves(n, 0x2A2B34, band=tealm, sleeve_=suit(0.7), fat=0.9, size=0.92)
 
 
 CAST = dict(ferris=(ferris, 0x3C4454, 0xFF8A1F), tux=(tux, 0x23262F, 0xF7B500), gopher=(gopher, 0x1697C9, 0xF06A9B), konqi=(konqi, 0xC22A2A, 0xF4F6FA), zero=(zero, 0xF7A41D, 0x23262F),

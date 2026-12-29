@@ -1,5 +1,6 @@
 // Every Blender model uses this. The first UV holds (roughness, finish code):
-// 0-100 metal percent, 110 kart paint, 120 kart trim, 130 wheel rims, 200 glow, 240 haze.
+// 0-100 metal percent, 110 kart paint, 120 kart trim, 130 wheel rims, 135 skin, 140 fur, 145 cloth,
+// 200 glow, 240 haze.
 import bevy_pbr::render::{
     mesh_functions,
     mesh_view_bindings::view,
@@ -139,6 +140,31 @@ fn pattern(kind: i32, p: vec3<f32>, w: f32) -> f32 {
     return 0.0;
 }
 
+fn hash3(p: vec3<f32>) -> f32 {
+    var q = fract(p * 0.1031);
+    q += dot(q, q.zyx + 31.32);
+    return fract((q.x + q.y) * q.z);
+}
+fn noise3(p: vec3<f32>) -> f32 {
+    let i = floor(p);
+    let f = p - i;
+    let u = f * f * (3.0 - 2.0 * f);
+    let e = vec2(0.0, 1.0);
+    return mix(
+        mix(mix(hash3(i), hash3(i + e.yxx), u.x), mix(hash3(i + e.xyx), hash3(i + e.yyx), u.x), u.y),
+        mix(mix(hash3(i + e.xxy), hash3(i + e.yxy), u.x), mix(hash3(i + e.xyy), hash3(i + e.yyy), u.x), u.y), u.z);
+}
+// Height of the nap at `p`: fur is combed down and back, cloth is woven.
+fn nap(fur: bool, p: vec3<f32>) -> f32 {
+    if fur {
+        let comb = vec3(0.0, -0.64, 0.768);
+        let q = p - comb * dot(p, comb) * 0.86;
+        return noise3(q * 105.0) * 0.65 + noise3(q * 230.0 + 9.0) * 0.35;
+    }
+    let q = p * 420.0;
+    return 0.5 + 0.25 * (sin(q.x + q.z) * sin(q.y) + sin(q.y + q.z) * sin(q.x));
+}
+
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     // Karts right up against the camera dissolve, so they never block the view
@@ -167,6 +193,38 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     pbr.material.perceptual_roughness = max(in.uv.x, 0.045);
     pbr.material.metallic = min(code, 100.0) * 0.01;
+    if code > 132.0 {
+        // Living things and their clothes
+        pbr.material.metallic = 0.0;
+        let away = distance(in.world_position.xyz, view.world_position);
+        let fur = code > 137.0 && code < 142.0;
+        let near = smoothstep(select(6.0, 10.0, fur), 2.0, away);
+        if code > 137.0 && near > 0.01 {
+            let m = mesh_functions::get_local_from_world(in.instance_index);
+            let p = (m * in.world_position).xyz;
+            let dx = dpdx(in.world_position.xyz);
+            let dy = dpdy(in.world_position.xyz);
+            let h = nap(fur, p);
+            let hx = nap(fur, p + (m * vec4(dx, 0.0)).xyz) - h;
+            let hy = nap(fur, p + (m * vec4(dy, 0.0)).xyz) - h;
+            let r1 = cross(dy, pbr.N);
+            let r2 = cross(pbr.N, dx);
+            let det = dot(dx, r1);
+            let g = sign(det) * (hx * r1 + hy * r2) * select(0.0012, 0.0045, fur) * near;
+            pbr.N = normalize(abs(det) * pbr.N - g);
+            pbr.material.base_color = vec4(pbr.material.base_color.rgb * (1.0 + (h - 0.5) * near * select(0.12, 0.34, fur)), alpha);
+        }
+        // A touch of fill keeps faces readable with the sun behind them
+        pbr.material.emissive = vec4(pbr.material.base_color.rgb * 0.05 * (0.35 + 0.65 * max(dot(pbr.N, pbr.V), 0.0)), 0.0);
+        out.color = apply_pbr_lighting(pbr);
+        // Light catches in the nap round the edges, and glows a little through skin
+        let edge = 1.0 - max(dot(pbr.N, pbr.V), 0.0);
+        let soft = pow(edge, 2.6);
+        let k = select(select(0.55, 0.9, fur), 0.32, code < 137.0);
+        out.color = vec4(out.color.rgb * (1.0 + k * soft), out.color.a);
+        out.color = main_pass_post_lighting_processing(pbr, out.color);
+        return out;
+    }
     if code > 105.0 {
         let l = liveries[mesh_functions::get_tag(in.instance_index)];
         var c = l.trim.rgb;

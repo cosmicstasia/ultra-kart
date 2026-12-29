@@ -260,6 +260,9 @@ parts that hang in the air.
 
 `art/detail.py` has the small parts that buildings share, such as roof tiles, brickwork, planks and thatch.
 
+Racers are sculpted: `art/sculpt.py` has the tools, `art/anatomy.py` the eyes, mouths, hands and outfits they share, and
+`art/characters.py` and `art/mascots.py` the racers themselves.
+
 To add a kart body, write a function for it in `art/garage.py`, then add a line to `BODIES` in `src/racers.rs`.
 For a new tire, also define its luminous tread in `src/visual/hover.rs`. Wings, gliders and antennas work the same way as bodies. Add new ones at the end of their list, because saved karts
 go by position.
