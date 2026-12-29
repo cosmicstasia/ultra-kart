@@ -2,7 +2,7 @@
 //! See `docs/tracks.md` for how to add another.
 pub(crate) use crate::look;
 pub use crate::track::BASE;
-pub use crate::{audio::*, ctx::*, geom::*, look::*, materials::*, track::*, util::*, world::*};
+pub use crate::{audio::*, ctx::*, geom::*, halls::*, look::*, materials::*, track::*, util::*, world::*};
 pub use bevy::{light::NotShadowCaster, prelude::*};
 pub use std::f32::consts::{PI, TAU};
 
@@ -31,6 +31,9 @@ fn sails(x: &mut Ctx, start: f32, count: usize, palette: [u32; 3]) {
     let mut poles = Mb::new();
     for k in 0..count {
         let s = x.s(start) + k as f32 * 13.;
+        if t.indoors(s, 32.) {
+            continue;
+        }
         let f = t.frame(s);
         let handed = if k % 2 == 0 { 1. } else { -1. };
         let corner = |side: f32, end: f32| {
@@ -77,6 +80,9 @@ fn conduit(x: &mut Ctx, start: f32, count: usize, colors: [u32; 2]) {
     let mut light = Mb::new();
     for k in 0..count {
         let s = x.s(start) + k as f32 * 8.;
+        if x.t.indoors(s, 5.) {
+            continue;
+        }
         let f = x.t.frame(s);
         let u = k as f32 / count.saturating_sub(1).max(1) as f32;
         for side in [-1., 1.] {

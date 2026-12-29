@@ -72,6 +72,21 @@ impl Ctx<'_, '_, '_> {
         let h = self.meshes.add(m.packed());
         self.c.spawn((WorldPart, Mesh3d(h), MeshMaterial3d(self.kit.solid.clone()), Transform::IDENTITY, NotShadowCaster))
     }
+    /// Shafts and pools of light, which add to what is behind. Alpha is strength.
+    pub fn beam(&mut self, mut m: Mb) {
+        m.uv.fill([1., HAZE]);
+        for c in &mut m.col {
+            *c = [c[0] * c[3], c[1] * c[3], c[2] * c[3], 1.];
+        }
+        let h = self.meshes.add(m.packed());
+        self.c.spawn((WorldPart, Mesh3d(h), MeshMaterial3d(self.kit.haze.clone()), Transform::IDENTITY, NotShadowCaster));
+    }
+    /// Falling water and foam.
+    pub fn veil(&mut self, mut m: Mb) {
+        m.uv.fill([1. / 12., GLOW]);
+        let h = self.meshes.add(m.packed());
+        self.c.spawn((WorldPart, Mesh3d(h), MeshMaterial3d(self.kit.ghost.clone()), Transform::IDENTITY, NotShadowCaster));
+    }
     pub fn lamp(&mut self, p: Vec3, c: [f32; 3], lumens: f32, range: f32) {
         self.c.spawn((WorldPart, PointLight { color: Color::linear_rgb(c[0], c[1], c[2]), intensity: lumens, range, radius: 0.4, shadow_maps_enabled: false, ..default() }, at(p)));
     }
@@ -278,6 +293,9 @@ impl Ctx<'_, '_, '_> {
     /// Something that spans the road, stretched to its width. Models are built for a half-width of 13.
     pub fn over(&mut self, name: &str, at_: f32, tall: f32) {
         let s = self.s(at_);
+        if self.t.indoors(s, 7.) {
+            return;
+        }
         let f = self.t.frame(s);
         let w = (f.hw + self.t.shoulder + 0.7) / 13.;
         // The span is measured on the deck. Roll about local Z, then
@@ -308,7 +326,11 @@ impl Ctx<'_, '_, '_> {
         if let Some(c) = light {
             let m = (len / 34.).max(1.) as usize;
             for k in 0..m {
-                let p = self.t.frame(a + len * (k as f32 + 0.5) / m as f32).pos;
+                let s = a + len * (k as f32 + 0.5) / m as f32;
+                if self.t.indoors(s, 7.) {
+                    continue;
+                }
+                let p = self.t.frame(s).pos;
                 self.lamp(p + Vec3::Y * 5.4, c, 3_200_000., 34.);
             }
         }
@@ -430,7 +452,7 @@ impl Ctx<'_, '_, '_> {
     }
     fn string(&mut self, s: f32, cols: &[u32], lit: f32) {
         let t = self.t;
-        if t.flight(s).is_some() {
+        if t.flight(s).is_some() || t.indoors(s, 5.) {
             return;
         }
         let f = t.frame(s);

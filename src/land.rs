@@ -219,7 +219,7 @@ pub fn tufts(x: &mut Ctx, per_chunk: usize, reach: f32, min_y: f32, make: impl F
             let s = x.rng.range(a as f32, b as f32) * t.ds;
             let f = t.frame(s);
             let side = if x.rng.f() < 0.5 { -1. } else { 1. };
-            if f.bridge > 0. || t.paved(s) > 0.5 {
+            if f.bridge > 0. || t.paved(s) > 0.5 || t.indoors(s, 3.) {
                 continue;
             }
             let past = x.rng.f() < 0.6;

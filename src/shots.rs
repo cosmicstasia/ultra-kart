@@ -269,6 +269,8 @@ pub fn drive(
             "air" => k.air > 0.25,
             // Just landed an item on someone
             "strike" => race.me[0].strike.is_some_and(|s| s.t > 0.35),
+            // Number these for one shot a frame
+            _ if m.starts_with("fist") => k.gloat_t > 0. && k.gloat_t < 1.5,
             "purse" => k.coins >= 6,
             "draft" => k.draft > 0.7,
             "hit" => k.spin_t > 0. && k.spin_t < 0.9,

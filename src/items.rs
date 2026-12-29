@@ -27,27 +27,6 @@ use Item::*;
 impl Item {
     pub const ALL: [Item; 17] =
         [Turbo, TripleTurbo, Disc, Seeker, Goo, Shield, Pulse, Overdrive, Blades, Hook, Decoy, Phantom, Swarm, Twister, Coins, Comet, Bass];
-    pub fn name(self) -> &'static str {
-        match self {
-            Turbo => "Turbo Cell",
-            TripleTurbo => "Triple Turbo",
-            Disc => "Bolt Disc",
-            Seeker => "Seeker",
-            Goo => "Goo Trap",
-            Shield => "Bubble Shield",
-            Pulse => "EMP Pulse",
-            Overdrive => "Overdrive",
-            Blades => "Orbit Blades",
-            Hook => "Grapple Hook",
-            Decoy => "Decoy Crystal",
-            Phantom => "Phantom",
-            Swarm => "Firefly Swarm",
-            Twister => "Pocket Twister",
-            Coins => "Coin Stash",
-            Comet => "Crown Comet",
-            Bass => "Bass Blast",
-        }
-    }
     /// Can be held behind the kart to block what comes from there.
     pub fn trails(self) -> bool {
         matches!(self, Disc | Seeker | Goo | Decoy)
@@ -535,7 +514,7 @@ pub fn fire(
                     RacePart,
                     shot(it, target, s, d, dir * (k.speed.max(0.) * 0.3 + 42.), life),
                     art.get(mesh),
-                    MeshMaterial3d(if it == Twister { kit.leafy.clone() } else { kit.solid.clone() }),
+                    MeshMaterial3d(if it == Twister { kit.gust.clone() } else { kit.solid.clone() }),
                     Transform::from_translation(p + Vec3::Y * 0.6),
                 ));
                 sfx.play(if it == Twister { Sfx::Wind } else { Sfx::Shoot }, vol);

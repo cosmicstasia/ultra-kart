@@ -54,9 +54,9 @@ pub const CARNIVAL: TrackDef = TrackDef {
     look: &LOOK,
     place: carnival,
     tune: Tune { bpm: 144., root: 57., minor: true, chords: [0., 5., 7., 0., 8., 5., 7., 0.], seed: 181, kick: &[0, 4, 8, 12], bass: &[0, 4, 8, 12], lead: Lead::Organ, perc: Perc::Shaker, mode: HARMONIC, hook: &[(0, 4), (2, 5), (4, 4), (6, 3), (8, 2), (12, 6), (16, 7), (18, 6), (20, 7), (24, 4)], comp: Comp::Skank, beat: Drums::March, low: Bassist::Upright, solo: Lead::MusicBox, busy: true, ..BASE_TUNE },
-    ramps: &[kicker(4.5, 0.4), kicker(16.5, -0.4)],
+    ramps: &[kicker(4.5, 0.4), kicker(16.5, -0.4), kicker(20.17, 0.45)],
     blocks: &[(2.5, 0.), (12.6, 0.)],
-    movers: &[(6.4, 0.8, 1.), (6.7, 0.8, 1.3), (14.5, 0.8, 1.2), (0.7, 0.8, 1.1)],
+    movers: &[(6.4, 0.8, 1.), (6.7, 0.8, 1.3), (20.62, 0.8, 1.2), (0.7, 0.8, 1.1)],
     machines: &[machine(8.18, -0.5, Act::Stomp(3.2), 3.8, 0.), machine(8.3, 0.5, Act::Stomp(3.2), 3.8, 0.5), machine(18.35, -0.5, Act::Stomp(3.2), 4., 0.), machine(18.65, 0.5, Act::Stomp(3.2), 4., 0.5), machine(8.85, 0., Act::Spring, 1., 0.)],
     gaps: &[(10.4, 11.)],
     bridges: &[(8.36, 8.7, 11.), (10.25, 10.8, 9.)],
@@ -65,10 +65,12 @@ pub const CARNIVAL: TrackDef = TrackDef {
     shortcut: Some((891., Route::Cache, Entry::Needle, "pumpkin0")),
     boxes: &[(188., Lineup::Right), (353., Lineup::Left), (570., Lineup::Split), (769., Lineup::Sweep), (1105., Lineup::Right), (1389., Lineup::Left)],
     pads: &[(188., -0.54), (353., 0.44), (459., -0.48), (681., 0.55), (793., 0.), (1105., -0.47), (1357., -0.48)],
+    halls: &[Hall { from: 272., to: 386., shape: Room::Vault, skin: Lining::Planks, hull: Hull::Gable, high: 13.5, grow: [7., 6.], dim: 0.35, cols: [0x5A3B5E, 0x2E2036, 0x4B3C5C], light: [0.6, 1., 0.45], trims: &[Trim::Lanterns(0x8CFF5A), Trim::Windows(0x8A3FD8), Trim::Chandeliers, Trim::Model("pumpkin0", false, 0.55)] }],
     ..BASE
 };
 
 fn carnival(x: &mut Ctx) {
+    ballroom(x);
     sails(x, 3.8, 5, [0xB42C63, 0x7740A8, 0xFD9540]);
     x.arches("arch", 1.);
     // The big wheel still turns
@@ -85,6 +87,72 @@ fn carnival(x: &mut Ctx) {
     x.street("lamp", (0., 20.), 24., Some(([1., 0.5, 0.18], 1_700_000.)));
     x.strings((18., 2.), 24., &[0xFFB040, 0x7CFF6A, 0xB07CFF], 2.8);
     spooks(x, 26);
+}
+
+/// The ballroom of the big house: portraits that watch, a table laid for nobody, and dancers.
+fn ballroom(x: &mut Ctx) {
+    let sh = Shell::new(x.t, 0);
+    let (gold, wood) = (hex(0xB98A3A), hex(0x4A2A3A));
+    let (mut m, mut g) = (Mb::new(), Mb::new());
+    let mid = (sh.h.from + sh.h.to) / 2.;
+    let far = if sh.aside(mid, 1.) > sh.aside(mid, -1.) { 1. } else { -1. };
+    for (k, s) in sh.along(9.5).into_iter().enumerate() {
+        for side in [-1., 1.] {
+            // Portraits high between the windows, each with eyes that glow
+            let f = x.t.frame(s);
+            let (up, out) = (Vec3::Y, f.right * -side);
+            let r = |i: i32| hash2(k as i32 * 5 + i, side as i32 + 3);
+            let (w, h) = (1.15 + 0.35 * r(1), 1.5 + 0.4 * r(2));
+            let c = sh.p(s, side * 0.96, 7.4 + 0.5 * r(3));
+            let q = sh.facing(s, side) * Quat::from_rotation_z(0.12 * (r(4) - 0.5));
+            m.cube(c, Vec3::new(w + 0.22, h + 0.22, 0.12), q, gold);
+            m.cube(c + out * 0.12, Vec3::new(w, h, 0.05), q, [hex(0x3A2A52), hex(0x24383A), hex(0x4A2230)][k % 3]);
+            m.sq(c + out * 0.2 + up * 0.35, Vec3::new(0.46, 0.6, 0.12), (1., 1.), q, hex(0xD8CDB8), 14);
+            m.sq(c + out * 0.2 - up * 0.85, Vec3::new(0.85, 0.6, 0.1), (0.8, 0.8), q, hex(0x2A1A30), 12);
+            for e in [-0.17, 0.17] {
+                g.sq(c + out * 0.31 + up * 0.42 + f.tan * e, Vec3::splat(0.08), (1., 1.), q, [1.2, 5., 0.6, 1.], 8);
+            }
+        }
+    }
+    // A long table with candles down the roomier side
+    let (a, b) = (mid - 17., mid + 17.);
+    let off = |s: f32| (sh.aside(s, far) * 0.5).max(1.6);
+    let n = 22;
+    for i in 0..n {
+        let s = mix(a, b, i as f32 / (n - 1) as f32);
+        let q = sh.facing(s, far);
+        m.cube(sh.by(s, far, off(s), 1.25), Vec3::new(0.84, 0.09, 1.05), q, hex(0xE9E2F2));
+        m.cube(sh.by(s, far, off(s), 1.02), Vec3::new(0.84, 0.16, 1.1), q, hex(0xC9BEDA));
+        if i % 3 == 0 {
+            m.cube(sh.by(s, far, off(s), 0.6), Vec3::new(0.14, 0.5, 0.8), q, wood);
+        }
+        if i % 2 == 0 {
+            for d in [-1.9, 1.9] {
+                // Tall-backed chairs
+                let p = sh.by(s, far, off(s) + d, 0.);
+                let back = x.t.frame(s).right * far * d.signum() * 0.36;
+                m.cube(p + Vec3::Y * 0.75, Vec3::new(0.42, 0.08, 0.42), q, wood);
+                m.cube(p + back + Vec3::Y * 1.45, Vec3::new(0.42, 1.3, 0.07), q, wood);
+            }
+            let p = sh.by(s, far, off(s), 1.35);
+            m.tube(&[p, p + Vec3::Y * 0.1, p + Vec3::Y * 0.75], &[0.3, 0.07, 0.06], gold, 10);
+            for d in [-0.32, 0., 0.32] {
+                let e = p + x.t.frame(s).tan * d + Vec3::Y * (0.95 - 0.5 * d.abs());
+                m.cyl(e - Vec3::Y * 0.25, e, 0.06, hex(0xF4EEDC), 7);
+                g.sq(e + Vec3::Y * 0.16, Vec3::new(0.07, 0.17, 0.07), (1., 1.), Quat::IDENTITY, [4., 4.6, 1.2, 1.], 8);
+            }
+        }
+    }
+    x.solid(m, 0.6, 0.1);
+    x.glow(g);
+    // Couples waltz on the other side, in and out of the walls
+    for (k, s) in sh.along(24.).into_iter().enumerate() {
+        let c = sh.by(s, -far, sh.aside(s, -far) * 0.5, 0.7);
+        for n in 0..2 {
+            let m = Motion::Circle { c, r: 1.15, phase: k as f32 + n as f32 * PI, rate: 1.5 };
+            x.moving("ghost", at(c).with_scale(Vec3::splat(1.5)), m);
+        }
+    }
 }
 
 fn spooks(x: &mut Ctx, ghosts: usize) {

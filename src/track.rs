@@ -214,6 +214,8 @@ pub struct TrackDef {
     pub ice: &'static [(f32, f32)],
     /// Raised decks: from, to, and the drop beneath in metres.
     pub bridges: &'static [(f32, f32, f32)],
+    /// Places the road runs through the inside of, in metres from the start.
+    pub halls: &'static [crate::halls::Hall],
     /// Set-piece arches over the road.
     pub arches: &'static [f32],
     /// Stretches of road laid with the look's second (1) or third (2) surface, and paved stretches with towns beside them.
@@ -253,6 +255,7 @@ pub const BASE: TrackDef = TrackDef {
     hoops: &[],
     ice: &[],
     bridges: &[],
+    halls: &[],
     arches: &[],
     surf: &[],
     paved: &[],
@@ -996,6 +999,22 @@ impl Track {
             (x < l).then_some((x, l - x))
         })
     }
+    /// Under a roof, or within `edge` metres of one.
+    pub fn indoors(&self, s: f32, edge: f32) -> bool {
+        let s = s.rem_euclid(self.len);
+        self.def().halls.iter().any(|h| (h.from - edge..h.to + edge).contains(&s))
+    }
+    /// How far flyers must climb above their usual height to clear the roofs of halls.
+    pub fn over_roofs(&self, s: f32) -> f32 {
+        let s = s.rem_euclid(self.len);
+        self.def().halls.iter().map(|h| (h.high + h.grow[1] + 10.) * smooth(70., 14., (h.from - s).max(s - h.to))).fold(0., f32::max)
+    }
+    /// How much daylight reaches this far along: less and less behind the gates of a hall.
+    pub fn daylight(&self, s: f32) -> f32 {
+        let s = s.rem_euclid(self.len);
+        let h = self.def().halls.iter().find(|h| (h.from..h.to).contains(&s));
+        h.map_or(1., |h| mix(1., h.dim, smooth(0., 16., (s - h.from).min(h.to - s))))
+    }
     /// Height above the road's line that a kart settles at in flight, hands off.
     pub fn cruise(&self, s: f32) -> f32 {
         self.flight(s).map_or(0., |(done, left)| mix(1., 2.4 + 5.2 * smooth(0., 40., done), smooth(0., 55., left)) * smooth(-6., 0., done))
@@ -1272,6 +1291,10 @@ impl Track {
             let t = smooth(58., 16., bd) * smooth(0., 6., along) * smooth(edge + 2., edge + 9., dist);
             natural = mix(natural, natural.min(floor), t);
         }
+        // Halls stand on level ground, whatever hill they are cut into
+        if !self.def().halls.is_empty() && self.indoors(i as f32 * self.ds, 3.) {
+            natural = natural.min(base - 0.35 + 2.2 * smooth(13., 24., out) * (out - 13.).max(0.));
+        }
         // Tuck beneath the verge strip, which provides the visible surface there.
         let t = smooth(edge + 0.5, edge + 5., dist);
         mix(base - 1.6, natural, t)
@@ -1506,6 +1529,58 @@ mod tests {
                     || t.machines.iter().any(|m| (m.s-s).abs()<9.)
                     || t.movers.iter().any(|p| (p.0-s).abs()<9.) {
                     bad.push(format!("{} at {s}m, lateral {d}",t.def().name));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+
+    /// Everything on a lap that asks something of the driver, in order. The flag marks what can hurt.
+    fn beats(t: &Track) -> Vec<(f32, bool, String)> {
+        let mut v: Vec<(f32, bool, String)> = vec![];
+        v.extend(t.blocks.iter().map(|b| (b.0, true, "block".into())));
+        v.extend(t.movers.iter().map(|m| (m.0, true, "mover".into())));
+        v.extend(t.machines.iter().map(|m| (m.s, m.act != Act::Spring, format!("{:?}", m.act))));
+        v.extend(t.zones.iter().map(|z| (z.from, matches!(z.does, Does::Wind(_)), format!("{:?}", z.does))));
+        v.extend(t.ramps.iter().map(|r| (r.s, false, "ramp".into())));
+        v.extend(t.hoops.iter().map(|h| (h.0, false, "hoop".into())));
+        v.extend(t.cut.iter().map(|c| (c.s, false, "fork".into())));
+        v.extend(t.def().hover.iter().map(|h| (h.0, false, "hover".into())));
+        for i in 0..t.n {
+            let was = (i + t.n - 1) % t.n;
+            let s = i as f32 * t.ds;
+            if t.gap[i] && !t.gap[was] && t.flight(s).is_none() { v.push((s, true, "gap".into())); }
+            if t.ice[i] && !t.ice[was] { v.push((s, true, "ice".into())); }
+            if t.curv[i].abs() > 0.018 && t.curv[was].abs() <= 0.018 { v.push((s, false, "bend".into())); }
+        }
+        v.sort_by(|a, b| a.0.total_cmp(&b.0));
+        v
+    }
+
+    /// The run home always has something left to decide, clear of the starting
+    /// grid, and nothing solid hides just past a tight corner.
+    #[test]
+    fn laps_are_paced() {
+        let mut bad = vec![];
+        for i in 0..TRACKS.len() {
+            let t = Track::new(i);
+            let name = t.def().name;
+            let v = beats(&t);
+            println!("{name} {:.0} m: {}", t.len, v.iter().map(|b| format!("{:.0} {}{}", b.0, b.2, if b.1 { "!" } else { "" })).collect::<Vec<_>>().join(", "));
+            let rest = t.len - v.last().unwrap().0;
+            if rest > 150. {
+                bad.push(format!("{name}: nothing happens in the last {rest:.0} m"));
+            }
+            let grid = t.len - grid_slot(crate::race::FIELD - 1).0 - 4.;
+            for b in v.iter().filter(|b| b.1) {
+                if b.0 > grid {
+                    bad.push(format!("{name}: {} at {:.0} m stands on the grid", b.2, b.0));
+                }
+                // How far the road turns in the last second or so before it
+                let turn = (0..30).map(|j| t.curv[t.at(b.0 - j as f32 * t.ds)] * t.ds).sum::<f32>().to_degrees();
+                let solid = b.2 == "block" || b.2 == "mover" || b.2.starts_with("Stomp") || b.2 == "Flame";
+                if solid && turn.abs() > 50. {
+                    bad.push(format!("{name}: {} at {:.0} m hides behind a {turn:.0} degree bend", b.2, b.0));
                 }
             }
         }

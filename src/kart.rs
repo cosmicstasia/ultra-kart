@@ -428,7 +428,10 @@ impl Kart {
             *t = (*t - dt).max(0.);
         }
         self.throw_t += dt;
-        self.gloat_t += dt;
+        // The celebration waits for the throwing arm, and for a trick or a spin to finish
+        if self.gloat_t > 0. || self.throw_t > 0.4 && self.trick_spin <= 0. && self.spin_t <= 0. {
+            self.gloat_t += dt;
+        }
         self.clock += dt;
         self.hop = (self.hop - dt * 4.).max(0.);
         if self.blades_t <= 0. {

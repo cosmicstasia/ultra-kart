@@ -54,9 +54,9 @@ pub const PHARAOH: TrackDef = TrackDef {
     width: 9.5,
     ramps: &[kicker(0.6, 0.45), kicker(4.5, -0.4)],
     blocks: &[(2.3, 0.), (8.5, 0.)],
-    movers: &[(2.6, 0.8, 0.8), (2.72, 0.8, 1.1), (12.5, 0.8, 0.9)],
+    movers: &[(2.6, 0.8, 0.8), (2.72, 0.8, 1.1), (12.5, 0.8, 0.9), (16.08, 0.8, 1.)],
     machines: &[machine(6.35, -0.5, Act::Stomp(3.4), 4., 0.), machine(6.65, 0.5, Act::Stomp(3.4), 4., 0.5), machine(12.75, 0., Act::Vent, 4., 0.)],
-    zones: &[zone(14.2, 14.8, (-1., 1.), Does::Wind(9.)), zone(4.2, 4.42, (0.1, 1.), Does::Bog(0.6))],
+    zones: &[zone(14.2, 14.8, (-1., 1.), Does::Wind(9.)), zone(4.2, 4.42, (0.1, 1.), Does::Bog(0.6)), zone(16.28, 16.6, (-1., 0.05), Does::Bog(0.6))],
     glides: &[(10.12, 11.3)],
     hoops: &[(10.421, 0.65, 0.0), (10.748, 0.18, 1.3), (11.035, -0.31, 2.0)],
     arches: &[0.5, 5.5, 8.05, 13.5],
@@ -64,10 +64,12 @@ pub const PHARAOH: TrackDef = TrackDef {
     shortcut: Some((663., Route::Cache, Entry::Soft, "cat")),
     boxes: &[(171., Lineup::Split), (251., Lineup::Right), (393., Lineup::Left), (875., Lineup::Right), (1117., Lineup::Sweep), (1373., Lineup::Left)],
     pads: &[(171., 0.), (393., 0.51), (534., -0.51), (780., -0.26), (972., 0.55), (1276., -0.47)],
+    halls: &[Hall { from: 372., to: 464., shape: Room::Corbel, skin: Lining::Blocks(3., 1.5), hull: Hull::Pyramid, high: 16., grow: [9., 11.], dim: 0.3, cols: [0xD8A860, 0xB9803C, 0xE0B870], light: [1., 0.6, 0.22], trims: &[Trim::Torches, Trim::Model("column0", false, 0.62)] }],
     ..BASE
 };
 
 fn pharaoh(x: &mut Ctx) {
+    tomb(x);
     x.tunnel(&["arch"], (8.45, 9.55), 16., 1.25, Some([1., 0.63, 0.25]));
     x.arches("arch", 1.);
     // The great pyramid fills the first loop of the road
@@ -84,6 +86,94 @@ fn pharaoh(x: &mut Ctx) {
     x.skyline(&["pyramid"], 7, (170., 330.), (2.2, 4.), 1.);
     x.balloons(5);
     x.grass(70, 12., 0.42, (0x8E7A3E, 0xDCC878), &[]);
+}
+
+/// The treasure chamber: heaps of gold under a shaft of sun, watched over by a great cat.
+fn tomb(x: &mut Ctx) {
+    let sh = Shell::new(x.t, 0);
+    let gold = hex(0xFFC43A);
+    let (mut m, mut b, mut g) = (Mb::new(), Mb::new(), Mb::new());
+    let mid = (sh.h.from + sh.h.to) / 2.;
+    let far = if sh.aside(mid, 1.) > sh.aside(mid, -1.) { 1. } else { -1. };
+    sh.stand(x, "cat", mid, far, (sh.aside(mid, far) / 21.).min(0.62));
+    for (k, s) in sh.along(7.).into_iter().enumerate() {
+        for side in [-1., 1.] {
+            let room = sh.aside(s, side);
+            let r = |i: i32| hash2(k as i32 * 11 + i, side as i32 + 5);
+            if room < 4. || (side == far && (s - mid).abs() < 9.) {
+                continue;
+            }
+            // Coins, then whatever was thrown on top
+            let big = (room * 0.42).min(3.);
+            let p = sh.by(s, side, room - big - 0.2, 0.);
+            m.sq(p, Vec3::new(big, big * 0.62, big), (1., 1.), Quat::IDENTITY, gold, 18);
+            for n in 0..46 {
+                let (a, d) = (TAU * r(n + 100), r(n + 200).sqrt());
+                let y = big * 0.62 * (1. - d * d).max(0.).sqrt();
+                let c = p + Vec3::new(a.cos() * d * big, y, a.sin() * d * big);
+                let tilt = Quat::from_euler(EulerRot::XYZ, 1.4 * (r(n + 300) - 0.5), 0., 1.4 * (r(n + 400) - 0.5));
+                m.tube(&[c - tilt * Vec3::Y * 0.04, c + tilt * Vec3::Y * 0.06], &[0.21], shade(gold, 0.8 + 0.5 * r(n)), 9);
+            }
+            for n in 0..3 {
+                let tone = [hex(0xFF3A5A), hex(0x2FD6A0), hex(0x3A8CFF)][(k + n as usize) % 3];
+                let d = Vec3::new(r(n + 60) - 0.5, 0., r(n + 63) - 0.5) * big;
+                gem(&mut m, p + d + Vec3::Y * big * 0.42, Vec3::new(r(n + 50) - 0.5, 0.95, r(n + 53) - 0.5), 0.26, tone);
+            }
+            // Painted coffins stand open-eyed in between
+            if k % 2 == 0 {
+                let q = sh.facing(s + 3.5, side);
+                let c = sh.by(s + 3.5, side, room - 1.1, 0.);
+                m.sq(c + Vec3::Y * 1.9, Vec3::new(0.95, 1.95, 0.5), (0.5, 0.8), q, hex(0x1F6F9C), 16);
+                for i in 0..5 {
+                    m.sq(c + Vec3::Y * (0.6 + 0.5 * i as f32) + q * Vec3::NEG_Z * 0.08, Vec3::new(0.93 - 0.05 * i as f32, 0.09, 0.5), (0.4, 0.8), q, gold, 14);
+                }
+                m.sq(c + Vec3::Y * 3.35 + q * Vec3::NEG_Z * 0.15, Vec3::new(0.62, 0.72, 0.46), (0.8, 0.8), q, gold, 16);
+                for e in [-0.22, 0.22] {
+                    m.sq(c + Vec3::Y * 3.45 + q * Vec3::new(e, 0., -0.6), Vec3::new(0.13, 0.07, 0.06), (1., 1.), q, hex(0x1A1420), 8);
+                }
+            }
+        }
+    }
+    // Lit signs cut in a band along both walls
+    for s in sh.along(2.4) {
+        for side in [-1., 1.] {
+            let f = x.t.frame(s);
+            let r = |i: i32| hash2((s * 3.) as i32 + i, side as i32 + 8);
+            let y = 6.6;
+            let wall = (0..=40).map(|i| sh.inner(s, 0.5 + side * i as f32 / 80.)).filter(|p| p.1 > y).map(|p| p.0.abs()).fold(0., f32::max);
+            let c = sh.p(s, side * (wall - 0.04), y);
+            let q = |a: f32, b: f32| c + f.tan * a + Vec3::Y * b;
+            let col = [2.4, 1.1, 0.25, 1.];
+            match (r(1) * 4.) as i32 {
+                0 => drop(g.torus(q(0., 0.2), sh.facing(s, side) * Quat::from_rotation_x(PI / 2.), 0.34, Vec2::splat(0.07), 1., col, (16, 6))),
+                1 => drop(g.tube(&[q(-0.5, 0.), q(-0.25, 0.3), q(0., 0.), q(0.25, 0.3), q(0.5, 0.)], &[0.07], col, 5)),
+                2 => drop(g.tube(&[q(0., -0.5), q(0., 0.6), q(0.4, 0.3)], &[0.07], col, 5)),
+                _ => drop(g.tube(&[q(-0.4, 0.4), q(0., 0.65), q(0.4, 0.4), q(0., 0.15), q(-0.4, 0.4)], &[0.07], col, 5)),
+            };
+        }
+    }
+    // Painted friezes: lapis, red and gold, one above the other
+    for side in [-1f32, 1.] {
+        for (y, r, c) in [(4.9, 0.17, 0x1F6FB8), (5.25, 0.13, 0xC8402E), (8.3, 0.13, 0xC8402E), (8.65, 0.17, 0x1F6FB8), (12.5, 0.3, 0xFFC43A)] {
+            let pts: Vec<Vec3> = (0..=40).filter_map(|i| {
+                let s = mix(sh.h.from + 1.5, sh.h.to - 1.5, i as f32 / 40.);
+                let a = (0..=60).map(|i| sh.inner(s, 0.5 + side * i as f32 / 120.)).filter(|p| p.1 > y).map(|p| p.0.abs()).fold(0., f32::max);
+                (a > 0.3).then(|| sh.p(s, side * (a - 0.012), y))
+            }).collect();
+            m.tube(&pts, &[r], hex(c), 6);
+        }
+    }
+    // Noon through a hole at the apex, ringed with gold
+    let top = sh.p(mid, 0., sh.tall(mid) - 0.7);
+    let q = turned(yaw_of(x.t.frame(mid).tan));
+    m.cube(top, Vec3::new(3.1, 0.25, 3.1), q, gold);
+    g.cube(top - Vec3::Y * 0.3, Vec3::new(2.4, 0.1, 2.4), q, [7., 6., 4., 1.]);
+    shaft(&mut b, top, sh.p(mid, 0.1, -4.), (2., 7.), [1.9, 1.3, 0.55, 0.22]);
+    pool(&mut b, x.t, (mid, 0.), (8., 8.), [1.9, 1.3, 0.5, 0.2]);
+    x.solid(m, 0.28, 0.75);
+    x.glow(g);
+    x.beam(b);
+    x.lamp(sh.by(mid, far, 2., 6.), [1., 0.7, 0.25], 2_500_000., 26.);
 }
 
 fn camels(x: &mut Ctx, n: usize) {
@@ -151,7 +241,7 @@ pub const OASIS: TrackDef = TrackDef {
     width: 8.,
     shoulder: 3.5,
     ramps: &[kicker(12.5, 0.4), kicker(28.4, -0.4)],
-    blocks: &[(4.5, 0.), (8.4, 0.), (16.5, 0.), (20.5, 0.)],
+    blocks: &[(8.4, 0.), (16.5, 0.), (20.5, 0.)],
     movers: &[(8.75, 0.75, 1.2), (18.5, 0.75, 1.), (0.6, 0.75, 1.1)],
     machines: &[machine(10.35, -0.4, Act::Spring, 1., 0.), machine(10.65, 0.4, Act::Spring, 1., 0.)],
     gaps: &[(14.45, 11.)],

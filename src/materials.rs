@@ -235,6 +235,10 @@ pub struct Kit {
     pub kart: Handle<ModelMaterial>,
     /// Two-sided, for leaves and grass.
     pub leafy: Handle<ModelMaterial>,
+    /// Two-sided, and dissolves close to the camera.
+    pub gust: Handle<ModelMaterial>,
+    /// Adds to whatever is behind it, for light in the air.
+    pub haze: Handle<ModelMaterial>,
     /// See-through, for phantoms.
     pub ghost: Handle<ModelMaterial>,
 }
@@ -244,6 +248,8 @@ pub fn setup(mut c: Commands, mut m: ResMut<Assets<ModelMaterial>>) {
         solid: m.add(ModelMaterial { base: base.clone(), extension: default() }),
         kart: m.add(ModelMaterial { base: StandardMaterial { alpha_mode: AlphaMode::Mask(0.5), ..base.clone() }, extension: default() }),
         leafy: m.add(ModelMaterial { base: StandardMaterial { double_sided: true, cull_mode: None, reflectance: 0.25, ..default() }, extension: default() }),
+        gust: m.add(ModelMaterial { base: StandardMaterial { double_sided: true, cull_mode: None, reflectance: 0.25, alpha_mode: AlphaMode::Mask(0.5), ..default() }, extension: default() }),
+        haze: m.add(ModelMaterial { base: StandardMaterial { alpha_mode: AlphaMode::Add, double_sided: true, cull_mode: None, ..default() }, extension: default() }),
         ghost: m.add(ModelMaterial { base: StandardMaterial { base_color: Color::srgba(0.7, 0.9, 1., 0.38), alpha_mode: AlphaMode::Blend, ..base }, extension: default() }),
     });
 }

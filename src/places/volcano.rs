@@ -57,7 +57,7 @@ pub const CALDERA: TrackDef = TrackDef {
     ramps: &[kicker(14.5, -0.4)],
     blocks: &[(8.5, 0.), (13.4, 0.)],
     movers: &[(6.4, 0.8, 1.1), (6.7, 0.8, 1.3), (12.5, 0.8, 1.2)],
-    machines: &[machine(0.3, 0.45, Act::Flame, 3.4, 0.), machine(0.55, -0.45, Act::Flame, 3.4, 0.5), machine(2.5, 0., Act::Vent, 4., 0.), machine(10.4, -0.45, Act::Flame, 3.4, 0.), machine(10.7, 0.45, Act::Flame, 3.4, 0.5)],
+    machines: &[machine(16.1, 0.45, Act::Flame, 3.4, 0.), machine(16.4, -0.45, Act::Flame, 3.4, 0.5), machine(2.5, 0., Act::Vent, 4., 0.), machine(10.4, -0.45, Act::Flame, 3.4, 0.), machine(10.7, 0.45, Act::Flame, 3.4, 0.5)],
     glides: &[(4.05, 5.2)],
     hoops: &[(4.367, 0.32, 0.7), (4.622, -0.62, 1.6), (4.949, -0.2, 0.0)],
     arches: &[1.5, 3.6, 9.5, 13.5],
@@ -133,7 +133,7 @@ pub const RIFT_TRACK: TrackDef = TrackDef {
     ramps: &[kicker(12.83, 0.4)],
     blocks: &[(11.76, 0.15)],
     movers: &[(6.5, 0.8, 1.2), (16.5, 0.8, 1.2)],
-    machines: &[machine(4.15, -0.5, Act::Stomp(3.2), 3.4, 0.), machine(4.5, 0.5, Act::Stomp(3.2), 3.4, 0.5), machine(4.85, -0.5, Act::Stomp(3.2), 3.4, 0.), machine(10.4, 0.45, Act::Flame, 3.2, 0.), machine(10.65, -0.45, Act::Flame, 3.2, 0.5), machine(19.08, -0.45, Act::Flame, 3.2, 0.), machine(19.45, 0.45, Act::Flame, 3.2, 0.5)],
+    machines: &[machine(4.28, -0.5, Act::Stomp(3.2), 3.4, 0.), machine(4.58, 0.5, Act::Stomp(3.2), 3.4, 0.5), machine(4.86, -0.5, Act::Stomp(3.2), 3.4, 0.), machine(10.4, 0.45, Act::Flame, 3.2, 0.), machine(10.65, -0.45, Act::Flame, 3.2, 0.5), machine(19.08, -0.45, Act::Flame, 3.2, 0.), machine(20.55, 0.45, Act::Flame, 3.2, 0.5)],
     gaps: &[(12.3, 13.)],
     glides: &[(14.05, 15.2)],
     hoops: &[(14.411, -0.42, 0.8), (14.644, 0.1, 1.7), (14.900, 0.64, 0.5)],
@@ -144,10 +144,12 @@ pub const RIFT_TRACK: TrackDef = TrackDef {
     shortcut: Some((430., Route::Vault, Entry::Needle, "obsidian1")),
     boxes: &[(148., Lineup::Left), (298., Lineup::Sweep), (607., Lineup::Split), (778., Lineup::Right), (1060., Lineup::Left), (1218., Lineup::Right)],
     pads: &[(148., 0.52), (607., 0.), (808., 0.28), (982., -0.45), (1218., -0.48), (1402., 0.34)],
+    halls: &[Hall { from: 536., to: 668., shape: Room::Cave, skin: Lining::Rough, hull: Hull::Mound, high: 15., grow: [9., 11.], dim: 0.4, cols: [0x3A2350, 0x6A3A8C, 0x2A2030], light: [0.9, 0.3, 1.], trims: &[Trim::Crystals(0xC04CFF), Trim::Drips(0x4A2A66)] }],
     ..BASE
 };
 
 fn rift(x: &mut Ctx) {
+    geode(x);
     x.tunnel(&["arch"], (8.2, 9.45), 16., 1.17, Some([1., 0.18, 0.05]));
     x.arches("arch", 1.);
     x.horizon("volcano", 4.4, 340., 0., 3.4);
@@ -155,4 +157,35 @@ fn rift(x: &mut Ctx) {
     x.row(&["basalt0", "obsidian0", "basalt1", "obsidian1"], (0., 20.), 18., 0., 2.4, 1.);
     x.street("brazier", (0., 20.), 28., Some(([1., 0.32, 0.12], 2_300_000.)));
     cinders(x);
+}
+
+/// The heart of the geode: crystals as big as houses, with lava between their roots.
+fn geode(x: &mut Ctx) {
+    let sh = Shell::new(x.t, 0);
+    let (mut m, mut g) = (Mb::new(), Mb::new());
+    let tones = [hex(0xB23CFF), hex(0x6A3CFF), hex(0xFF4AB8)];
+    for (k, s) in sh.along(11.).into_iter().enumerate() {
+        for side in [-1., 1.] {
+            let r = |i: i32| hash2(k as i32 * 5 + i, side as i32 + 2);
+            let room = sh.aside(s, side);
+            if room < 4.5 {
+                continue;
+            }
+            let lean = x.t.frame(s).right * -side;
+            // Giants against the wall, and lit ones at their feet
+            let big = (room * 0.95).min(11.) * (0.75 + 0.5 * r(1));
+            cluster(&mut m, sh.by(s, side, room - 1.6, -0.3), Vec3::Y + lean * 0.12, big, tones[k % 3], k as i32 * 2 + side as i32);
+            cluster(&mut g, sh.by(s + 5., side, room * 0.45, 0.), Vec3::Y, 1.8 + 1.4 * r(2), scale_col(tones[(k + 1) % 3], 1.1), k as i32 + 90);
+            if k % 2 == 0 {
+                x.lamp(sh.by(s, side, room * 0.5, 3.5), [0.75, 0.25, 1.], 1_500_000., 20.);
+            }
+        }
+    }
+    // One grows down from the crown, long as a kart track is wide
+    for d in [-30., 0., 30.] {
+        let s = (sh.h.from + sh.h.to) / 2. + d;
+        cluster(&mut g, sh.p(s, 0., sh.tall(s) + 1.5), Vec3::NEG_Y, 9., scale_col(tones[0], 0.75), d as i32);
+    }
+    x.solid(m, 0.12, 0.25);
+    x.glow(g);
 }

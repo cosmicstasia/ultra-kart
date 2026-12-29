@@ -81,6 +81,41 @@ Omit `shortcut` entirely for a course with a different challenge. Run
 `cargo test inside_routes -- --nocapture` to compare path lengths, then check the
 approach with `--moments cut` in the screenshot harness.
 
+## Pacing a lap
+
+Build up, peak, then let the driver breathe before the next event. `cargo test laps_are_paced -- --nocapture`
+prints every event on every lap in order, and fails if:
+
+- the last 150 meters before the line hold nothing to decide
+- a hazard stands where the karts line up on the grid
+- a block, mover, press or flame waits right behind a bend of more than 50 degrees
+
+Keep the first straight calm so eight karts can spread out. Save something for the finish.
+
+## Going inside
+
+Twelve tracks run through somewhere: under a lake, into a castle, down a hollow log. Give a track a `Hall` only where its place calls for one, and never the same kind twice. The other twenty stay open.
+
+![The twelve interiors](interiors.jpg)
+
+```rust
+halls: &[Hall {
+    from: 578., to: 716.,          // metres from the start line
+    shape: Room::Gothic,           // Vault, Gothic, Flat, Cave or Corbel
+    skin: Lining::Blocks(2.4, 1.2),
+    hull: Hull::Castle,            // what it looks like from outside
+    high: 17., grow: [8., 8.],     // crown at the gates, then extra width and height within
+    dim: 0.4,                      // daylight left inside
+    cols: [0xE4D9C2, 0xF7EFDD, 0xDDD6CC], // walls, ribs, outside
+    light: [1., 0.72, 0.4],
+    trims: &[Trim::Windows(0x3F6FE8)],
+}],
+```
+
+The walls stand back by up to `grow` metres, less where another road or a flight is in the way. The ground is levelled beneath, and flying traffic climbs over the roof.
+
+What makes the place its own belongs in the track's file. Take `Shell::new(x.t, 0)` and hang things in it: `by` finds a spot behind the barrier, `p` a spot across the room, `stand` places a model if there is room, and `shaft` and `pool` make light. `nave` in `sky.rs` and `station` in `neon.rs` are good ones to read. The test `halls_fit` checks that walls keep off the road and that the lining leaves room for karts and the camera.
+
 ## What a track can have
 
 | Field | What it does |
@@ -155,9 +190,9 @@ the screenshot harness to capture full wheel deployment and the first Flux Link.
 
 ### Course review
 
-All four microVM suites passed. The 4,096 solo laps across four classes and 64 extra
-tidal laps recorded no falls. The 150cc medians ranged from 42.10 to 50.57 seconds.
-The widest gap within a cup was 5.08 seconds in Root Cup.
+All four driving suites passed. The 4,096 solo laps across four classes and 64 extra
+tidal laps recorded no falls. The 150cc medians ranged from 42.10 to 50.07 seconds.
+The widest gap within a cup was 4.83 seconds in Root Cup.
 
 The separate GPU capture reached the results screen on all 32 courses. One racer
 fell in the eight-kart Moonlit Marina race. Four follow-up races, one per class,

@@ -34,10 +34,7 @@ pub enum Txt {
     Speed,
     Center,
     Sub,
-    ItemName,
     ItemN,
-    Incoming,
-    Cheer,
     Coins,
     Strike,
     PauseHead,
@@ -1176,7 +1173,6 @@ fn view_hud(p: &mut ChildSpawnerCommands, a: &UiArt, who: usize, k: f32, map: &H
     p.spawn(Node { left: z(28.), top: z(22.), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, ..abs() }).with_children(|p| {
         item_slot(p, a, who, 1, Node { left: z(92.), top: z(48.), ..abs() }, 68. * k);
         item_slot(p, a, who, 0, default(), 116. * k);
-        p.spawn((Txt::ItemName, of(), txt(a, "", 21. * k, Color::WHITE)));
     });
     // The running order, where there is room for it
     if alone {
@@ -1220,7 +1216,6 @@ fn view_hud(p: &mut ChildSpawnerCommands, a: &UiArt, who: usize, k: f32, map: &H
     // Something is coming up from behind
     p.spawn(Node { width: percent(100), bottom: z(26.), justify_content: JustifyContent::Center, ..abs() }).with_children(|p| {
         item_slot(p, a, who, 2, default(), 84. * k);
-        p.spawn((Txt::Incoming, of(), txt(a, "", 24. * k, HOT), Node { bottom: z(92.), ..abs() }, TextLayout::no_wrap()));
     });
     // One sprite keeps the numeral and suffix aligned during overtakes.
     p.spawn((
@@ -1268,9 +1263,6 @@ fn view_hud(p: &mut ChildSpawnerCommands, a: &UiArt, who: usize, k: f32, map: &H
     p.spawn(Node { width: percent(100), top: percent(18), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, ..abs() }).with_children(|p| {
         p.spawn((Txt::Center, of(), txt(a, "", 130. * k, Color::WHITE)));
         p.spawn((Txt::Sub, of(), txt(a, "", 34. * k, HOT)));
-    });
-    p.spawn(Node { width: percent(100), top: percent(37), justify_content: JustifyContent::Center, ..abs() }).with_children(|p| {
-        p.spawn((Txt::Cheer, of(), txt(a, "", 44. * k, Color::WHITE)));
     });
 }
 
@@ -1509,8 +1501,8 @@ pub fn hud_update(
             }
             Txt::Strike => {
                 let Some(hit) = me.strike else { continue };
-                let name = RACERS[hit.racer].name.to_uppercase();
-                set_text(&mut s, if hit.n > 1 { format!("GOT {name}!  x{}", hit.n) } else { format!("GOT {name}!") });
+                // The badge shows who; several at once are counted
+                set_text(&mut s, if hit.n > 1 { format!("x{}", hit.n) } else { String::new() });
                 put(&mut tr, UiTransform::from_scale(Vec2::splat(smooth(0.12, 0.24, hit.t) * (1. + 0.4 * smooth(0.45, 0.2, hit.t)))));
             }
             Txt::Lap if slow => set_text(&mut s, format!("{lap}/{}", set.laps)),
@@ -1522,12 +1514,6 @@ pub fn hud_update(
                 set_text(&mut s, v);
             }
             Txt::Speed if slow => set_text(&mut s, format!("{:.0} km/h", k.speed.abs() * k.rush * 4.)),
-            Txt::Incoming => set_text(&mut s, match k.lock_on {
-                Some(left) if left <= 0.65 && k.item == Some(Item::Bass) => "BLAST NOW!",
-                Some(_) => "COMET LOCK",
-                None => "",
-            }),
-            Txt::ItemName => set_text(&mut s, if rolling { "" } else { k.item.map_or("", |i| i.name()) }),
             Txt::ItemN => set_text(&mut s, if k.item_n > 1 && !rolling { ["x2", "x3"][(k.item_n as usize - 2).min(1)] } else { "" }),
             Txt::Center => {
                 let c = race.clock;
@@ -1556,31 +1542,6 @@ pub fn hud_update(
                 } else {
                     set_text(&mut s, "");
                 }
-            }
-            Txt::Cheer => {
-                let Some((c, left)) = me.cheer else {
-                    set_text(&mut s, "");
-                    continue;
-                };
-                match c {
-                    Cheer::Hover => set_text(&mut s, "HOVER  /  BRUSH SIDES TO BOOST"),
-                    Cheer::Flux => set_text(&mut s, "FLUX LINK!"),
-                    Cheer::Cut => set_text(&mut s, "SHORTCUT!"),
-                    Cheer::Clean => set_text(&mut s, "CLEAN EXIT!"),
-                    Cheer::Block => set_text(&mut s, "BLOCKED!"),
-                    Cheer::Draft => set_text(&mut s, "SLIPSTREAM!"),
-                    Cheer::Fly { keys } => set_text(&mut s, if keys { "BRAKE TO CLIMB, DRIFT TO DIVE" } else { "PULL BACK TO CLIMB, PUSH TO DIVE" }),
-                    Cheer::Tide(n) => set_text(&mut s, if n == 1 { "THE TIDE IS COMING IN" } else { "HIGH TIDE!" }),
-                    Cheer::Link(n) => set_text(&mut s, ["LINKED x2", "LINKED x3", "LINKED x4", "LINKED x5", "LINKED x6"][(n as usize).clamp(2, 6) - 2]),
-                }
-                put(&mut col, TextColor(if matches!(c, Cheer::Hover | Cheer::Flux | Cheer::Clean | Cheer::Block | Cheer::Draft | Cheer::Fly { .. } | Cheer::Tide(_)) { Color::srgb(0.5, 0.95, 1.) } else { HOT }));
-                // Pops in, then settles
-                // and moves down a line while a lap time is up
-                // Flying tips sit low, clear of the hoops ahead
-                let tip = matches!(c, Cheer::Fly { .. } | Cheer::Hover);
-                let below = if tip { 560. } else if me.lap_flash > 0. { 165. } else { 0. };
-                let pop = if tip { 0. } else { 0.5 * smooth(0.95, 1.1, left) };
-                put(&mut tr, UiTransform { translation: Val2::percent(0., below), scale: Vec2::splat(1. + pop), ..default() });
             }
             _ => {}
         }

@@ -241,23 +241,6 @@ impl Cup {
     }
 }
 
-/// Praise shown to one player.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Cheer {
-    Hover,
-    Flux,
-    Cut,
-    Clean,
-    Link(u8),
-    Block,
-    /// The first or second surge of the tide.
-    Tide(u8),
-    /// First flight of the race: how to climb and dive.
-    Fly { keys: bool },
-    /// The tow behind someone paid out.
-    Draft,
-}
-
 /// Word that a player's item has landed on someone.
 #[derive(Clone, Copy, Debug)]
 pub struct Strike {
@@ -275,7 +258,6 @@ pub const STRIKE: f32 = 1.9;
 #[derive(Clone, Copy, Default)]
 pub struct Mine {
     pub wrong_way: f32,
-    pub flown: bool,
     pub hovered: bool,
     pub lap_flash: f32,
     pub lap_start: f32,
@@ -284,7 +266,6 @@ pub struct Mine {
     pub shake: f32,
     /// What is about to hit them, and how far off it is.
     pub threat: Option<(Item, f32)>,
-    pub cheer: Option<(Cheer, f32)>,
     pub strike: Option<Strike>,
     /// Since the last coin, and since the place last changed.
     pub coin_t: f32,
@@ -567,7 +548,6 @@ pub fn simulate(
     if t.tides() && surge > race.surge {
         race.surge = surge;
         sfx.play(Sfx::Wind, 0.9);
-        race.me.iter_mut().for_each(|m| m.cheer = Some((Cheer::Tide(surge), 2.6)));
     }
 
     let loose: Vec<_> = goo.iter().map(|g| (g.s, g.d)).collect();
@@ -637,14 +617,12 @@ pub fn simulate(
             let m = &mut race.me[p];
             if !m.hovered && k.hover > 0.1 {
                 m.hovered = true;
-                m.cheer = Some((Cheer::Hover, 2.4));
                 sfx.pitched(Sfx::Wind, 0.45, 1.35);
             }
             if let Some(cut) = t.cut
                 && before_step < cut.s && k.s >= cut.s && k.s < cut.s + 10.
                 && k.lat * cut.side > cut.divider().abs()
             {
-                m.cheer = Some((Cheer::Cut, 0.95));
                 sfx.pitched(Sfx::Tier, 0.55, 1.2);
             }
             if lap(k.progress) > lap(old) && lap(k.progress) >= 1. && k.speed > 0. && now - m.lap_start > 10. {
@@ -668,12 +646,6 @@ pub fn simulate(
             s.t += dt;
             if s.t > STRIKE {
                 m.strike = None;
-            }
-        }
-        if let Some((_, t)) = &mut m.cheer {
-            *t -= dt;
-            if *t <= 0. {
-                m.cheer = None;
             }
         }
     }
@@ -912,21 +884,11 @@ pub fn feedback(
             if e.coin {
                 m.coin_t = 0.;
             }
-            if e.draft {
-                m.cheer = Some((Cheer::Draft, 1.1));
-            }
             if m.strike.is_some_and(|s| s.t < 1e-6) {
                 sfx.play(Sfx::Strike, 0.75 * v);
                 hum(0.55, 120);
             }
-            if e.clean {
-                m.cheer = Some((Cheer::Clean, 1.1));
-            }
-            if e.linked {
-                m.cheer = Some((Cheer::Link(k.chain + 1), 1.3));
-            }
             if e.surge {
-                m.cheer = Some((Cheer::Flux, 1.25));
                 sfx.pitched(Sfx::Tier, 0.6 * v, 1.65);
             }
             // The road tugs at the wheel in a slide, harder the further round it goes
@@ -939,12 +901,6 @@ pub fn feedback(
         if e.wing {
             sfx.play(Sfx::Wind, v * 0.7);
             hum(0.35, 180);
-            if let Some(p) = me
-                && !race.me[p].flown
-            {
-                race.me[p].flown = true;
-                race.me[p].cheer = Some((Cheer::Fly { keys: dev.pad_of(p).is_none() }, 2.6));
-            }
         }
         if e.hoop {
             fx.halo(k.pos + Vec3::Y * 0.8, heading(k.travel), [3.4, 2.2, 0.4]);
@@ -954,9 +910,6 @@ pub fn feedback(
             fx.burst(k.guard_point(), 22, [0.6, 2.6, 4.], 8., 0.2, 0.45);
             sfx.play(Sfx::Clink, v);
             hum(0.5, 160);
-            if let Some(p) = me {
-                race.me[p].cheer = Some((Cheer::Block, 1.2));
-            }
         }
         if e.bump > 2.5 {
             sfx.play(Sfx::Bump, v * (e.bump / 14.).min(1.));

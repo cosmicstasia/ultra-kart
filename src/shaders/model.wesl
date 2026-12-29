@@ -1,5 +1,5 @@
 // Every Blender model uses this. The first UV holds (roughness, finish code):
-// 0-100 metal percent, 110 kart paint, 120 kart trim, 130 wheel rims, 200 glow.
+// 0-100 metal percent, 110 kart paint, 120 kart trim, 130 wheel rims, 200 glow, 240 haze.
 import bevy_pbr::render::{
     mesh_functions,
     mesh_view_bindings::view,
@@ -154,6 +154,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var out: FragmentOutput;
     let code = in.uv.y;
     let alpha = pbr.material.base_color.a;
+    if code > 220.0 {
+        // Light in the air: adds, and hides nothing
+        // but fades close by, so that driving through it does not dazzle
+        let near = distance(in.world_position.xyz, view.world_position);
+        out.color = vec4(in.color.rgb * smoothstep(4.0, 17.0, near), 0.0);
+        return out;
+    }
     if code > 150.0 {
         out.color = vec4(in.color.rgb * in.uv.x * 12.0, alpha);
         return out;

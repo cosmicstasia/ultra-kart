@@ -155,7 +155,7 @@ pub const ABYSS: TrackDef = TrackDef {
     gravity: 0.72,
     ramps: &[kicker(6.5, 0.4)],
     blocks: &[(10.6, 0.), (18.5, 0.)],
-    movers: &[(2.5, 0.75, 0.9), (9.91, 0.8, 0.9), (16.5, 0.75, 1.)],
+    movers: &[(2.5, 0.75, 0.9), (16.5, 0.75, 1.), (22.55, 0.8, 0.9)],
     machines: &[machine(4.5, 0., Act::Vent, 3.6, 0.), machine(12.3, -0.45, Act::Flame, 3.6, 0.), machine(12.5, 0.45, Act::Flame, 3.6, 0.5), machine(12.7, -0.45, Act::Flame, 3.6, 0.)],
     zones: &[zone(7.52, 9.42, (-1., 1.), Does::Wind(9.)), zone(14.15, 14.85, (-1., 1.), Does::Wind(-9.))],
     glides: &[(19.72, 21.42)],
@@ -165,10 +165,12 @@ pub const ABYSS: TrackDef = TrackDef {
     shortcut: Some((963., Route::Cache, Entry::Gust, "anemone")),
     boxes: &[(133., Lineup::Left), (303., Lineup::Split), (532., Lineup::Right), (676., Lineup::Left), (1294., Lineup::Sweep), (1410., Lineup::Right)],
     pads: &[(133., 0.49), (405., -0.46), (532., -0.51), (858., 0.42), (1115., -0.45), (1220., 0.)],
+    halls: &[Hall { from: 658., to: 812., shape: Room::Vault, skin: Lining::Glass, hull: Hull::Bare, high: 12.5, grow: [3., 2.], dim: 0.85, cols: [0x35506E, 0x6E8AA6, 0x35506E], light: [0.3, 0.8, 1.], trims: &[Trim::Strips(0x2BE8D8)] }],
     ..BASE
 };
 
 fn abyss(x: &mut Ctx) {
+    aquarium(x);
     conduit(x, 9.1, 9, [0x1DF2D4, 0x9376FF]);
     x.arches("arch", 1.);
     x.landmarks(&["temple"], true, 1.6);
@@ -183,4 +185,29 @@ fn abyss(x: &mut Ctx) {
         x.lamp(f.pos + f.right * f.hw * if k % 2 == 0 { 0.7 } else { -0.7 } + Vec3::Y * 5., c, 2_600_000., 32.);
     }
     x.moving("sub", Transform::from_scale(Vec3::splat(1.5)), Motion::Fly { s: 0., rate: 6., lat: -15., y: 10. });
+}
+
+/// Outside the glass: a whale that keeps pace overhead, shoals, and a sub at its moorings.
+fn aquarium(x: &mut Ctx) {
+    let sh = Shell::new(x.t, 0);
+    let mid = (sh.h.from + sh.h.to) / 2.;
+    let f = x.t.frame(mid);
+    let c = sh.p(mid, 0., sh.tall(mid) + 8.) + f.right * 30.;
+    x.moving("whale", at(c).with_scale(Vec3::splat(1.7)), Motion::Circle { c, r: 30., phase: 2., rate: 0.13 });
+    for (k, s) in sh.along(17.).into_iter().enumerate() {
+        for n in 0..5 {
+            let r = |i: i32| hash2(k as i32 * 7 + n, i);
+            let side = if n % 2 == 0 { -1. } else { 1. };
+            let c = sh.p(s, side * 0.5 * r(1), sh.tall(s) + 2.5 + 3. * r(2));
+            let m = Motion::Circle { c, r: 5. + 7. * r(3), phase: TAU * r(4), rate: 0.35 + 0.2 * r(5) };
+            x.moving(if k % 2 == 0 { "fish0" } else { "fish1" }, at(c).with_scale(Vec3::splat(0.9 + 0.8 * r(6))), m);
+        }
+        // Garden beds inside, under the lit strips
+        for (side, name) in [(-1., ["anemone", "coral0"][k % 2]), (1., ["coral1", "coral2"][k % 2])] {
+            sh.stand(x, name, s, side, 1.1);
+        }
+    }
+    let side = -f.curv.signum();
+    let p = sh.by(mid, side, sh.aside(mid, side) + 8., 5.5);
+    x.moving("sub", at(p).with_rotation(turned(yaw_of(f.tan))).with_scale(Vec3::splat(1.3)), Motion::Bob { base: p, amp: 0.7, rate: 0.6, spin: 0. });
 }

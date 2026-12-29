@@ -72,10 +72,12 @@ pub const EMBER: TrackDef = TrackDef {
     shortcut: Some((794., Route::Vault, Entry::Gust, "cactus0")),
     boxes: &[(137., Lineup::Right), (327., Lineup::Left), (513., Lineup::Right), (738., Lineup::Left), (1110., Lineup::Split)],
     pads: &[(137., -0.45), (327., 0.52), (420., 0.), (633., -0.55), (933., 0.42), (1150., -0.44)],
+    halls: &[Hall { from: 262., to: 388., shape: Room::Cave, skin: Lining::Strata, hull: Hull::Mound, high: 14., grow: [10., 9.], dim: 0.35, cols: [0x8E4636, 0xD9A878, 0x5E3248], light: [1., 0.76, 0.48], trims: &[Trim::Crystals(0x36D6C0), Trim::Lanterns(0xFFB44A)] }],
     ..BASE
 };
 
 fn ember(x: &mut Ctx) {
+    mineworks(x);
     x.tunnel(&["timber"], (0.124, 0.173), 10., 1.15, Some([1., 0.48, 0.16]));
     let t = x.t;
     x.arches("arch", 1.05);
@@ -87,6 +89,72 @@ fn ember(x: &mut Ctx) {
     windmills(x, 9);
     let _ = t;
     dry_land(x);
+}
+
+/// The old crystal mine: carts on rails, timber props, and the seams they were digging.
+fn mineworks(x: &mut Ctx) {
+    let sh = Shell::new(x.t, 0);
+    let (wood, iron) = (hex(0x6B4426), hex(0x4A4440));
+    let (mut m, mut g) = (Mb::new(), Mb::new());
+    // Props stand hard against the barrier, so the cavern opens out behind them
+    for s in sh.along(17.) {
+        let tan = x.t.frame(s).tan;
+        for side in [-1., 1.] {
+            let q = sh.facing(s, side);
+            for d in [-1.9, 1.9] {
+                let foot = sh.by(s, side, 0.9, 0.) + tan * d;
+                m.cube(foot + Vec3::Y * 4.6, Vec3::new(0.36, 4.7, 0.36), q, wood);
+                m.tube(&[foot + Vec3::Y * 6.4, foot + Vec3::Y * 9. + tan * -d * 0.8], &[0.2], shade(wood, 0.8), 6);
+            }
+            m.cube(sh.by(s, side, 0.9, 9.4), Vec3::new(2.9, 0.4, 0.45), q, shade(wood, 1.15));
+        }
+        // A beam right across, with a lamp on a chain
+        let (a, b) = (sh.by(s, -1., 0.9, 10.), sh.by(s, 1., 0.9, 10.));
+        m.tube(&[a, a.lerp(b, 0.5) - Vec3::Y * 0.2, b], &[0.42, 0.36, 0.42], wood, 6);
+        let l = a.lerp(b, 0.5) - Vec3::Y * 1.5;
+        m.cyl(l + Vec3::Y * 0.4, l + Vec3::Y * 1.4, 0.04, iron, 5);
+        m.cyl(l + Vec3::Y * 0.34, l + Vec3::Y * 0.5, 0.42, iron, 12);
+        g.sq(l, Vec3::new(0.3, 0.38, 0.3), (0.8, 1.), Quat::IDENTITY, [5., 3., 1.2, 1.], 12);
+    }
+    // Rails down the roomier side
+    let (a, b) = (sh.h.from + 22., sh.h.to - 22.);
+    let mid = (a + b) / 2.;
+    let side = if sh.aside(mid, 1.) > sh.aside(mid, -1.) { 1. } else { -1. };
+    let off = 3.6;
+    for d in [-0.62, 0.62] {
+        let pts: Vec<Vec3> = (0..=60).map(|i| sh.by(mix(a - 4., b + 4., i as f32 / 60.), side, off + d, 0.36)).collect();
+        m.tube(&pts, &[0.07], hex(0xA9A29A), 5);
+    }
+    for i in 0..((b - a + 8.) / 1.3) as usize {
+        let s = a - 4. + i as f32 * 1.3;
+        m.cube(sh.by(s, side, off, 0.2), Vec3::new(0.17, 0.08, 1.05), sh.facing(s, side), shade(wood, 0.7));
+    }
+    x.solid(m, 0.8, 0.);
+    x.glow(g);
+    for k in 0..3 {
+        let mut c = Mb::new();
+        let tub = |v: f32| [Vec3::new(-0.62 - 0.2 * v, 0.5 + v, -1. - 0.2 * v), Vec3::new(0.62 + 0.2 * v, 0.5 + v, -1. - 0.2 * v), Vec3::new(0.62 + 0.2 * v, 0.5 + v, 1. + 0.2 * v), Vec3::new(-0.62 - 0.2 * v, 0.5 + v, 1. + 0.2 * v)];
+        let (lo, hi) = (tub(0.), tub(1.));
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            c.quad([lo[j], lo[i], hi[i], hi[j]], [[0.; 2]; 4], shade(iron, 1.2));
+        }
+        let rim: Vec<Vec3> = (0..5).map(|i| hi[i % 4]).collect();
+        c.tube(&rim, &[0.09], hex(0xD08A3A), 6);
+        for (w, d) in [(-0.62, -0.6), (0.62, -0.6), (-0.62, 0.6), (0.62, 0.6)] {
+            c.cyl(Vec3::new(w - 0.08, 0.3, d), Vec3::new(w + 0.08, 0.3, d), 0.28, shade(iron, 0.7), 14);
+        }
+        for n in 0..5 {
+            let r = |i: i32| hash2(n + k * 9, i);
+            let p = Vec3::new(r(1) - 0.5, 1.3, 1.5 * (r(2) - 0.5));
+            gem(&mut c, p, Vec3::new(r(3) - 0.5, 0.9 + 0.5 * r(4), r(5) - 0.5), 0.24, hex(0x36D6C0));
+        }
+        let m = Motion::Shuttle { from: a, to: b, side, off, y: 0.12, phase: 0.16 * k as f32, rate: 0.21 };
+        x.solid(c, 0.5, 0.3).insert(m);
+    }
+    for (i, s) in sh.along(24.).into_iter().enumerate() {
+        sh.stand(x, "gold", s, -side, 1.2 + 0.4 * (i % 2) as f32);
+    }
 }
 
 /// A train that circles `p` on a trestle.
@@ -159,7 +227,7 @@ pub const GULCH: TrackDef = TrackDef {
     ramps: &[kicker(4.3, 0.4), kicker(16.5, -0.4)],
     blocks: &[(4.86, 0.), (14.5, 0.)],
     movers: &[(8.3, 0.8, 1.), (8.6, 0.8, 1.2)],
-    machines: &[machine(0.7, 0., Act::Cross, 8., 0.), machine(12.8, 0., Act::Cross, 7., 0.4), machine(18.5, 0., Act::Cross, 8., 0.6), machine(4.5, 0., Act::Vent, 4., 0.)],
+    machines: &[machine(0.7, 0., Act::Cross, 8., 0.), machine(12.8, 0., Act::Cross, 7., 0.4), machine(18.5, 0., Act::Cross, 8., 0.6), machine(4.5, 0., Act::Vent, 4., 0.), machine(20.45, 0., Act::Cross, 7., 0.2)],
     gaps: &[(12.3, 13.)],
     bridges: &[(12.22, 12.46, 18.)],
     arches: &[7.5, 15.5],

@@ -56,7 +56,7 @@ pub const FOUNDRY: TrackDef = TrackDef {
     tune: Tune { bpm: 140., root: 55., minor: true, chords: [0., 0., 3., 5., 0., 0., 10., 7.], seed: 163, kick: FOUR, bass: &[0, 3, 6, 8, 11, 14], lead: Lead::Brass, perc: Perc::Clank, mode: MINOR, hook: &[(0, 0), (2, 0), (6, 2), (8, 3), (10, 0), (16, 4), (18, 4), (22, 3), (24, 2), (28, 1)], comp: Comp::Stab, beat: Drums::March, solo: Lead::Saws, ..BASE_TUNE },
     width: 9.,
     ramps: &[kicker(19.4, 0.4)],
-    blocks: &[(6.5, 0.), (18.4, 0.)],
+    blocks: &[(18.4, 0.)],
     movers: &[(16.4, 0.8, 1.), (16.7, 0.8, 1.3)],
     machines: &[
         machine(4.25, -0.5, Act::Stomp(3.2), 3.6, 0.),
@@ -65,6 +65,8 @@ pub const FOUNDRY: TrackDef = TrackDef {
         machine(2.5, 0., Act::Vent, 4., 0.),
         machine(12.62, 0.45, Act::Vent, 4., 0.),
         machine(12.75, -0.45, Act::Vent, 4., 0.5),
+        machine(20.45, 0.5, Act::Stomp(3.2), 3.6, 0.),
+        machine(20.65, -0.5, Act::Stomp(3.2), 3.6, 0.5),
     ],
     zones: &[zone(8.1, 8.9, (0., 1.), Does::Belt(10.)), zone(8.1, 8.9, (-1., 0.), Does::Belt(-7.)), zone(12.15, 12.55, (-1., 0.), Does::Belt(10.)), zone(12.15, 12.55, (0., 1.), Does::Belt(-7.))],
     glides: &[(14.1, 15.2)],
@@ -74,6 +76,7 @@ pub const FOUNDRY: TrackDef = TrackDef {
     shortcut: Some((719., Route::Dash, Entry::Needle, "boiler")),
     boxes: &[(123., Lineup::Split), (278., Lineup::Left), (497., Lineup::Sweep), (801., Lineup::Right), (1073., Lineup::Left), (1308., Lineup::Split)],
     pads: &[(123., 0.), (412., -0.5), (554., 0.56), (801., -0.47), (1007., 0.), (1210., 0.39), (1425., -0.45)],
+    halls: &[Hall { from: 296., to: 444., shape: Room::Flat, skin: Lining::Blocks(1.5, 0.7), hull: Hull::Works, high: 16.5, grow: [8., 6.], dim: 0.4, cols: [0x9A5238, 0x4A4E58, 0x8A4A34], light: [1., 0.55, 0.2], trims: &[Trim::Gears(0xC98A3A), Trim::Pipes(0xB8662E)] }],
     ..BASE
 };
 
@@ -92,6 +95,7 @@ fn gears(x: &mut Ctx, n: usize, (near, far): (f32, f32), size: (f32, f32)) {
 }
 
 fn foundry(x: &mut Ctx) {
+    pour(x);
     conduit(x, 5.7, 6, [0xFF731F, 0xFFD151]);
     x.arches("arch", 1.);
     x.landmarks(&["clocktower"], true, 1.6);
@@ -102,6 +106,56 @@ fn foundry(x: &mut Ctx) {
     x.row(&["pipes", "crane", "pipes", "boiler"], (0.2, 19.8), 21., 0., 1.6, 1.);
     x.wild(&["pipes"], 90, (2., 50.), (0.8, 1.9));
     x.skyline(&["factory", "clocktower", "factory"], 26, (50., 150.), (1.8, 3.4), 0.5);
+}
+
+/// The casting floor: ladles of melt on an overhead rail, and a glowing channel beneath.
+fn pour(x: &mut Ctx) {
+    let sh = Shell::new(x.t, 0);
+    let mid = (sh.h.from + sh.h.to) / 2.;
+    let far = if sh.aside(mid, 1.) > sh.aside(mid, -1.) { 1. } else { -1. };
+    let (a, b) = (sh.h.from + 20., sh.h.to - 20.);
+    let iron = hex(0x3E4148);
+    let hot = [7., 2.3, 0.35, 1.];
+    let (mut m, mut g) = (Mb::new(), Mb::new());
+    let off = 3.7;
+    let n = 50;
+    for i in 0..n {
+        // The channel, and the kerbs that hold it
+        let s = [i, i + 1].map(|i| mix(a, b, i as f32 / n as f32));
+        let p = |s: f32, d: f32, y: f32| sh.by(s, far, off + d, y);
+        let mut q = [p(s[0], -0.9, 0.34), p(s[0], 0.9, 0.34), p(s[1], 0.9, 0.34), p(s[1], -0.9, 0.34)];
+        if far < 0. {
+            q.reverse();
+        }
+        g.quad(q, [[0.; 2]; 4], scale_col(hot, 0.35 + 0.35 * hash2(i, 3)));
+        for d in [-1.1, 1.1] {
+            m.tube(&[p(s[0], d, 0.35), p(s[1], d, 0.35)], &[0.3], iron, 6);
+        }
+        m.tube(&[p(s[0], 0., 11.4), p(s[1], 0., 11.4)], &[0.24], hex(0xD8A030), 6);
+        if i % 5 == 2 {
+            m.cyl(p(s[0], 0., 11.4), p(s[0], 0., 16.), 0.12, iron, 6);
+        }
+    }
+    x.solid(m, 0.5, 0.6);
+    x.glow(g);
+    for k in 0..3 {
+        // Bucket, bail, trolley, and the stream it pours
+        let y = 6.4;
+        let (mut c, mut l) = (Mb::new(), Mb::new());
+        c.tube(&[Vec3::Y * (y - 1.6), Vec3::Y * (y - 1.4), Vec3::Y * y, Vec3::Y * (y + 0.15)], &[0.7, 1., 1.35, 1.5], iron, 20);
+        c.tube(&[Vec3::new(-1.45, y - 0.3, 0.), Vec3::new(-1.3, y + 2., 0.), Vec3::new(0., y + 3., 0.), Vec3::new(1.3, y + 2., 0.), Vec3::new(1.45, y - 0.3, 0.)], &[0.13], hex(0xC98A3A), 8);
+        c.cyl(Vec3::Y * (y + 3.), Vec3::Y * 11., 0.09, iron, 6);
+        c.cube(Vec3::Y * 11.3, Vec3::new(0.5, 0.35, 0.8), Quat::IDENTITY, hex(0xD8A030));
+        l.cyl(Vec3::Y * (y + 0.1), Vec3::Y * (y + 0.2), 1.25, hot, 20);
+        l.tube(&[Vec3::new(0., y, -1.3), Vec3::new(0., y - 0.5, -1.7), Vec3::new(0., 0.3, -1.8)], &[0.2, 0.16, 0.2], hot, 8);
+        let m = Motion::Shuttle { from: a + 3., to: b - 3., side: far, off, y: 0., phase: 0.9 * k as f32, rate: 0.12 };
+        x.solid(c, 0.4, 0.8).insert(m.clone());
+        x.glow(l).insert(m);
+    }
+    for (k, s) in sh.along(21.).into_iter().enumerate() {
+        sh.stand(x, ["boiler", "pipes"][k % 2], s, -far, 0.95);
+        x.lamp(sh.by(s, far, off, 2.2), [1., 0.36, 0.06], 3_200_000., 22.);
+    }
 }
 
 const GEARSKY: Look = Look {
@@ -153,7 +207,7 @@ pub const GEARSPIRE: TrackDef = TrackDef {
     blocks: &[(10.5, 0.)],
     movers: &[(4.4, 0.75, 1.), (4.7, 0.75, 1.2), (13.5, 0.7, 1.)],
     machines: &[machine(2.4, 0.5, Act::Stomp(3.), 4., 0.), machine(2.6, -0.5, Act::Stomp(3.), 4., 0.5), machine(12.5, 0., Act::Vent, 4., 0.)],
-    zones: &[zone(6.15, 6.75, (-1., 1.), Does::Belt(8.))],
+    zones: &[zone(6.15, 6.75, (-1., 1.), Does::Belt(8.)), zone(16.45, 16.72, (0., 1.), Does::Belt(8.)), zone(16.45, 16.72, (-1., 0.), Does::Belt(-6.))],
     glides: &[(8.15, 8.82)],
     hoops: &[(8.312, -0.35, 0.0), (8.447, -0.7, 1.8), (8.647, 0.5, 1.2), (8.735, 0.7, 0.0)],
     arches: &[3.5, 11.5, 14.9],

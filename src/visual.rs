@@ -184,6 +184,10 @@ pub struct KartVis {
     last_v: Vec3,
     floppy: [Floppy; 3],
     grip: [Vec3; 2],
+    /// How high the fist was last frame.
+    fist: f32,
+    /// How much each arm has grown, and its upper half stretched.
+    grown: [Vec2; 2],
 }
 
 const HEAD: Vec3 = Vec3::new(0., 1.0, 0.14);
@@ -192,6 +196,16 @@ const HIP: Vec3 = Vec3::new(0., 0.62, 0.2);
 const SHOULDER: Vec3 = Vec3::new(0.2, 0.865, 0.13);
 const WHEEL: Vec3 = Vec3::new(0., 0.75, -0.21);
 const TILT: f32 = -0.663;
+
+/// How long drivers enjoy landing a blow.
+const PUMP: f32 = 1.35;
+
+/// A fist pump `t` seconds in: how far the arm is raised, 0 to 1, and how much it has left the wheel.
+/// It winds down, punches up, drops halfway, then punches again and holds.
+fn pump(t: f32) -> (f32, f32) {
+    let up = smooth(0.13, 0.23, t) - 0.7 * smooth(0.40, 0.53, t) + 0.7 * smooth(0.55, 0.65, t);
+    (up, smooth(0., 0.1, t) * smooth(PUMP, PUMP - 0.2, t))
+}
 
 /// Put a kart's colours in its slot of the shared material.
 pub fn paint(kit: &Kit, mats: &mut Assets<ModelMaterial>, k: &Kart) {
@@ -341,6 +355,8 @@ pub fn dress(c: &mut Commands, art: &KartArt, kit: &Kit, mats: &mut Assets<Model
         last_v: Vec3::ZERO,
         floppy: default(),
         grip: [WHEEL; 2],
+        fist: 0.,
+        grown: [Vec2::ONE; 2],
     });
 }
 
@@ -558,7 +574,14 @@ pub fn animate(
         let grid = !menu && race.clock < 0. && k.finish.is_none();
         let greet = grid && race.clock < READY + 0.6 && (race.clock * 0.45 + k.slot as f32 * 0.37).rem_euclid(1.) < 0.45;
         let ready = if grid { smooth(-3., -0.6, race.clock) } else { 0. };
-        let gloat = k.gloat_t < 1.3 && k.spin_t <= 0.;
+        let gloat = k.gloat_t > 0. && k.gloat_t < PUMP && k.spin_t <= 0. && k.trick_spin <= 0. && k.finish.is_none();
+        let (fist, off) = if gloat { pump(k.gloat_t) } else { (0., 0.) };
+        let fist_up = fist * off;
+        // Each punch lifts the kart on its springs
+        if fist_up > 0.6 && v.fist <= 0.6 {
+            v.bounce.v += 1.8;
+        }
+        v.fist = fist_up;
         let lost = k.finish.is_some() && !won;
         // Glance at whoever is alongside
         let mut glance = 0.;
@@ -579,22 +602,22 @@ pub fn animate(
         v.look = damp(v.look, look, 8., dt);
         // The whole driver leans: into bends, back under power, forwards for speed and braking
         let sway = if won { 0.16 * (now * 7. + k.slot as f32).sin() } else if menu { 0.03 * (now * 1.1).sin() } else { 0. };
-        let side = -k.steer * 0.13 - k.drift_dir * 0.13 * tight + sway - v.rock.x * 0.8;
+        let side = -k.steer * 0.13 - k.drift_dir * 0.13 * tight + sway - v.rock.x * 0.8 + 0.2 * fist_up;
         let fore = (felt.z * 0.005).clamp(-0.16, 0.2) - if k.boosting() { -0.1 } else { 0. } - 0.2 * ready - if k.input.brake > 0.5 && k.speed > 5. { 0.12 } else { 0. } - if lost { 0.2 } else { 0. } - if k.glide { k.lift * -0.14 } else { 0. };
         v.lean = v.lean.lerp(Vec2::new(side, fore), 1. - (-9. * dt).exp());
         let twist = if k.input.look_back && !menu { 0.55 } else { v.look * 0.12 };
         let bend = Quat::from_rotation_z(v.lean.x) * Quat::from_rotation_x(v.lean.y) * Quat::from_rotation_y(twist);
-        let follow = |p: Vec3| HIP + bend * (p - HIP);
+        let follow = |p: Vec3| HIP + bend * (p - HIP) + Vec3::Y * 0.06 * fist_up;
         if let Ok((mut tr, ..)) = parts.get_mut(v.torso) {
             // It turns about the hip, wherever its own origin is
             tr.rotation = bend;
             tr.translation = follow(v.seat);
         }
-        let nod = v.pitch * -0.7 + (felt.z * 0.004).clamp(-0.18, 0.18) + if lost { -0.35 } else { 0. } + if won || gloat { 0.12 * (now * 9.).sin() } else { 0. } - if ready > 0. { 0.04 * ready * (now * 23.).sin() } else { 0. };
+        let nod = v.pitch * -0.7 + (felt.z * 0.004).clamp(-0.18, 0.18) + if lost { -0.35 } else { 0. } + if won { 0.12 * (now * 9.).sin() } else { 0.22 * fist_up } - if ready > 0. { 0.04 * ready * (now * 23.).sin() } else { 0. };
         let dizzy = if k.spin_t > 0. { 0.35 } else { 0. };
         if let Ok((mut h, ..)) = parts.get_mut(v.head) {
             let r = Quat::from_rotation_y(v.look)
-                * Quat::from_rotation_z(k.steer * -0.14 + dizzy * (now * 14.).sin())
+                * Quat::from_rotation_z(k.steer * -0.14 + 0.12 * fist_up + dizzy * (now * 14.).sin())
                 * Quat::from_rotation_x(nod + dizzy * (now * 11.).cos());
             h.rotation = h.rotation.slerp(r, (dt * 12.).min(1.));
             // A little breathing room in the neck
@@ -684,6 +707,8 @@ pub fn animate(
             let mut hand = WHEEL + turn * Vec3::new(0.158 * s, 0., 0.02);
             let mut elbow = Vec3::new(s * 0.8, -1., 0.2);
             let wave = |r: f32, k: f32| Vec3::new(s * (0.36 + 0.07 * (now * r + k).sin()), 1.20 + 0.05 * (now * r * 0.5).cos(), -0.05);
+            // Arms grow for a gesture that has to read from the chase camera
+            let (mut big, mut reach) = (1., 1.);
             // A fist punched at the sky, `t` seconds in
             let punch = |t: f32| Vec3::new(s * 0.27, 1.02 + 0.26 * (t * 11.).sin().abs(), -0.12);
             if won {
@@ -716,8 +741,11 @@ pub fn animate(
                 hand = from.lerp(to, smooth(0.25, 0.6, u));
                 elbow = Vec3::new(1., 0.3, 0.4);
             } else if i == 1 && gloat {
-                hand = punch(k.gloat_t);
-                elbow = Vec3::new(1., -0.2, 0.3);
+                // Well out to the side, so it shows past the widest head from behind
+                hand = hand.lerp(Vec3::new(0.44, 0.76, 0.2).lerp(Vec3::new(0.68, 1.70, 0.02), fist), off);
+                elbow = Vec3::new(1., -0.5, 0.5);
+                big = 1. + 0.7 * off;
+                reach = 1. + 0.55 * fist_up;
             } else if i == 0 && greet {
                 hand = wave(12., 0.);
                 elbow = Vec3::new(-1., -0.3, 0.2);
@@ -729,8 +757,10 @@ pub fn animate(
                 hand = wave(13., 0.);
                 elbow = Vec3::new(1., -0.3, 0.2);
             }
-            v.grip[i] = v.grip[i].lerp(hand, 1. - (-22. * dt).exp());
-            let (a, b) = (0.21, 0.232);
+            v.grip[i] = v.grip[i].lerp(hand, 1. - (-if big > 1. { 45. } else { 22. } * dt).exp());
+            v.grown[i] = v.grown[i].lerp(Vec2::new(big, reach), 1. - (-40. * dt).exp());
+            let (big, reach) = v.grown[i].into();
+            let (a, b) = (0.21 * big * reach, 0.232 * big);
             let to = v.grip[i] - shoulder;
             let d = to.length().clamp(0.06, a + b - 0.002);
             let dir = to.normalize_or(Vec3::NEG_Z);
@@ -739,14 +769,28 @@ pub fn animate(
             let joint = shoulder + dir * x + side * (a * a - x * x).max(0.).sqrt();
             let end = shoulder + dir * d;
             if let Ok((mut u, ..)) = parts.get_mut(v.arms[i]) {
-                *u = Transform::from_translation(shoulder).looking_at(joint, Vec3::Y);
+                *u = Transform::from_translation(shoulder).looking_at(joint, Vec3::Y).with_scale(Vec3::new(big, big, big * reach));
             }
             if let Ok((mut f, ..)) = parts.get_mut(v.hands[i]) {
-                *f = Transform::from_translation(joint).looking_at(end, Vec3::Y);
+                *f = Transform::from_translation(joint).looking_at(end, Vec3::Y).with_scale(Vec3::splat(big));
             }
         }
     }
     if any_aura && let Some(mut m) = mats.get_mut(&art.aura) {
         m.base_color = Color::hsla((now * 400.) % 360., 1., 0.55, 0.10);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fist_pump_leaves_the_wheel_punches_twice_and_returns() {
+        assert_eq!(pump(0.).1, 0.);
+        assert_eq!(pump(PUMP).1, 0.);
+        let ups: Vec<f32> = (0..=135).map(|i| pump(i as f32 * 0.01)).map(|(up, off)| up * off).collect();
+        let punches = ups.windows(2).filter(|w| w[0] <= 0.6 && w[1] > 0.6).count();
+        assert_eq!(punches, 2);
     }
 }

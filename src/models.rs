@@ -17,6 +17,7 @@ static PACKS: &[(&str, &[u8])] = packs!(
 /// Finish codes shared with the shader.
 
 pub const GLOW: f32 = 200.;
+pub const HAZE: f32 = 240.;
 
 #[derive(Default)]
 pub struct Pack(HashMap<String, (Mb, Vec3)>);

@@ -63,7 +63,7 @@ pub const TANGLEWOOD: TrackDef = TrackDef {
         RampDef { at: 0.205, lat: -0.4, half: 3.2, len: 9., h: 1.8 },
     ],
     blocks: &[(0.15, 0.), (0.37, 0.), (0.75, 0.)],
-    movers: &[(0.26, 0.8, 1.0), (0.28, 0.8, 1.3), (0.845, 0.8, 1.1)],
+    movers: &[(0.26, 0.8, 1.0), (0.28, 0.8, 1.3), (0.845, 0.8, 1.1), (0.935, 0.8, 1.), (0.953, 0.8, 1.2)],
     gaps: &[(0.6675, 13.)],
     bridges: &[(0.425, 0.545, 14.), (0.65, 0.7, 16.)],
     arches: &[0.08, 0.35, 0.6, 0.82],
@@ -71,10 +71,12 @@ pub const TANGLEWOOD: TrackDef = TrackDef {
     shortcut: Some((440., Route::Dash, Entry::Soft, "fern0")),
     boxes: &[(130., Lineup::Right), (258., Lineup::Left), (588., Lineup::Sweep), (852., Lineup::Split), (1098., Lineup::Left)],
     pads: &[(130., -0.46), (258., 0.45), (623., -0.48), (802., 0.55), (903., 0.), (1282., 0.47)],
+    halls: &[Hall { from: 778., to: 890., shape: Room::Gothic, skin: Lining::Blocks(1.9, 1.4), hull: Hull::Pyramid, high: 14.5, grow: [8., 8.], dim: 0.4, cols: [0x8F9A72, 0x5F7048, 0x8A9468], light: [1., 0.62, 0.25], trims: &[Trim::Torches, Trim::Model("guardian", false, 0.36), Trim::Drips(0x4C7A34)] }],
     ..BASE
 };
 
 fn tanglewood(x: &mut Ctx) {
+    sanctum(x);
     canopy_span(x);
     x.row(&["jungletree0", "jungletree1"], (0.12, 0.21), 12., 0., 6., 1.85);
     let t = x.t;
@@ -100,6 +102,69 @@ fn tanglewood(x: &mut Ctx) {
         x.prop("guardian", 0.05 + 0.137 * k as f32, if k % 2 == 0 { -1. } else { 1. }, 2.5, 1.1, 0.);
     }
     undergrowth(x);
+}
+
+/// The flooded sanctum: channels fed by falls from the walls, idols, and sun through a broken roof.
+fn sanctum(x: &mut Ctx) {
+    let sh = Shell::new(x.t, 0);
+    let (mut m, mut w, mut b, mut v, mut l) = (Mb::new(), Mb::new(), Mb::new(), Mb::new(), Mb::new());
+    let stone = hex(0x9AA47C);
+    let n = 56;
+    for side in [-1., 1.] {
+        for i in 0..n {
+            // Still water between barrier and wall
+            let s = [i, i + 1].map(|i| mix(sh.h.from + 10., sh.h.to - 10., i as f32 / n as f32));
+            let p = |s: f32, a: f32, y: f32| sh.by(s, side, mix(0.9, sh.aside(s, side) - 0.4, a), y);
+            let mut q = [p(s[0], 0., 0.3), p(s[0], 1., 0.3), p(s[1], 1., 0.3), p(s[1], 0., 0.3)];
+            if side < 0. {
+                q.reverse();
+            }
+            w.quad(q, [[0.; 2]; 4], shade(hex(0x2FA6A0), 0.85 + 0.3 * hash2(i, 7)));
+            m.tube(&[p(s[0], 0., 0.25), p(s[1], 0., 0.25)], &[0.32], stone, 6);
+        }
+    }
+    for (k, s) in sh.along(14.).into_iter().enumerate() {
+        let side = if k % 2 == 0 { -1. } else { 1. };
+        let f = x.t.frame(s);
+        // A spout in the wall, its fall, and foam where it lands
+        let y = 8.2;
+        let lip = sh.p(s, side * 0.95, y);
+        m.cube(lip, Vec3::new(1.7, 0.45, 0.9), sh.facing(s, side), stone);
+        for (a, c) in [(1.35, [0.5, 0.95, 1., 1.]), (0.9, [1., 1.25, 1.3, 1.])] {
+            let d = f.right * -side * (0.9 + (1.4 - a) * 0.2);
+            for j in 0..6 {
+                let e = |j: f32| lip + d * (1. + 0.12 * j) - Vec3::Y * (y - 0.4) * (j / 6.).powf(1.5);
+                let (u, l) = (e(j as f32), e(j as f32 + 1.));
+                let q = [u - f.tan * a, u + f.tan * a, l + f.tan * a, l - f.tan * a];
+                b.quad(q, [[0.; 2]; 4], c);
+                b.quad([q[1], q[0], q[3], q[2]], [[0.; 2]; 4], c);
+            }
+        }
+        let foot = lip + f.right * -side * 1.6 - Vec3::Y * (y - 0.35);
+        b.sq(foot, Vec3::new(1.9, 0.5, 1.9), (1., 1.), Quat::IDENTITY, [1.1, 1.3, 1.3, 1.], 14);
+        // Idols face the falls
+        sh.stand(x, "guardian", s, -side, (sh.aside(s, -side) / 6.4).min(1.25));
+        let p = sh.by(s + 5., side, 2.1, 0.36);
+        x.place("lotus", at(p).with_scale(Vec3::splat(0.9)));
+        // Sun through gaps where the roots came in
+        if k % 2 == 1 {
+            let top = sh.p(s, 0.2 * side, sh.tall(s) * 0.96);
+            shaft(&mut l, top, sh.p(s + 3., -0.35 * side, -3.), (1.2, 3.8), [1.5, 1.4, 0.7, 0.32]);
+            pool(&mut l, x.t, (s + 3., -0.35 * side * sh.wide(s, side)), (4.2, 4.2), [1.4, 1.2, 0.5, 0.5]);
+            for n in 0..5 {
+                let r = |i: i32| hash2(k as i32 * 9 + n, i);
+                let a = top + f.tan * (r(1) - 0.5) * 6. + f.right * (r(2) - 0.5) * 5.;
+                let long = 2. + 4. * r(3);
+                v.tube(&[a, a + Vec3::new(0.2, -long * 0.5, 0.1), a - Vec3::Y * long], &[0.13, 0.1, 0.05], hex(0x4E7A2E), 6);
+                v.sq(a - Vec3::Y * long, Vec3::new(0.34, 0.14, 0.34), (1., 1.), Quat::IDENTITY, hex(0x6FA83A), 8);
+            }
+        }
+    }
+    x.solid(m, 0.8, 0.);
+    x.solid(w, 0.05, 0.);
+    x.solid(v, 0.8, 0.);
+    x.veil(b);
+    x.beam(l);
 }
 
 fn undergrowth(x: &mut Ctx) {
@@ -174,10 +239,12 @@ pub const SWAMP: TrackDef = TrackDef {
     shortcut: Some((753., Route::Cache, Entry::Soft, "shroom1")),
     boxes: &[(135., Lineup::Right), (394., Lineup::Split), (592., Lineup::Left), (958., Lineup::Sweep), (1270., Lineup::Left)],
     pads: &[(135., -0.52), (260., -0.34), (438., 0.54), (592., 0.51), (993., -0.46), (1415., -0.45)],
+    halls: &[Hall { from: 1096., to: 1194., shape: Room::Cave, skin: Lining::Bark, hull: Hull::Trunk, high: 11.5, grow: [4., 3.], dim: 0.45, cols: [0xA8623A, 0x7A4A2C, 0x5A3A26], light: [1., 0.8, 0.5], trims: &[Trim::Stars(0xB8FF9A)] }],
     ..BASE
 };
 
 fn swamp(x: &mut Ctx) {
+    hollow(x);
     x.strings((10.1, 11.3), 17., &[0x60FFCF, 0xB599FF, 0xB7F751], 2.6);
     let level = x.level();
     x.landmarks(&["pyramid"], false, 1.5);
@@ -201,6 +268,42 @@ fn swamp(x: &mut Ctx) {
     x.wild(&["fern0", "fern1"], 200, (1.7, 26.), (0.8, 1.7));
     x.wild(&["rock0", "rock1"], 60, (1.8, 60.), (0.5, 2.));
     x.grass(260, 13., 0.55, (0x1E4A34, 0x6EA868), &[0x7FF0FF, 0xFF9FE0]);
+}
+
+/// The hollow log: shelves of fungus, rot-holes that let the moon in, and what lives there.
+fn hollow(x: &mut Ctx) {
+    let sh = Shell::new(x.t, 0);
+    let (mut m, mut g, mut b) = (Mb::new(), Mb::new(), Mb::new());
+    for (k, s) in sh.along(6.5).into_iter().enumerate() {
+        for side in [-1., 1.] {
+            let r = |i: i32| hash2(k as i32 * 7 + i, side as i32 + 6);
+            // Brackets growing in steps up the wall
+            for n in 0..3 {
+                let u = 0.5 + side * (0.40 - 0.06 * n as f32 - 0.03 * r(n));
+                let (a, y) = sh.inner(s, u);
+                let p = sh.p(s + 1.1 * (n as f32 - 1.) + r(n + 9), a * 0.97, y);
+                let big = 1.5 - 0.3 * n as f32 + 0.5 * r(n + 3);
+                m.sq(p + Vec3::Y * 0.1, Vec3::new(big, 0.38, big), (1., 1.), Quat::IDENTITY, [hex(0xE8843A), hex(0xD85A7A), hex(0xE8C46A)][(k + n as usize) % 3], 16);
+                g.sq(p - Vec3::Y * 0.2, Vec3::new(big * 0.66, 0.13, big * 0.66), (1., 1.), Quat::IDENTITY, [0.16, 0.75, 0.46, 1.], 14);
+            }
+        }
+        if k % 3 == 1 {
+            let x0 = if k % 2 == 0 { 0.35 } else { -0.35 };
+            let top = sh.p(s, x0, sh.tall(s) * 0.86);
+            m.torus(top, Quat::from_rotation_z(-x0), 1.3, Vec2::splat(0.4), 1., hex(0x5A3A20), (18, 8));
+            g.sq(top + Vec3::Y * 0.1, Vec3::new(1.2, 0.1, 1.2), (1., 1.), Quat::from_rotation_z(-x0), [0.7, 1.5, 1.6, 1.], 16);
+            shaft(&mut b, top, sh.p(s, x0 * 0.4, -3.), (1.2, 3.4), [0.5, 1.3, 1.3, 0.34]);
+            pool(&mut b, x.t, (s, x0 * 0.4 * sh.wide(s, x0)), (3.6, 3.6), [0.4, 1.1, 1.1, 0.5]);
+        }
+    }
+    x.solid(m, 0.6, 0.);
+    x.glow(g);
+    x.beam(b);
+    for (k, s) in sh.along(13.).into_iter().enumerate() {
+        let side = if k % 2 == 0 { -1. } else { 1. };
+        sh.stand(x, ["shroom0", "shroom2"][k % 2], s, side, 0.85);
+        sh.stand(x, "frog", s, -side, 1.2);
+    }
 }
 
 /// Lash the treetop road to pairs of carved towers. Follow the deck's

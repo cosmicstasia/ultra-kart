@@ -194,17 +194,19 @@ pub const METRO: TrackDef = TrackDef {
     paved: &[(0., 1.)],
     ramps: &[kicker(6.25, -0.4), kicker(18.5, 0.4)],
     blocks: &[(12.6, 0.), (4.7, 0.)],
-    movers: &[(2.5, 0.8, 1.1), (10.5, 0.8, 1.2), (14.5, 0.75, 1.3)],
+    movers: &[(2.5, 0.8, 1.1), (10.5, 0.8, 1.2), (14.5, 0.75, 1.3), (20.55, 0.8, 1.2), (20.7, 0.8, 1.4)],
     machines: &[machine(4.4, 0., Act::Cross, 6., 0.), machine(8.5, 0., Act::Cross, 6., 0.5), machine(12.35, 0., Act::Cross, 7., 0.3), machine(6.75, 0., Act::Spring, 1., 0.)],
     gaps: &[(16.45, 10.)],
     bridges: &[(0.12, 0.66, 11.), (16.3, 16.85, 6.)],
     surf: &[(6., 10., 2)],
     boxes: &[(165., Lineup::Right), (363., Lineup::Split), (597., Lineup::Right), (776., Lineup::Sweep), (1008., Lineup::Left), (1345., Lineup::Split)],
     pads: &[(165., -0.47), (490., 0.55), (690., -0.42), (869., 0.51), (1008., 0.46), (1320., -0.51)],
+    halls: &[Hall { from: 752., to: 902., shape: Room::Vault, skin: Lining::Blocks(0.9, 0.62), hull: Hull::Works, high: 12., grow: [8., 3.], dim: 0.6, cols: [0xDCE6EA, 0x2A3A5E, 0x2C3350], light: [0.8, 0.92, 1.], trims: &[Trim::Strips(0xFF4A8C), Trim::Model("vending", false, 1.)] }],
     ..BASE
 };
 
 fn metro(x: &mut Ctx) {
+    station(x);
     conduit(x, 2.05, 7, [0xFFC238, 0xFF487C]);
     x.town(&["shop0", "shop1", "shop2"], (0., 20.), 2, 2.4, 1.15);
     x.tunnel(&["frame"], (8.1, 9.9), 10., 1., Some([0.55, 0.75, 1.]));
@@ -229,5 +231,82 @@ fn metro(x: &mut Ctx) {
         let sunk = x.rng.range(20., 50.) * smooth(200., 40., d);
         let q = turned(x.rng.index(4) as f32 * PI / 2.);
         x.place(["tower0", "tower1", "tower2"][k], at(p - Vec3::Y * sunk).with_rotation(q));
+    }
+}
+
+/// The underground: a platform with a train pulling through, signs, benches and a departure board.
+fn station(x: &mut Ctx) {
+    let sh = Shell::new(x.t, 0);
+    let mid = (sh.h.from + sh.h.to) / 2.;
+    let far = if sh.aside(mid, 1.) > sh.aside(mid, -1.) { 1. } else { -1. };
+    let (mut m, mut g) = (Mb::new(), Mb::new());
+    let (a, b) = (sh.h.from + 14., sh.h.to - 14.);
+    let n = 60;
+    for i in 0..n {
+        // Tracks against the wall, and a yellow line along the platform
+        let s = [i, i + 1].map(|i| mix(a, b, i as f32 / n as f32));
+        let room = sh.aside(s[0], far).min(sh.aside(s[1], far));
+        if room < 7. {
+            continue;
+        }
+        let p = |s: f32, d: f32, y: f32| sh.by(s, far, d, y);
+        let q = sh.facing(s[0], far);
+        m.cube(p((s[0] + s[1]) / 2., 1.9, 0.5), Vec3::new((s[1] - s[0]) * 0.52, 0.5, 1.2), q, hex(0xC9D3DA));
+        g.tube(&[p(s[0], 2.95, 1.03), p(s[1], 2.95, 1.03)], &[0.07], [2.6, 1.7, 0.2, 1.], 5);
+        for d in [4.9, 6.5] {
+            m.tube(&[p(s[0], d, 0.25), p(s[1], d, 0.25)], &[0.09], hex(0x8A93A2), 5);
+        }
+    }
+    for (k, s) in sh.along(15.).into_iter().enumerate() {
+        // Roundels on the near wall
+        let q = sh.facing(s, -far);
+        let out = q * Vec3::NEG_Z;
+        let c = sh.p(s, -far * 0.97, 4.6) + out * 0.2;
+        g.torus(c, q * Quat::from_rotation_x(PI / 2.), 1.15, Vec2::new(0.24, 0.1), 0.5, [2.6, 0.35, 0.9, 1.], (28, 6));
+        m.cube(c + out * 0.12, Vec3::new(1.75, 0.34, 0.1), q, hex(0x1A2350));
+        g.cube(c + out * 0.23, Vec3::new(1.3, 0.09, 0.02), q, [2., 2.2, 2.6, 1.]);
+        // Benches beneath them
+        if sh.aside(s, -far) > 3.4 {
+            m.cube(sh.by(s, -far, sh.aside(s, -far) - 1.1, 0.75), Vec3::new(1.7, 0.1, 0.4), q, hex(0xFFC238));
+            for d in [-1.3, 1.3] {
+                m.cube(sh.by(s + d, -far, sh.aside(s, -far) - 1.1, 0.4), Vec3::new(0.08, 0.35, 0.34), q, hex(0x2A3A5E));
+            }
+        }
+        // A departure board over the road
+        if k % 3 == 1 {
+            let f = x.t.frame(s);
+            let q = turned(yaw_of(-f.tan));
+            let c = sh.p(s, 0., sh.tall(s) - 4.);
+            m.cube(c, Vec3::new(4.4, 1.05, 0.2), q, hex(0x10142A));
+            for d in [-3.4, 3.4] {
+                m.cyl(c + f.right * d, c + f.right * d + Vec3::Y * 4., 0.07, hex(0x2A3A5E), 6);
+            }
+            for row in 0..3 {
+                let y = 0.6 - 0.6 * row as f32;
+                let r = |i: i32| hash2(k as i32 * 3 + row, i);
+                g.cube(c - f.tan * 0.22 + Vec3::Y * y - f.right * (2. - r(1)), Vec3::new(1.1 + r(1), 0.13, 0.02), q, [3., 1.7, 0.3, 1.]);
+                g.cube(c - f.tan * 0.22 + Vec3::Y * y + f.right * 3.2, Vec3::new(0.5, 0.13, 0.02), q, [0.4, 2.8, 1.2, 1.]);
+            }
+        }
+    }
+    x.solid(m, 0.3, 0.2);
+    x.glow(g);
+    // Four cars, each following the curve by itself
+    for k in 0..4 {
+        let (mut c, mut l) = (Mb::new(), Mb::new());
+        c.sq(Vec3::Y * 2., Vec3::new(1.2, 1.55, 4.3), (0.3, 0.25), Quat::IDENTITY, hex(0xE9EEF4), 24);
+        c.sq(Vec3::Y * 1.15, Vec3::new(1.23, 0.34, 4.32), (0.3, 0.25), Quat::IDENTITY, hex(0xFF3A7A), 24);
+        for side in [-1., 1.] {
+            for w in 0..4 {
+                l.cube(Vec3::new(side * 1.2, 2.45, -2.9 + 1.95 * w as f32), Vec3::new(0.05, 0.5, 0.72), Quat::IDENTITY, [2.2, 2., 1.5, 1.]);
+            }
+        }
+        for e in [-1., 1.] {
+            l.cube(Vec3::new(0., 2.4, e * 4.28), Vec3::new(0.8, 0.45, 0.05), Quat::IDENTITY, [1.6, 1.9, 2.3, 1.]);
+        }
+        // Cars trail each other by a fixed distance at mid-run
+        let m = Motion::Shuttle { from: a + 5. + 9.2 * k as f32, to: b - 5. - 9.2 * (3 - k) as f32, side: far, off: 5.7, y: 0.25, phase: 0., rate: 0.24 };
+        x.solid(c, 0.25, 0.3).insert(m.clone());
+        x.glow(l).insert(m);
     }
 }

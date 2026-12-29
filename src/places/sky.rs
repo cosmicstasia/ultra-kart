@@ -58,6 +58,8 @@ pub const CLOUDTOP: TrackDef = TrackDef {
     surf: &[(5.5, 9.5, 1), (13.5, 15.5, 1)],
     boxes: &[(113., Lineup::Sweep), (245., Lineup::Right), (457., Lineup::Left), (644., Lineup::Split), (830., Lineup::Left), (1009., Lineup::Right), (1294., Lineup::Sweep)],
     pads: &[(169., -0.24), (311., 0.54), (457., 0.48), (719., 0.38), (1009., -0.55), (1140., 0.43), (1420., -0.52)],
+    zones: &[zone(18.2, 18.6, (-1., 1.), Does::Wind(7.))],
+    halls: &[Hall { from: 578., to: 716., shape: Room::Gothic, skin: Lining::Blocks(2.4, 1.2), hull: Hull::Castle, high: 17., grow: [8., 8.], dim: 0.4, cols: [0xE4D9C2, 0xF7EFDD, 0xDDD6CC], light: [1., 0.72, 0.4], trims: &[Trim::Windows(0x3F6FE8), Trim::Banners(0x2F5FD0)] }],
     ..BASE
 };
 
@@ -68,6 +70,7 @@ fn heavens(x: &mut Ctx, clouds: [&str; 2]) {
 }
 
 fn cloudtop(x: &mut Ctx) {
+    nave(x);
     x.tunnel(&["arch"], (6.6, 8.25), 19., 1.2, None);
     x.arches("arch", 1.);
     let t = x.t;
@@ -89,6 +92,73 @@ fn cloudtop(x: &mut Ctx) {
         x.flock("bird", 5, f.pos + Vec3::Y * 9., 9., (9., 20.), 1.3);
     }
     x.balloons(9);
+}
+
+/// The great hall: a colonnade down either side, sunbeams through coloured glass, and bells.
+fn nave(x: &mut Ctx) {
+    let sh = Shell::new(x.t, 0);
+    let (stone, gold) = (hex(0xF4EAD6), hex(0xE8B23C));
+    let (mut m, mut b, mut g) = (Mb::new(), Mb::new(), Mb::new());
+    let posts = sh.along(11.);
+    for side in [-1., 1.] {
+        for (k, &s) in posts.iter().enumerate() {
+            let q = sh.facing(s, side);
+            let p = |y: f32| sh.by(s, side, 1.5, y);
+            m.cube(p(0.5), Vec3::new(1.05, 0.55, 1.05), q, shade(stone, 0.9));
+            m.torus(p(1.15), q, 0.72, Vec2::splat(0.2), 1., stone, (20, 8));
+            m.cyl(p(1.), p(9.6), 0.68, stone, 14);
+            m.torus(p(9.3), q, 0.7, Vec2::splat(0.16), 1., gold, (20, 8));
+            m.tube(&[p(9.5), p(10.4)], &[0.7, 1.25], stone, 14);
+            m.cube(p(10.6), Vec3::new(1.2, 0.25, 1.2), q, shade(stone, 0.95));
+            // Pointed arches from one to the next
+            if let Some(&n) = posts.get(k + 1) {
+                let arc: Vec<Vec3> = (0..=12).map(|i| {
+                    let u = i as f32 / 12.;
+                    sh.by(mix(s, n, u), side, 1.5, 10.8 + 3.6 * (1. - (2. * u - 1.).abs().powf(1.7)))
+                }).collect();
+                m.tube(&arc, &[0.5], stone, 8);
+            }
+        }
+    }
+    // Sun from the south windows lies in coloured pools across the road
+    for (k, s) in sh.along(12.).into_iter().enumerate() {
+        let tone = [[0.4, 0.75, 2.], [2., 1.25, 0.4], [2., 0.5, 0.8]];
+        for (j, y) in [0.24, 0.42].into_iter().enumerate() {
+            let c = tone[(k + j) % 3];
+            let top = sh.p(s, 0.97, sh.tall(s) * y);
+            let (d, u) = (s + 4., -2.5 - 5. * j as f32);
+            shaft(&mut b, top, x.t.point(d, u) - Vec3::Y * 1.5, (1.3, 2.2), [c[0], c[1], c[2], 0.1]);
+            // Panes of colour on the floor
+            for n in 0..6 {
+                let (i, e) = ((n % 3) as f32 - 1., (n / 3) as f32 - 0.5);
+                let c = tone[(k + j + n) % 3];
+                pool(&mut b, x.t, (d + i * 1.5, u + e * 1.6), (0.95, 1.), [c[0], c[1], c[2], 0.34]);
+            }
+        }
+    }
+    // A crown of light hangs over the middle
+    let mid = (sh.h.from + sh.h.to) / 2.;
+    let c = sh.p(mid, 0., sh.tall(mid) - 7.5);
+    for (r, y) in [(4.2, 0.), (2.6, 1.7)] {
+        m.torus(c + Vec3::Y * y, Quat::IDENTITY, r, Vec2::new(0.18, 0.32), 0.6, gold, (40, 8));
+        for i in 0..16 {
+            let a = i as f32 * PI / 8.;
+            let e = c + Vec3::new(a.cos() * r, y + 0.3, a.sin() * r);
+            m.cyl(e, e + Vec3::Y * 0.5, 0.12, hex(0xFFF6E2), 8);
+            g.sq(e + Vec3::Y * 0.8, Vec3::new(0.14, 0.3, 0.14), (1., 1.), Quat::IDENTITY, [6., 3.6, 1.3, 1.], 8);
+            if i % 4 == 0 {
+                m.cyl(e, c + Vec3::Y * 7.4, 0.05, gold, 5);
+            }
+        }
+    }
+    x.solid(m, 0.55, 0.1);
+    x.glow(g);
+    x.beam(b);
+    for (k, s) in [mix(sh.h.from, sh.h.to, 0.22), mix(sh.h.from, sh.h.to, 0.78)].into_iter().enumerate() {
+        let f = x.t.frame(s);
+        let tr = at(sh.p(s, 0., sh.tall(s) - 8.)).with_rotation(turned(yaw_of(f.tan))).with_scale(Vec3::splat(1.25));
+        x.moving("bell", tr, Motion::Swing { rest: tr.rotation, axis: Vec3::X, reach: 0.22, rate: 1.7, phase: k as f32 });
+    }
 }
 
 const STORM: Look = Look {
@@ -150,6 +220,7 @@ pub const THUNDER: TrackDef = TrackDef {
         machine(10.8, -0.4, Act::Bolt, 4., 0.5),
         machine(12.6, 0.4, Act::Bolt, 4., 0.),
         machine(12.75, -0.4, Act::Bolt, 4., 0.5),
+        machine(14.5, 0., Act::Bolt, 5., 0.5),
     ],
     zones: &[zone(4.15, 4.85, (-1., 1.), Does::Wind(8.)), zone(10.15, 10.7, (-1., 1.), Does::Wind(-8.))],
     glides: &[(6.1, 6.62)],

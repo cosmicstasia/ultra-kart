@@ -482,6 +482,21 @@ pub fn apply_look(
     }
 }
 
+/// Eyes adjust on the way in and out of a hall, where little of the sky is seen.
+pub fn indoors(mood: Option<Res<world::Mood>>, t: Res<Track>, mut cams: Query<(&Transform, &mut bevy::light::EnvironmentMapLight), With<Eye>>) {
+    let Some(m) = mood else { return };
+    if t.def().halls.is_empty() {
+        return;
+    }
+    for (tr, mut env) in &mut cams {
+        let p = tr.translation;
+        let want = m.env_intensity * t.daylight(t.nearest(p.x, p.z).1 as f32 * t.ds);
+        if (env.intensity - want).abs() > 0.001 {
+            env.intensity = want;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -222,12 +222,12 @@ pub const FLOE: TrackDef = TrackDef {
     width: 9.,
     ramps: &[kicker(6.5, 0.4)],
     blocks: &[(14.5, 0.)],
-    movers: &[(2.4, 0.8, 0.9), (2.7, 0.8, 1.2), (10.4, 0.8, 1.), (18.5, 0.75, 1.1)],
+    movers: &[(2.4, 0.8, 0.9), (2.7, 0.8, 1.2), (10.4, 0.8, 1.), (20.6, 0.75, 1.1)],
     machines: &[machine(12.17, 0., Act::Vent, 4., 0.), machine(10.7, -0.45, Act::Vent, 4., 0.5)],
     gaps: &[(4.4, 11.), (12.6, 11.)],
     glides: &[(8.12, 9.25)],
     hoops: &[(8.586, -0.6, 0.2), (9.094, -0.25, -0.5)],
-    ice: &[(5.1, 5.9), (13., 14.), (16.2, 16.8)],
+    ice: &[(5.1, 5.9), (13., 14.), (16.2, 16.8), (20.12, 20.5)],
     bridges: &[(4.25, 4.8, 9.), (12.5, 12.95, 9.)],
     arches: &[1.5, 7.5, 15.5],
     surf: &[(5., 6., 1), (12.9, 14.1, 1), (16.1, 16.9, 1)],
@@ -235,10 +235,12 @@ pub const FLOE: TrackDef = TrackDef {
     shortcut: Some((895., Route::Vault, Entry::Needle, "penguin0")),
     boxes: &[(136., Lineup::Split), (320., Lineup::Right), (685., Lineup::Left), (1120., Lineup::Right), (1301., Lineup::Sweep)],
     pads: &[(136., 0.), (352., 0.25), (594., 0.52), (753., -0.39), (1120., -0.5), (1496., 0.45)],
+    halls: &[Hall { from: 1183., to: 1338., shape: Room::Cave, skin: Lining::Lake, hull: Hull::Mound, high: 13.5, grow: [8., 7.], dim: 0.6, cols: [0x5FB4E8, 0xE8F8FF, 0xBFE4F7], light: [0.45, 0.85, 1.], trims: &[Trim::Crystals(0x7FE0FF), Trim::Fish(0x1E4A78), Trim::Model("penguin0", false, 1.)] }],
     ..BASE
 };
 
 fn floe(x: &mut Ctx) {
+    under_ice(x);
     x.tunnel(&["arch"], (15.96, 16.82), 13., 1.18, Some([0.34, 0.8, 1.]));
     x.arches("arch", 1.);
     let level = x.level();
@@ -260,4 +262,57 @@ fn floe(x: &mut Ctx) {
     x.wild(&["penguin0", "penguin1"], 110, (2., 26.), (0.8, 1.2));
     x.wild(&["crystal0", "crystal1"], 60, (2., 30.), (0.8, 2.4));
     woods(x, 40);
+}
+
+/// Under the frozen lake: a whale going over, holes cut by anglers, and pillars of ice.
+fn under_ice(x: &mut Ctx) {
+    let sh = Shell::new(x.t, 0);
+    let mid = (sh.h.from + sh.h.to) / 2.;
+    // Dark from below, and paler underneath
+    let mut w = Mb::new();
+    let skin = hex(0x24506E);
+    w.tube(&[Vec3::NEG_Z * 7., Vec3::NEG_Z * 6., Vec3::NEG_Z * 2.5, Vec3::Z * 2., Vec3::Z * 7., Vec3::Z * 9.5], &[0.5, 1.7, 2.5, 2.2, 0.8, 0.3], skin, 18);
+    w.tint(0, |p, _, c| if p.y < -0.6 { mix_col(c, hex(0xCFE6EE), 0.75) } else { c });
+    for side in [-1., 1.] {
+        w.sq(Vec3::new(side * 1.7, 0.1, 10.4), Vec3::new(2., 0.16, 0.9), (1., 1.), turned(side * -0.45), skin, 14);
+        w.sq(Vec3::new(side * 3.2, -0.9, -2.2), Vec3::new(2.1, 0.18, 0.8), (1., 1.), turned(side * -0.5) * Quat::from_rotation_z(side * -0.3), skin, 14);
+    }
+    let c = sh.p(mid, 0., sh.tall(mid) + 6.) + x.t.frame(mid).right * 24.;
+    x.solid(w, 0.4, 0.).insert(Motion::Circle { c, r: 24., phase: 1.2, rate: 0.16 });
+    let (mut m, mut g, mut b) = (Mb::new(), Mb::new(), Mb::new());
+    for (k, s) in sh.along(26.).into_iter().enumerate() {
+        for side in [-1., 1.] {
+            // Pillars that never quite melted through
+            let room = sh.aside(s, side);
+            if room < 5. || (k % 2 == 0) == (side > 0.) {
+                continue;
+            }
+            let p = |y: f32| sh.by(s, side, 2.4, y);
+            let high = sh.tall(s) * 0.92;
+            let pts: Vec<Vec3> = (0..=8).map(|i| p(high * i as f32 / 8.)).collect();
+            m.tube(&pts, &[1.7, 1.15, 0.8, 0.66, 0.62, 0.7, 0.95, 1.5, 2.4], hex(0xBFEAFF), 7);
+            cluster(&mut m, sh.by(s + 2.4, side, 1.7, 0.), Vec3::Y, 2.3, hex(0x8FDCFF), k as i32 + 70);
+        }
+        // Daylight falls through a hole in the ice, and a hook dangles from it
+        if k % 2 == 1 {
+            let x0 = if k % 4 == 1 { 0.45 } else { -0.45 };
+            let top = sh.p(s, x0, sh.tall(s) * 0.93);
+            m.torus(top, Quat::IDENTITY, 1.5, Vec2::new(0.3, 0.3), 1., hex(0xF2FBFF), (20, 8));
+            let foot = sh.p(s, x0 * 0.8, 0.1);
+            shaft(&mut b, top, foot - Vec3::Y * 2., (1.5, 3.4), [0.7, 1.2, 1.5, 0.3]);
+            pool(&mut b, x.t, (s, x0 * 0.8 * sh.wide(s, x0)), (4., 4.), [0.6, 1.1, 1.4, 0.5]);
+            let hook = top - Vec3::Y * 5.2;
+            m.cyl(hook, top + Vec3::Y * 2., 0.025, hex(0xF6F2E8), 5);
+            m.tube(&[hook, hook - Vec3::Y * 0.5, hook + Vec3::new(0.25, -0.75, 0.), hook + Vec3::new(0.5, -0.45, 0.)], &[0.05], hex(0xC8D2DA), 6);
+            g.sq(hook + Vec3::Y * 0.5, Vec3::splat(0.3), (1., 1.), Quat::IDENTITY, [3., 0.5, 0.3, 1.], 10);
+        }
+    }
+    x.solid(m, 0.16, 0.);
+    x.glow(g);
+    x.beam(b);
+    for s in sh.along(60.) {
+        for (name, side, scale) in [("igloo", 1., 1.), ("sign", -1., 1.)] {
+            sh.stand(x, name, s, side, scale);
+        }
+    }
 }

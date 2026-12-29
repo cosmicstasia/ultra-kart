@@ -15,7 +15,7 @@ pub struct Sun;
 pub struct SkyDome;
 
 /// Scenery that moves.
-#[derive(Component)]
+#[derive(Component, Clone)]
 pub enum Motion {
     Bob { base: Vec3, amp: f32, rate: f32, spin: f32 },
     Spin { axis: Vec3, rate: f32 },
@@ -25,6 +25,8 @@ pub enum Motion {
     Circle { c: Vec3, r: f32, phase: f32, rate: f32 },
     /// Along the road overhead, at `lat` and `y` from the centreline.
     Fly { s: f32, rate: f32, lat: f32, y: f32 },
+    /// To and fro beside the road between two places, `off` metres past the barrier, slowing at either end.
+    Shuttle { from: f32, to: f32, side: f32, off: f32, y: f32, phase: f32, rate: f32 },
     /// Chevrons on a moving belt.
     Along { from: f32, len: f32, lat: f32, phase: f32, rate: f32 },
     /// To and fro on a cable.
@@ -176,6 +178,8 @@ pub fn build(
         }
         None => x.c.remove_resource::<Shoreline>(),
     }
+    // Before the scenery, which then keeps clear
+    crate::halls::build(&mut x);
     (def.place)(&mut x);
     let picture = land::survey(&x);
     let _ = x.images.insert(&map, picture);
@@ -258,9 +262,16 @@ pub fn animate(time: Res<Time>, t: Res<Track>, race: Res<Race>, mut q: Query<(&M
             }
             Motion::Fly { s, rate, lat, y } => {
                 let f = t.frame(s + now * rate);
-                tr.translation = f.pos + f.right * lat + Vec3::Y * (y + 2.2 * t.cruise(s + now * rate) + (now * 0.8 + s).sin() * 0.8);
+                tr.translation = f.pos + f.right * lat + Vec3::Y * (y + 2.2 * t.cruise(s + now * rate) + t.over_roofs(s + now * rate) + (now * 0.8 + s).sin() * 0.8);
                 let to = f.tan * rate.signum() + Vec3::Y * f.grade * rate.signum();
                 tr.rotation = Transform::IDENTITY.looking_to(to, Vec3::Y).rotation * Quat::from_rotation_z(-f.curv * 14. * rate.signum());
+            }
+            Motion::Shuttle { from, to, side, off, y, phase, rate } => {
+                let a = now * rate + phase;
+                let s = mix(from, to, 0.5 - 0.5 * a.cos());
+                let f = t.frame(s);
+                tr.translation = f.pos + f.right * side * (f.hw + t.shoulder + off) + Vec3::Y * (y + side * f.hw * f.bank);
+                tr.rotation = Transform::IDENTITY.looking_to(f.tan, Vec3::Y).rotation;
             }
             Motion::Cable { a, b, phase, rate } => {
                 tr.translation = a.lerp(b, (now * rate + phase).fract());
