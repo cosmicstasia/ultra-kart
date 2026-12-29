@@ -13,7 +13,7 @@ mkdir -p target/deck target/deck-cargo dist/ultra-kart
     apt-get install -y -qq pkg-config libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev >/dev/null
     cargo build --release --locked'
 install -m755 target/deck/release/ultra-kart dist/ultra-kart/ultra-kart
-cp README.md LICENSE CREDITS.md THIRD-PARTY.txt src/fonts/OFL.txt assets/icon.png dist/ultra-kart/
+cp README.md LICENSE CREDITS.md THIRD-PARTY.txt src/fonts/OFL*.txt assets/icon.png dist/ultra-kart/
 tar -C dist -czf dist/ultra-kart-steamdeck.tar.gz ultra-kart
 echo "Built dist/ultra-kart-steamdeck.tar.gz"
 objdump -T dist/ultra-kart/ultra-kart | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1

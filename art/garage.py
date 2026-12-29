@@ -1,4 +1,4 @@
-"""More bodies, tyres, wings, gliders and aerial toppers for the garage. karts.py calls these.
+"""More bodies, tires, wings, gliders and aerial toppers for the garage. karts.py calls these.
 
 The driver sits at z 0.14 with a wheel at (0, 0.75, -0.21), so keep that space clear. Axles are the
 same for every body unless AXLES in src/racers.rs says otherwise."""
@@ -398,7 +398,7 @@ def tractor():
     return group('body.tractor', p)
 
 
-# ---- tyres ---------------------------------------------------------------------
+# ---- tires ---------------------------------------------------------------------
 
 def rim(): return M('RIM', 0xD9DEE6, 0.2, 1.0)
 
@@ -408,11 +408,11 @@ def spin(k, n, v): return rot(360 * k / n, 0, 0) @ V(v)
 
 def more_wheels():
     # Whitewall: a boulevard cruiser's hubcap
-    p = [tyre(0.40, 0.16, 0.70), barrel(rim(), 0.68, 0.38), lathe([(0.72, 0.415), (0.87, 0.435), (0.875, 0.42), (0.72, 0.39)], M('whitewall', 0xF4F1E6, 0.6), 'x', 48, closed=True)]
+    p = [tire(0.40, 0.16, 0.70), barrel(rim(), 0.68, 0.38), lathe([(0.72, 0.415), (0.87, 0.435), (0.875, 0.42), (0.72, 0.39)], M('whitewall', 0xF4F1E6, 0.6), 'x', 48, closed=True)]
     p += [lathe([(0.001, 0.13), (0.10, 0.125), (0.16, 0.09), (0.30, 0.075), (0.42, 0.055), (0.58, 0.03), (0.66, -0.02)], rim(), 'x', 44, (0.32, 0, 0))] + [ell(spin(k, 16, (0.375, 0.50, 0)), (0.02, 0.07, 0.03), dark(), rot(360 * k / 16, 0, 0), 10) for k in range(16)] + [lathe([(0.001, 0.02), (0.07, 0.015), (0.085, 0)], trim(), 'x', 24, (0.45, 0, 0))]
     group('wheel.whitewall', p)
     # Wire: laced spokes and a knock-off spinner
-    p = [tyre(0.32, 0.12, 0.78), barrel(rim(), 0.76, 0.30)]
+    p = [tire(0.32, 0.12, 0.78), barrel(rim(), 0.76, 0.30)]
     for k in range(20):
         for x, tw in ((0.24, 14), (0.02, -14)):
             p.append(tube([spin(k, 20, (x, 0.13, 0)), rot(18 * k + tw, 0, 0) @ V((0.12, 0.70, 0))], 0.012, rim(), 5, 1, cap=False))
@@ -420,7 +420,7 @@ def more_wheels():
     p += [lathe([(0.999, x - 0.012), (0.985, x), (0.999, x + 0.012)], dark(), 'x', 40) for x in (-0.16, -0.06, 0.06, 0.16)]
     group('wheel.wire', p)
     # Cog: machined from one big gear
-    p = [tyre(0.42, 0.08, 0.72), barrel(dark(), 0.70, 0.40)]
+    p = [tire(0.42, 0.08, 0.72), barrel(dark(), 0.70, 0.40)]
     pts = []
     for k in range(12):
         for d, r in ((-0.20, 0.52), (-0.13, 0.66), (0.13, 0.66), (0.20, 0.52)):
@@ -445,11 +445,11 @@ def more_wheels():
     p += [lathe([(0.001, 0.12), (0.12, 0.11), (0.42, 0.02), (0.44, -0.05)], rim(), 'x', 36, (0.12, 0, 0)), ell((0.24, 0, 0), (0.05, 0.09, 0.09), trim(), None, 16)]
     group('wheel.donut', p)
     # Slick: bare rubber, painted sidewall, one centre nut
-    p = [tyre(0.50, 0.08, 0.66), barrel(rim(), 0.64, 0.46), torus((0.515, 0, 0), 0.80, 0.022, M('slick yellow', 0xFFD23F, 0.5), rot(0, 0, 90), 48, 6, 0.6)]
+    p = [tire(0.50, 0.08, 0.66), barrel(rim(), 0.64, 0.46), torus((0.515, 0, 0), 0.80, 0.022, M('slick yellow', 0xFFD23F, 0.5), rot(0, 0, 90), 48, 6, 0.6)]
     p += [box(spin(k, 7, (0.33, 0.36, 0)), (0.05, 0.27, 0.045), rim(), 0.02, rot(360 * k / 7, 0, 0), 2, (1, 1)) for k in range(7)] + [lathe([(0.001, 0.14), (0.05, 0.14), (0.09, 0.10), (0.09, 0.0), (0.17, -0.02), (0.17, -0.08)], paint(), 'x', 6, (0.36, 0, 0)), torus((0.40, 0, 0), 0.62, 0.02, rim(), rot(0, 0, 90), 48, 8)]
     group('wheel.slick', p)
     # Disc: straight from the case of a compact disc
-    p = [tyre(0.34, 0.10, 0.84), barrel(dark(), 0.82, 0.32)]
+    p = [tire(0.34, 0.10, 0.84), barrel(dark(), 0.82, 0.32)]
     cd = lathe([(0.17, 0.0), (0.17, 0.025), (0.30, 0.025), (0.55, 0.025), (0.79, 0.025), (0.80, 0.0)], M('compact disc', 0xFFFFFF, 0.12, 0.9), 'x', 72, (0.30, 0, 0))
     def rainbow(q, n, c):
         a = math.atan2(q.z, q.y)
@@ -461,12 +461,12 @@ def more_wheels():
     p += [box(spin(k, 36, (0, 0.997, 0)), (0.22, 0.01, 0.012), dark(), 0.003, rot(10 * k, 0, 0), 1) for k in range(36)]
     group('wheel.disc', p)
     # Daisy: flower power
-    p = [tyre(0.38, 0.14, 0.74), barrel(rim(), 0.72, 0.36)]
+    p = [tire(0.38, 0.14, 0.74), barrel(rim(), 0.72, 0.36)]
     p += [ell(spin(k, 9, (0.33 + 0.012 * (k % 2), 0.40, 0)), (0.045, 0.27, 0.125), trim(), rot(40 * k, 0, 0), 18) for k in range(9)] + [ell((0.37, 0, 0), (0.085, 0.19, 0.19), M('pollen gold', 0xFFC21A, 0.5), None, 24)] + [ell(V((0.445, 0.11 * math.cos(a), 0.11 * math.sin(a))), 0.018, M('pollen dark', 0xD98A1A, 0.6), None, 8) for a in [TAU * j / 9 for j in range(9)]]
     p += [box(rot(360 * k / 20, 0, 0) @ V((x, 0.996, 0)), (0.12, 0.012, 0.03), dark(), 0.004, rot(360 * k / 20, 0, 0) @ rot(0, 30 * (1 if x > 0 else -1), 0), 1) for k in range(20) for x in (-0.16, 0.16)]
     group('wheel.daisy', p)
     # Scoop: paddles for sand and snow
-    p = [tyre(0.48, 0.12, 0.64), barrel(dark(), 0.62, 0.44)]
+    p = [tire(0.48, 0.12, 0.64), barrel(dark(), 0.62, 0.44)]
     for k in range(12):
         q = rot(30 * k, 0, 0)
         p += [box(q @ V((0, 1.0, 0)), (0.46, 0.065, 0.03), rubber(), 0.018, q @ rot(14, 0, 0), 2, (0.95, 0.8))]

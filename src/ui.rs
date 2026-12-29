@@ -1,4 +1,5 @@
 //! Menus, HUD, pause sheet and results. Laid out for 1280x800 and scaled from there.
+mod setup;
 use crate::{audio::*, items::Item, kart::*, materials::texture, pad::*, race::*, racers::*, rays::Rays, track::*, tracks::{CUPS, slot}, util::*, view::{SCENES, STEPS, region}};
 use bevy::{
     asset::RenderAssetUsages,
@@ -9,6 +10,8 @@ use bevy::{
 #[derive(Resource)]
 pub struct UiArt {
     font: Handle<Font>,
+    display: Handle<Font>,
+    places: Vec<Handle<Image>>,
     icons: Vec<Handle<Image>>,
     faces: Vec<Handle<Image>>,
     views: Vec<Handle<Image>>,
@@ -26,8 +29,6 @@ pub struct ScreenRoot;
 #[derive(Component, Clone, Copy, PartialEq)]
 pub enum Txt {
     // Race
-    Pos,
-    Suffix,
     Lap,
     Time,
     Speed,
@@ -35,6 +36,7 @@ pub enum Txt {
     Sub,
     ItemName,
     ItemN,
+    Incoming,
     Cheer,
     Coins,
     Strike,
@@ -95,6 +97,7 @@ pub struct Rank(usize);
 /// Parts of the race display that move.
 #[derive(Component, Clone, Copy, PartialEq)]
 pub enum Dial {
+    Place,
     /// How fast the kart is going, and what is feeding it.
     Speed,
     /// A light for each colour of drift.
@@ -121,6 +124,8 @@ pub struct ToastBox;
 /// Button prompts, redrawn whenever the controls change hands.
 #[derive(Component)]
 pub struct Hints(Vec<(Btn, &'static str)>, f32);
+#[derive(Component)]
+pub struct PadHints;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Page {
@@ -128,6 +133,7 @@ pub enum Page {
     Title,
     Join,
     Racer,
+    Setup,
     Garage,
     Cup,
     Track,
@@ -139,8 +145,6 @@ pub enum Page {
 pub struct MenuSel {
     pub page: Page,
     built: Option<Page>,
-    /// Where BACK leads from the garage.
-    from: Page,
     row: usize,
     pause: usize,
     /// The player whose racer is in the showroom and garage.
@@ -148,6 +152,7 @@ pub struct MenuSel {
     /// First row of the garage on view.
     top: usize,
     ready: [bool; MAX_PLAYERS],
+    parts: [usize; MAX_PLAYERS],
     /// Choosing a cup rather than one race.
     grand_prix: bool,
     cup: usize,
@@ -161,10 +166,6 @@ impl MenuSel {
     /// Whether the loading card is up.
     pub fn leaving(&self) -> bool {
         self.start.is_some()
-    }
-    /// Whether the garage is open at this slot.
-    pub fn shows(&self, slot: usize) -> bool {
-        self.page == Page::Garage && self.row == slot
     }
 }
 
@@ -188,13 +189,15 @@ macro_rules! png {
 }
 
 pub fn setup(mut c: Commands, mut fonts: ResMut<Assets<Font>>, mut im: ResMut<Assets<Image>>) {
-    let font = fonts.add(Font::from_bytes(include_bytes!("fonts/LilitaOne-Regular.ttf").to_vec()));
+    let font = fonts.add(Font::from_bytes(include_bytes!("fonts/BarlowSemiCondensed-Bold.ttf").to_vec()));
+    let display = fonts.add(Font::from_bytes(include_bytes!("fonts/BarlowSemiCondensed-ExtraBoldItalic.ttf").to_vec()));
+    let places: [&[u8]; FIELD] = png!("places", "1" "2" "3" "4" "5" "6" "7" "8");
     // In the order of Item::ALL, RACERS, TRACKS and CUPS
-    let icons = png!("icons", "turbo" "triple" "disc" "seeker" "goo" "shield" "pulse" "overdrive" "blades" "hook" "decoy" "phantom" "swarm" "twister" "coin");
+    let icons = png!("icons", "turbo" "triple" "disc" "seeker" "goo" "shield" "pulse" "overdrive" "blades" "hook" "decoy" "phantom" "swarm" "twister" "coin" "comet" "bass");
     let faces = png!("portraits", "ferris" "tux" "gopher" "konqi" "zero" "godette" "gnu" "wilber" "duke" "suzanne" "fennick" "cog" "zib" "lottie" "finley" "trixie");
     let views = png!("tracks", "0" "1" "2" "3" "4" "5" "6" "7" "8" "9" "10" "11" "12" "13" "14" "15" "16" "17" "18" "19" "20" "21" "22" "23" "24" "25" "26" "27" "28" "29" "30" "31");
     let cups = png!("cups", "kernel" "compiler" "terminal" "daemon" "patch" "socket" "cluster" "root");
-    let all: Vec<&[u8]> = icons.into_iter().chain(faces).chain(views).chain(cups).chain([include_bytes!("../assets/icons/onecoin.png").as_slice(), include_bytes!("../assets/logo.png").as_slice()]).collect();
+    let all: Vec<&[u8]> = icons.into_iter().chain(faces).chain(views).chain(cups).chain(places).chain([include_bytes!("../assets/icons/onecoin.png").as_slice(), include_bytes!("../assets/logo.png").as_slice()]).collect();
     let mut all = par(all.len(), |i| {
         Image::from_buffer(all[i], ImageType::Extension("png"), CompressedImageFormats::NONE, true, ImageSampler::linear(), RenderAssetUsages::RENDER_WORLD)
             .expect("built-in picture")
@@ -205,6 +208,7 @@ pub fn setup(mut c: Commands, mut fonts: ResMut<Assets<Font>>, mut im: ResMut<As
     let logo = all.pop().expect("the logo is last");
     let coin = all.pop().expect("and the coin before it");
     let burst = im.add(burst());
+    let places = all.split_off(all.len() - FIELD);
     let cups = all.split_off(icons.len() + faces.len() + views.len());
     let views = all.split_off(icons.len() + faces.len());
     let faces = all.split_off(icons.len());
@@ -221,7 +225,7 @@ pub fn setup(mut c: Commands, mut fonts: ResMut<Assets<Font>>, mut im: ResMut<As
         });
     });
     c.spawn((Txt::Fps, text(&font, "", 20., Color::WHITE), Node { left: px(8), top: px(2), ..abs() }, GlobalZIndex(91)));
-    c.insert_resource(UiArt { font, icons: all, faces, views, logo, cups, coin, burst, shapes });
+    c.insert_resource(UiArt { font, display, places, icons: all, faces, views, logo, cups, coin, burst, shapes });
     c.init_resource::<MenuSel>();
 }
 
@@ -290,7 +294,7 @@ fn text(f: &Handle<Font>, s: impl Into<String>, size: f32, col: Color) -> impl B
     )
 }
 fn txt(a: &UiArt, s: impl Into<String>, size: f32, col: Color) -> impl Bundle {
-    text(&a.font, s, size, col)
+    text(if size >= 36. { &a.display } else { &a.font }, s, size, col)
 }
 fn abs() -> Node {
     Node { position_type: PositionType::Absolute, ..default() }
@@ -306,10 +310,10 @@ pub fn clear(mut c: Commands, q: Query<Entity, With<ScreenRoot>>) {
 }
 
 /// Fill in button prompts, and refill them when the player picks up something else.
-pub fn hints(mut c: Commands, dev: Res<Device>, a: Res<UiArt>, q: Query<(Entity, Ref<Hints>)>, mut last: Local<Style>) {
+pub fn hints(mut c: Commands, dev: Res<Device>, a: Res<UiArt>, q: Query<(Entity, Ref<Hints>, Has<PadHints>)>, mut last: Local<Style>) {
     let swapped = *last != dev.style;
     *last = dev.style;
-    for (e, h) in &q {
+    for (e, h, pad) in &q {
         if !swapped && !h.is_added() {
             continue;
         }
@@ -319,7 +323,8 @@ pub fn hints(mut c: Commands, dev: Res<Device>, a: Res<UiArt>, q: Query<(Entity,
                 p.spawn(Node { align_items: AlignItems::Center, column_gap: px(size * 0.4), ..default() }).with_children(|p| {
                     let face = [Btn::Ok, Btn::Back, Btn::Alt, Btn::Alt2].iter().position(|x| x == b).or((*b == Btn::Look).then_some(3));
                     let side = px(size * 1.5);
-                    match (dev.style, face) {
+                    let style = if pad && dev.style == Style::Keys { Style::Xbox } else { dev.style };
+                    match (style, face) {
                         (Style::PlayStation, Some(i)) => {
                             p.spawn((ImageNode::new(a.shapes[i].clone()), Node { width: side, height: side, ..default() }));
                         }
@@ -409,7 +414,8 @@ fn stat_panel(p: &mut ChildSpawnerCommands, a: &UiArt) {
         }
     });
 }
-fn build_page(c: &mut Commands, a: &UiArt, page: Page) {
+fn build_page(c: &mut Commands, a: &UiArt, sel: &MenuSel, set: &Settings, dev: &Device, karts: &crate::visual::KartArt) {
+    let page = sel.page;
     c.spawn(root()).with_children(|p| {
         let column = |top: f32, w: f32| Node { flex_direction: FlexDirection::Column, left: px(52), top: px(top), width: px(w), ..abs() };
         let head = |p: &mut ChildSpawnerCommands, s: &str| {
@@ -483,8 +489,9 @@ fn build_page(c: &mut Commands, a: &UiArt, page: Page) {
                     }
                 });
                 stat_panel(p, a);
-                hint_bar(p, vec![(Btn::Ok, "Ready"), (Btn::Alt, "Customise kart"), (Btn::Back, "Back")]);
+                hint_bar(p, vec![(Btn::Ok, "Choose racer"), (Btn::Back, "Back")]);
             }
+            Page::Setup => setup::show(p, a, sel, set, dev, karts),
             Page::Cup => {
                 p.spawn((Node { width: percent(100), height: percent(100), ..abs() }, BackgroundColor(Color::srgba(0.04, 0.05, 0.11, 0.72))));
                 head(p, "PICK A CUP");
@@ -591,7 +598,7 @@ fn build_page(c: &mut Commands, a: &UiArt, page: Page) {
                             p.spawn(txt(a, by, 21., SOFT));
                         });
                     }
-                    p.spawn((txt(a, "Remodelled in 3D for this game. Their projects do not sponsor or endorse it. Ultra Kart is free software under the GNU GPL, version 3 or later. Font: Lilita One, SIL Open Font License.", 19., SOFT), Node { margin: UiRect::top(px(12)), max_width: px(1140), ..default() }));
+                    p.spawn((txt(a, "Remodelled in 3D for this game. Their projects do not sponsor or endorse it. Ultra Kart is free software under the GNU GPL, version 3 or later. Fonts by the Barlow and Lilita One projects, SIL Open Font License.", 19., SOFT), Node { margin: UiRect::top(px(12)), max_width: px(1140), ..default() }));
                 });
                 hint_bar(p, vec![(Btn::Back, "Back")]);
             }
@@ -621,7 +628,7 @@ fn loading(c: &mut Commands, a: &UiArt, track: usize, cup: &Cup) {
     .with_children(|p| {
         p.spawn((ImageNode::new(a.views[track].clone()), Node { width: px(550), height: px(350), border_radius: BorderRadius::all(px(26)), ..default() }));
         p.spawn(txt(a, TRACKS[track].name, 64., HOT));
-        let line = cup.id.map_or("Warming up the tyres...".into(), |i| format!("{}   Race {} of 4", CUPS[i].name, cup.round + 1));
+        let line = cup.id.map_or("Warming up the tires...".into(), |i| format!("{}   Race {} of 4", CUPS[i].name, cup.round + 1));
         p.spawn(txt(a, line, 26., SOFT));
     });
 }
@@ -674,6 +681,7 @@ pub fn menu(
     mut sfx: ResMut<SfxQueue>,
     mut quit: MessageWriter<AppExit>,
     roots: Query<Entity, With<ScreenRoot>>,
+    karts: Res<crate::visual::KartArt>,
 ) {
     if sel.start.is_some() {
         return;
@@ -700,7 +708,6 @@ pub fn menu(
                         go = Some(Page::Join);
                     }
                     3 => {
-                        sel.from = Page::Title;
                         go = Some(Page::Garage);
                     }
                     4 => go = Some(Page::Options),
@@ -758,10 +765,6 @@ pub fn menu(
                         sel.ready[p] = true;
                         sfx.play(Sfx::Ready, 0.7);
                     }
-                } else if m.alt && !sel.ready[p] {
-                    sel.focus = p;
-                    sel.from = Page::Racer;
-                    go = Some(Page::Garage);
                 } else if m.back {
                     if sel.ready[p] {
                         sel.ready[p] = false;
@@ -771,9 +774,10 @@ pub fn menu(
                 }
             }
             if sel.ready[..n].iter().all(|r| *r) {
-                go = Some(if sel.grand_prix { Page::Cup } else { Page::Track });
+                go = Some(Page::Setup);
             }
         }
+        Page::Setup => go = sel.configure(&mut set, &ctl, &mut race, &mut sfx),
         Page::Garage => {
             sel.row = cyc(sel.row, y, SLOTS.len());
             sel.top = sel.top.clamp((sel.row + 1).saturating_sub(SHOWN), sel.row);
@@ -789,7 +793,7 @@ pub fn menu(
                 set.builds[r] = RACERS[r].build;
                 sfx.play(Sfx::Shoot, 0.4);
             } else if ctl.back {
-                go = Some(sel.from);
+                go = Some(Page::Title);
             }
         }
         Page::Cup => {
@@ -819,7 +823,7 @@ pub fn menu(
                 sel.start = Some(0);
                 return;
             } else if ctl.back {
-                go = Some(Page::Racer);
+                go = Some(Page::Setup);
             }
         }
         Page::Track => {
@@ -846,7 +850,7 @@ pub fn menu(
                 sel.start = Some(0);
                 return;
             } else if ctl.back {
-                go = Some(Page::Racer);
+                go = Some(Page::Setup);
             }
         }
         Page::Options => {
@@ -889,8 +893,10 @@ pub fn menu(
             (Page::Options, Page::Title) => 4,
             _ => 0,
         };
-        if p == Page::Racer {
+        if matches!(p, Page::Racer | Page::Setup) {
             sel.ready = default();
+            sel.focus = 0;
+            sel.parts = default();
         }
     }
     if sel.built != Some(sel.page) && time.elapsed_secs() > 0. {
@@ -898,7 +904,7 @@ pub fn menu(
         for e in &roots {
             c.entity(e).despawn();
         }
-        build_page(&mut c, &a, sel.page);
+        build_page(&mut c, &a, &sel, &set, &dev, &karts);
     }
 }
 
@@ -1042,6 +1048,12 @@ pub fn menu_show(
                 &mut s,
                 if dev.seats.len() < 2 { "On a controller press the bottom button. On the keyboard, Space joins on the left side and Enter on the right." } else { "Everyone here? Any player can press the same button again to carry on." },
             ),
+            (Txt::Name, Page::Setup) => set_text(&mut s, b.body().name),
+            (Txt::Blurb, Page::Setup) => set_text(&mut s, if sel.parts[0] == TIRES {
+                b.wheels().blurb.to_owned()
+            } else {
+                format!("{} tires    /    {} wing", b.wheels().name, b.wing().name)
+            }),
             (Txt::Name, Page::Track) => set_text(&mut s, TRACKS[set.track].name),
             (Txt::Name, _) => set_text(&mut s, r.name),
             (Txt::Blurb, Page::Track) => set_text(&mut s, TRACKS[set.track].blurb),
@@ -1170,14 +1182,14 @@ fn view_hud(p: &mut ChildSpawnerCommands, a: &UiArt, who: usize, k: f32, map: &H
     if alone {
         p.spawn(Node { left: z(30.), top: z(206.), ..abs() }).with_children(|p| {
             for i in 0..FIELD {
-                p.spawn((txt(a, (i + 1).to_string(), 19. * k, place_col(i + 1)), Node { left: px(0), top: z(i as f32 * LINE + 9.), ..abs() }));
+                p.spawn((ImageNode::new(a.places[i].clone()), Node { width: z(38.), height: z(28.), left: z(-15.), top: z(i as f32 * LINE + 6.), ..abs() }));
             }
             for slot in 0..FIELD {
                 p.spawn((
                     Rank(slot),
                     of(),
                     ImageNode::default(),
-                    Node { left: z(20.), width: z(40.), height: z(40.), border: UiRect::all(z(2.5)), border_radius: BorderRadius::MAX, ..abs() },
+                    Node { left: z(25.), width: z(40.), height: z(40.), border: UiRect::all(z(2.5)), border_radius: BorderRadius::MAX, ..abs() },
                     BackgroundColor(Color::srgba(0.05, 0.06, 0.13, 0.6)),
                     BorderColor::all(Color::NONE),
                 ));
@@ -1208,12 +1220,13 @@ fn view_hud(p: &mut ChildSpawnerCommands, a: &UiArt, who: usize, k: f32, map: &H
     // Something is coming up from behind
     p.spawn(Node { width: percent(100), bottom: z(26.), justify_content: JustifyContent::Center, ..abs() }).with_children(|p| {
         item_slot(p, a, who, 2, default(), 84. * k);
+        p.spawn((Txt::Incoming, of(), txt(a, "", 24. * k, HOT), Node { bottom: z(92.), ..abs() }, TextLayout::no_wrap()));
     });
-    // Place
-    p.spawn(Node { right: z(34.), bottom: z(10.), align_items: AlignItems::FlexEnd, ..abs() }).with_children(|p| {
-        p.spawn((Txt::Pos, of(), txt(a, "", 158. * k, Color::WHITE)));
-        p.spawn((Txt::Suffix, of(), txt(a, "", 58. * k, Color::WHITE), Node { margin: UiRect::bottom(z(24.)), ..default() }));
-    });
+    // One sprite keeps the numeral and suffix aligned during overtakes.
+    p.spawn((
+        Dial::Place, of(), ImageNode::new(a.places[FIELD - 1].clone()),
+        Node { right: z(22.), bottom: z(16.), width: z(190.), height: z(140.), ..abs() },
+    ));
     // Clock, over the map
     p.spawn(Node { right: z(28.), top: z(24.), flex_direction: FlexDirection::Column, align_items: AlignItems::FlexEnd, row_gap: z(8.), ..abs() }).with_children(|p| {
         p.spawn(Node { column_gap: z(10.), align_items: AlignItems::Center, ..default() }).with_children(|p| {
@@ -1266,8 +1279,24 @@ pub fn hud(mut c: Commands, a: Res<UiArt>, t: Res<Track>, set: Res<Settings>, cu
     let n = 340usize;
     let pts: Vec<Vec2> = t.pos.iter().step_by(2).map(|p| ((p.xz() - mid) * k + MAP / 2.) * 2.).collect();
     let start = pts[0];
+    let gate = t.cut.filter(|c| c.entry != crate::track::Entry::Soft).map(|c| {
+        let p = t.point(c.s - 15., c.center());
+        let color = match c.route {
+            crate::track::Route::Dash => [0.05, 0.96, 0.92],
+            crate::track::Route::Cache => [1., 0.76, 0.06],
+            crate::track::Route::Vault => [1., 0.27, 0.58],
+        };
+        (((p.xz() - mid) * k + MAP / 2.) * 2., color)
+    });
     let map = im.add(texture(n, n, true, |x, y| {
         let p = Vec2::new(x as f32, y as f32);
+        if let Some((at, col)) = gate {
+            let v = (p - at).abs();
+            let r = v.x + v.y;
+            if r < 14. {
+                return if (3. ..10.5).contains(&r) { [col[0], col[1], col[2], 1.] } else { [0.05, 0.06, 0.12, 1.] };
+            }
+        }
         let d = pts.iter().map(|q| q.distance_squared(p)).fold(f32::MAX, f32::min).sqrt();
         let line = smooth(6.5, 5., d);
         let edge = smooth(10.5, 9., d);
@@ -1471,16 +1500,7 @@ pub fn hud_update(
         let me = &race.me[of.0];
         let lap = ((k.progress / t.len).floor() as i32 + 1).clamp(1, set.laps as i32);
         let rolling = k.roulette > 0.;
-        // A new place jumps out, up or down
-        let jump = |t: f32, by: f32| UiTransform::from_scale(Vec2::splat(1. + by * (-t * 7.).exp() * (t * 26.).cos().max(-0.3)));
         match id {
-            Txt::Pos => {
-                if s.0.parse() != Ok(k.rank) {
-                    set_text(&mut s, k.rank.to_string());
-                    col.0 = place_col(k.rank);
-                }
-                put(&mut tr, if me.place_t < 1. && race.clock > 0.5 { jump(me.place_t, 0.45) } else { UiTransform::IDENTITY });
-            }
             Txt::Coins => {
                 if s.0.parse() != Ok(k.coins) {
                     set_text(&mut s, k.coins.to_string());
@@ -1493,10 +1513,6 @@ pub fn hud_update(
                 set_text(&mut s, if hit.n > 1 { format!("GOT {name}!  x{}", hit.n) } else { format!("GOT {name}!") });
                 put(&mut tr, UiTransform::from_scale(Vec2::splat(smooth(0.12, 0.24, hit.t) * (1. + 0.4 * smooth(0.45, 0.2, hit.t)))));
             }
-            Txt::Suffix => {
-                set_text(&mut s, ordinal(k.rank));
-                put(&mut col, TextColor(place_col(k.rank)));
-            }
             Txt::Lap if slow => set_text(&mut s, format!("{lap}/{}", set.laps)),
             Txt::Time if slow => {
                 let v = match k.finish {
@@ -1506,6 +1522,11 @@ pub fn hud_update(
                 set_text(&mut s, v);
             }
             Txt::Speed if slow => set_text(&mut s, format!("{:.0} km/h", k.speed.abs() * k.rush * 4.)),
+            Txt::Incoming => set_text(&mut s, match k.lock_on {
+                Some(left) if left <= 0.65 && k.item == Some(Item::Bass) => "BLAST NOW!",
+                Some(_) => "COMET LOCK",
+                None => "",
+            }),
             Txt::ItemName => set_text(&mut s, if rolling { "" } else { k.item.map_or("", |i| i.name()) }),
             Txt::ItemN => set_text(&mut s, if k.item_n > 1 && !rolling { ["x2", "x3"][(k.item_n as usize - 2).min(1)] } else { "" }),
             Txt::Center => {
@@ -1542,6 +1563,9 @@ pub fn hud_update(
                     continue;
                 };
                 match c {
+                    Cheer::Hover => set_text(&mut s, "HOVER  /  BRUSH SIDES TO BOOST"),
+                    Cheer::Flux => set_text(&mut s, "FLUX LINK!"),
+                    Cheer::Cut => set_text(&mut s, "SHORTCUT!"),
                     Cheer::Clean => set_text(&mut s, "CLEAN EXIT!"),
                     Cheer::Block => set_text(&mut s, "BLOCKED!"),
                     Cheer::Draft => set_text(&mut s, "SLIPSTREAM!"),
@@ -1549,11 +1573,11 @@ pub fn hud_update(
                     Cheer::Tide(n) => set_text(&mut s, if n == 1 { "THE TIDE IS COMING IN" } else { "HIGH TIDE!" }),
                     Cheer::Link(n) => set_text(&mut s, ["LINKED x2", "LINKED x3", "LINKED x4", "LINKED x5", "LINKED x6"][(n as usize).clamp(2, 6) - 2]),
                 }
-                put(&mut col, TextColor(if matches!(c, Cheer::Clean | Cheer::Block | Cheer::Draft | Cheer::Fly { .. } | Cheer::Tide(_)) { Color::srgb(0.5, 0.95, 1.) } else { HOT }));
+                put(&mut col, TextColor(if matches!(c, Cheer::Hover | Cheer::Flux | Cheer::Clean | Cheer::Block | Cheer::Draft | Cheer::Fly { .. } | Cheer::Tide(_)) { Color::srgb(0.5, 0.95, 1.) } else { HOT }));
                 // Pops in, then settles
                 // and moves down a line while a lap time is up
                 // Flying tips sit low, clear of the hoops ahead
-                let tip = matches!(c, Cheer::Fly { .. });
+                let tip = matches!(c, Cheer::Fly { .. } | Cheer::Hover);
                 let below = if tip { 560. } else if me.lap_flash > 0. { 165. } else { 0. };
                 let pop = if tip { 0. } else { 0.5 * smooth(0.95, 1.1, left) };
                 put(&mut tr, UiTransform { translation: Val2::percent(0., below), scale: Vec2::splat(1. + pop), ..default() });
@@ -1568,7 +1592,7 @@ pub fn hud_update(
         [
             if rolling && !holding { Some(spin(0)) } else { k.item },
             if rolling && holding { Some(spin(3)) } else { k.spare },
-            race.me[p].threat.map(|t| t.0),
+            k.lock_on.map(|_| Item::Comet).or_else(|| race.me[p].threat.map(|t| t.0)),
         ]
     };
     for (i, of, mut im, mut vis) in &mut icons {
@@ -1583,6 +1607,7 @@ pub fn hud_update(
     }
     for (i, of, mut b, mut vis, mut tr) in &mut frames {
         let (threat, holding, guard) = (race.me[of.0].threat, mine[of.0].is_some_and(|k| k.item.is_some()), mine[of.0].is_some_and(|k| k.trail));
+        let threat = mine[of.0].and_then(|k| k.lock_on).map(|left| (Item::Comet, left * 48.)).or(threat);
         match i.0 {
             0 => put(&mut b, BorderColor::all(if guard { Color::srgb(0.35, 0.9, 1.) } else if holding { HOT } else { Color::srgba(1., 1., 1., 0.5) })),
             1 => put(&mut vis, if shown(of.0)[1].is_some() { Visibility::Inherited } else { Visibility::Hidden }),
@@ -1602,6 +1627,21 @@ pub fn hud_update(
         let Some(k) = mine[of.0] else { continue };
         let me = &race.me[of.0];
         match *d {
+            Dial::Place => {
+                let badge = &a.places[k.rank.clamp(1, FIELD) - 1];
+                if let Some(mut im) = im && im.image != *badge {
+                    im.image = badge.clone();
+                }
+                let age = me.place_t;
+                let kick = if age < 0.8 && race.clock > 0.5 {
+                    (-age * 7.).exp() * (age * 24.).cos()
+                } else { 0. };
+                put(&mut tr, UiTransform {
+                    translation: Val2::percent(-4. * kick, -7. * kick),
+                    scale: Vec2::splat(1. + 0.18 * kick),
+                    rotation: Rot2::radians(-0.09 * kick),
+                });
+            }
             Dial::Speed => {
                 let want = percent(((k.speed / BASE_SPEED).clamp(0., 1.35) / 1.35 * 100. / 2.).round() * 2.);
                 if node.width != want {
@@ -1735,7 +1775,7 @@ fn sheet(c: &mut Commands, a: &UiArt, race: &Race, set: &Settings, t: &Track, cu
                     BackgroundColor(mine.map_or(FAINT, |p| rgb(PLAYER[p.0]).with_alpha(0.34))),
                 ))
                 .with_children(|p| {
-                    p.spawn((txt(a, place.to_string(), 30., place_col(place)), Node { width: px(26), ..default() }));
+                    p.spawn((ImageNode::new(a.places[i].clone()), Node { width: px(65), height: px(48), ..default() }));
                     p.spawn((ImageNode::new(a.faces[k.racer].clone()), Node { width: px(50), height: px(50), ..default() }));
                     p.spawn((txt(a, RACERS[k.racer].name, 28., Color::WHITE), Node { flex_grow: 1., ..default() }));
                     if let Some(pl) = mine.filter(|_| set.humans > 1) {
@@ -1836,7 +1876,10 @@ pub fn podium(mut c: Commands, a: Res<UiArt>, cup: Res<Cup>, set: Res<Settings>)
             for i in [1usize, 0, 2] {
                 let Some(r) = top.get(i) else { continue };
                 p.spawn((Node { width: px(236), padding: UiRect::all(px(12)), flex_direction: FlexDirection::Column, align_items: AlignItems::Center, border_radius: BorderRadius::all(px(16)), ..default() }, BackgroundColor(PANEL))).with_children(|p| {
-                    p.spawn(txt(&a, format!("{}{}  {}", i + 1, ordinal(i + 1), RACERS[*r].name), 30., place_col(i + 1)));
+                    p.spawn(Node { align_items: AlignItems::Center, column_gap: px(6.), ..default() }).with_children(|p| {
+                        p.spawn((ImageNode::new(a.places[i].clone()), Node { width: px(65), height: px(48), ..default() }));
+                        p.spawn(txt(&a, RACERS[*r].name, 28., place_col(i + 1)));
+                    });
                     p.spawn(txt(&a, format!("{} points", cup.points[*r]), 22., SOFT));
                 });
             }

@@ -31,18 +31,19 @@ pub const LOOK: Look = Look {
 pub const BLOSSOM: TrackDef = TrackDef {
     name: "Blossom Pass",
     blurb: "Up through the cherry trees, then a long glide past the pagoda",
-    path: Path::Corners(1.06, &[
-        (155., 0., 50., 9.),
-        (235., 85., 42., 13.),
-        (150., 162., 32., 18.),
-        (232., 242., 38., 23.),
-        (120., 325., 48., 28.),
-        (0., 252., 38., 30.),
-        (-62., 335., 38., 25.),
-        (-185., 285., 46., 18.),
-        (-150., 165., 40., 13.),
-        (-242., 82., 45., 9.),
-        (-172., 0., 45., 8.),
+    widths: &[(2., 4., 10.), (10., 11.4, 7.6), (13.25, 15., 10.4)],
+    path: Path::Corners(1.01, &[
+        (147., 0., 63., 8.),
+        (249., 74., 38., 14.),
+        (83., 148., 32., 23.),
+        (245., 228., 39., 32.),
+        (140., 340., 50., 39.),
+        (-14., 225., 41., 41.),
+        (-91., 314., 40., 32.),
+        (-221., 286., 66., 22.),
+        (-179., 148., 48., 13.),
+        (-236., 105., 37., 10.),
+        (-169., 0., 46., 8.),
     ]),
     land: Land::Ridges(62.),
     look: &LOOK,
@@ -53,13 +54,18 @@ pub const BLOSSOM: TrackDef = TrackDef {
     blocks: &[(2.5, 0.), (16.5, 0.)],
     movers: &[(4.4, 0.8, 1.), (4.7, 0.8, 1.2), (14.5, 0.8, 1.1)],
     glides: &[(11.75, 13.3)],
+    hoops: &[(12.333, -0.58, 1.3), (12.789, -0.31, 0.5)],
     arches: &[0.5, 3.9, 9.5, 15.5, 20.5],
     surf: &[(9.9, 11.8, 1), (16., 18., 2)],
     tide: (3.5, 3.5),
+    shortcut: Some((516., Route::Vault, Entry::Needle, "cherry0")),
+    boxes: &[(112., Lineup::Left), (282., Lineup::Right), (651., Lineup::Split), (894., Lineup::Left), (1052., Lineup::Sweep), (1335., Lineup::Right)],
+    pads: &[(112., 0.45), (401., -0.49), (651., 0.), (818., -0.24), (1169., 0.5), (1335., -0.47)],
     ..BASE
 };
 
 fn blossom(x: &mut Ctx) {
+    x.tunnel(&["arch"], (7.15, 8.65), 13., 1.12, None);
     x.arches("arch", 1.);
     x.landmarks(&["pagoda", "teahouse"], true, 1.7);
     x.landmarks(&["pagoda", "teahouse", "teahouse"], false, 2.);
@@ -108,18 +114,19 @@ const LANTERNS: Look = Look {
 pub const LANTERN: TrackDef = TrackDef {
     name: "Lantern Night",
     blurb: "Festival streets, great bells that fall, and a sky full of lights",
+    widths: &[(3., 5., 10.3), (7.5, 9.5, 7.6), (12.4, 14., 10.3)],
     path: Path::Corners(1., &[
-        (-185., 0., 34., 6.),
-        (-185., 95., 28., 6.),
-        (-72., 112., 30., 8.),
-        (-100., 212., 35., 13.),
-        (-215., 252., 40., 18.),
-        (-132., 345., 45., 21.),
-        (32., 315., 45., 15.),
-        (42., 192., 35., 9.),
-        (155., 212., 40., 7.),
-        (205., 112., 38., 6.),
-        (205., 0., 38., 6.),
+        (-176., 0., 41., 6.),
+        (-194., 113., 29., 6.),
+        (-12., 105., 30., 11.),
+        (-78., 217., 39., 22.),
+        (-224., 244., 33., 27.),
+        (-120., 358., 45., 29.),
+        (94., 286., 52., 15.),
+        (74., 166., 31., 8.),
+        (198., 199., 39., 7.),
+        (244., 87., 49., 6.),
+        (143., 0., 48., 6.),
     ]),
     land: Land::Pools(1.6),
     look: &LANTERNS,
@@ -128,17 +135,22 @@ pub const LANTERN: TrackDef = TrackDef {
     ramps: &[kicker(20.5, 0.4)],
     blocks: &[(2.5, 0.), (16.6, 0.)],
     movers: &[(6.5, 0.8, 1.1), (18.4, 0.8, 1.2)],
-    machines: &[machine(4.4, -0.5, Act::Stomp(3.2), 4., 0.), machine(4.62, 0.5, Act::Stomp(3.2), 4., 0.5), machine(14.35, 0.5, Act::Stomp(3.2), 4.4, 0.25), machine(14.65, -0.5, Act::Stomp(3.2), 4.4, 0.75)],
+    machines: &[machine(4.4, -0.5, Act::Stomp(3.2), 4., 0.), machine(4.62, 0.5, Act::Stomp(3.2), 4., 0.5), machine(14.04, 0.5, Act::Stomp(3.2), 4.4, 0.25), machine(14.96, -0.5, Act::Stomp(3.2), 4.4, 0.75)],
     glides: &[(11.25, 12.45)],
+    hoops: &[(11.885, 0.5, -0.6), (12.151, -0.4, 1.3), (12.349, 0.2, -0.3)],
     bridges: &[(18.1, 18.8, 6.)],
     arches: &[0.5, 9.5, 21.5],
     surf: &[(18., 18.9, 1), (7.5, 9.5, 2)],
     paved: &[(19.6, 5.1)],
     tide: (3.6, 3.6),
+    shortcut: Some((594., Route::Cache, Entry::Needle, "toro")),
+    boxes: &[(149., Lineup::Right), (257., Lineup::Split), (398., Lineup::Left), (694., Lineup::Sweep), (803., Lineup::Right), (924., Lineup::Left), (1299., Lineup::Split)],
+    pads: &[(149., -0.55), (398., 0.46), (718., 0.3), (924., 0.5), (1080., -0.46), (1449., -0.57)],
     ..BASE
 };
 
 fn lantern(x: &mut Ctx) {
+    x.strings((7.55, 9.35), 14., &[0xFF5531, 0xFFBC48, 0xFF6989], 3.);
     x.arches("arch", 1.);
     x.landmarks(&["pagoda"], true, 1.6);
     x.landmarks(&["pagoda", "pagoda"], false, 2.);

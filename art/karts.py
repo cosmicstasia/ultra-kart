@@ -309,7 +309,7 @@ def bubble():
 
 # ---- wheels: radius 1, axle along X, outer face at +X ----------------------
 
-def tyre(w=0.42, shoulder=0.12, prof=0.72):
+def tire(w=0.42, shoulder=0.12, prof=0.72):
     r = [(prof, -w), (0.88, -w * 1.06), (0.965, -w * 0.96), (1.0, -w * 0.96 + shoulder * 1.4), (1.0, w * 0.96 - shoulder * 1.4), (0.965, w * 0.96), (0.88, w * 1.06), (prof, w), (prof - 0.04, w * 0.7), (prof - 0.04, -w * 0.7)]
     return lathe(r, rubber(), 'x', 40, closed=True, deg=50)
 
@@ -327,14 +327,14 @@ def rim(): return M('RIM', 0xD9DEE6, 0.2, 1.0)
 
 def wheels():
     # Street: five split spokes
-    p = [tyre(), barrel(rim())]
+    p = [tire(), barrel(rim())]
     p += [box(rot(360 * k / 24, 0, 0) @ V((x, 0.995, 0)), (0.13, 0.012, 0.018), dark(), 0.004, rot(360 * k / 24, 0, 0) @ rot(0, 28 * (1 if x > 0 else -1), 0), 1) for k in range(24) for x in (-0.17, 0.17)]
     p += [tube([rot(72 * k + d * 9, 0, 0) @ V((0.30, 0.10, 0)), rot(72 * k + d * 13, 0, 0) @ V((0.37, 0.38, 0)), rot(72 * k + d * 15, 0, 0) @ V((0.33, 0.68, 0))], [0.07, 0.05, 0.055], rim(), 8, 3) for k in range(5) for d in (-1, 1)]
     p += [lathe([(0.001, 0.13), (0.09, 0.12), (0.15, 0.04), (0.17, -0.05)], trim(), 'x', 24, (0.30, 0, 0))] + nuts(0.37, 0.2)
     p += [torus((0.435, 0, 0), 0.86, 0.012, trim(), rot(0, 0, 90), 48, 6, 1.0)]
     group('wheel.street', p)
     # Mudder: chunky lugs and a beadlock ring
-    p = [tyre(0.50, 0.10, 0.66), barrel(rim(), 0.64, 0.46)]
+    p = [tire(0.50, 0.10, 0.66), barrel(rim(), 0.64, 0.46)]
     for k in range(16):
         q = rot(360 * k / 16, 0, 0)
         p += [box(q @ V((0.27 * s, 1.0, 0.09 * s)), (0.20, 0.055, 0.105), rubber(), 0.025, q @ rot(0, 14 * s, 0), 1, (0.88, 0.8)) for s in (-1, 1)]
@@ -345,14 +345,14 @@ def wheels():
     p += [lathe([(0.001, 0.16), (0.1, 0.15), (0.16, 0.08), (0.18, -0.04)], trim(), 'x', 24, (0.36, 0, 0))]
     group('wheel.mudder', p)
     # Turbine: swept blades under a rim band
-    p = [tyre(0.40, 0.10, 0.78), barrel(rim(), 0.76, 0.38)]
+    p = [tire(0.40, 0.10, 0.78), barrel(rim(), 0.76, 0.38)]
     p += [tube([rot(30 * k, 0, 0) @ V((0.29, 0.14, 0)), rot(30 * k + 14, 0, 0) @ V((0.36, 0.42, 0)), rot(30 * k + 34, 0, 0) @ V((0.30, 0.74, 0))], [0.05, 0.085, 0.10], rim() if k % 2 else trim(), 8, 4, flat=0.35) for k in range(12)]
     p += [lathe([(0.001, 0.2), (0.06, 0.18), (0.14, 0.09), (0.18, 0.0)], paint(), 'x', 28, (0.30, 0, 0)), torus((0.37, 0, 0), 0.765, 0.03, rim(), rot(0, 0, 90), 48, 8)]
     p += [lathe([(0.999, x - 0.02), (0.985, x), (0.999, x + 0.02)], dark(), 'x', 40) for x in (-0.2, 0, 0.2)]
     group('wheel.turbine', p)
     # Halo: hubless ring of light
     g = M('halo glow', 0x4DE8FF, 0.3, 0, 5)
-    p = [tyre(0.38, 0.12, 0.80), barrel(dark(), 0.78, 0.36)]
+    p = [tire(0.38, 0.12, 0.80), barrel(dark(), 0.78, 0.36)]
     p += [torus((0.385, 0, 0), 0.70, 0.035, g, rot(0, 0, 90), 48, 8), torus((-0.36, 0, 0), 0.735, 0.03, g, rot(0, 0, 90), 40, 6)]
     p += [box(rot(120 * k, 0, 0) @ V((0.27, 0.36, 0)), (0.045, 0.36, 0.075), paint(), 0.03, rot(120 * k, 0, 0), 3, (1, 0.6)) for k in range(3)]
     p += [box(rot(120 * k, 0, 0) @ V((0.325, 0.40, 0)), (0.008, 0.24, 0.016), g, 0.006, rot(120 * k, 0, 0), 1) for k in range(3)]

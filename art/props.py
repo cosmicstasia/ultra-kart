@@ -1139,6 +1139,41 @@ def items():
     p = [loft([(-0.80, 0, 0.02, 0.02, 0), (-0.62, 0, 0.15, 0.15, 0), (-0.25, 0, 0.225, 0.225, 0), (0.3, 0, 0.2, 0.2, 0), (0.52, 0, 0.13, 0.13, 0)], pk, 22, 5), ell((0, 0, 0.55), (0.12, 0.12, 0.1), gd, None, 12), torus((0, 0, 0.42), 0.17, 0.035, chrome(), rot(90, 0, 0), 22, 6)] + [plate([(0.05, 0.16), (0.5, 0.22), (0.62, 0.48), (0.42, 0.46)], 0.045, white(), rot(0, 0, 120 * k) @ rot(0, -90, 0), (0, 0, 0), 0.012) for k in range(3)]
     p += both(lambda s: [ell((0.10 * s, 0.11, -0.55), (0.075, 0.085, 0.06), white(), rot(-35, -s * 20, 0), 14), ell((0.105 * s, 0.125, -0.602), (0.042, 0.05, 0.03), black(), rot(-35, -s * 20, 0), 10)])
     G('seeker', p, ao=0.4)
+    # Crown Comet: a one-eyed raptor drone with swept, layered flight feathers.
+    ink = M('comet enamel', 0x25174B, 0.22, 0.32)
+    iris = M('comet violet', 0x8E42EF, 0.22, 0.36)
+    brass = M('champion gold', 0xFFAB16, 0.24, 0.48)
+    mint = lamp_glow('ion core', 0x2CFFF2, 2.6)
+    p = [ell((0, 0, 0), (0.55, 0.5, 0.63), iris, None, 28),
+         ell((0, 0, -0.36), (0.53, 0.405, 0.35), ink, None, 26),
+         torus((0, 0, -0.65), 0.226, 0.045, brass, rot(90, 0, 0), 28, 8),
+         ell((0, 0, -0.68), (0.19, 0.19, 0.105), mint, None, 22),
+         ell((0, 0, -0.76), (0.052, 0.139, 0.036), ink, None, 14),
+         torus((0, 0, 0.42), 0.36, 0.09, brass, rot(90, 0, 0), 28, 8),
+         ell((0, 0, 0.56), (0.29, 0.29, 0.22), mint, None, 20),
+         plate([(-0.34, 0.3), (-0.46, 0.74), (-0.18, 0.57), (0, 0.9), (0.18, 0.57), (0.46, 0.74), (0.34, 0.3)], 0.12, brass, None, (0, 0, -0.12), 0.032),
+         ell((0, 0.55, -0.25), (0.09, 0.115, 0.07), mint, None, 14)]
+    for side in (-1, 1):
+        for j, mat in enumerate([brass, iris, ink]):
+            poly = [(side*x, y) for x, y in [(0.35, 0.24), (0.82, 0.35), (1.46-j*0.16, 0.77-j*0.09), (1.12-j*0.13, 0.18), (0.42, -0.04)]]
+            p.append(plate(poly, 0.08, mat, rot(-14, -side*26, 0), (0, -0.19*j, -0.16+j*0.09), 0.026))
+        p.append(tube([(side*0.07, 0.18, -0.66), (side*0.34, 0.31, -0.57), (side*0.51, 0.37, -0.42)], [0.052, 0.074, 0.012], brass, 10))
+    G('comet', p, ao=0.35)
+
+    # Bass Blast: a flared loudhailer with a sprung handle and a glowing diaphragm.
+    red = M('amp lacquer', 0xFF432C, 0.21, 0.18)
+    p = [lathe([(0.01,0.49),(0.24,0.49),(0.24,0.15),(0.34,-0.12),(0.55,-0.43),(0.63,-0.5),(0.63,-0.6),(0.55,-0.6),(0.48,-0.49),(0.24,-0.14),(0.01,-0.14)], red, 'z', 36),
+         torus((0,0,-0.56), 0.60, 0.066, brass, rot(90,0,0), 36, 8),
+         lathe([(0.01,-0.15),(0.24,-0.15),(0.52,-0.55),(0.54,-0.6),(0.48,-0.6),(0.23,-0.28),(0.01,-0.28)], ink, 'z', 36),
+         torus((0,0,-0.42), 0.33, 0.043, mint, rot(90,0,0), 28, 8),
+         ell((0,0,-0.29),(0.20,0.20,0.22), brass, None, 20),
+         ell((0,0,0.53),(0.31,0.31,0.36), ink, None, 22),
+         box((0,-0.43,0.27),(0.115,0.36,0.12), brass, 0.065, rot(-15,0,0), 3),
+         box((0,-0.43,0.12),(0.08,0.09,0.11), red, 0.035)]
+    for z in [0.14, 0.27, 0.4]:
+        p.append(torus((0,0,z), 0.26, 0.04, brass, rot(90,0,0), 24, 8))
+    G('bass', p, ao=0.32)
+
     gm = M('goo', 0x67E03A, 0.06)
     o = fuse([ell((0, 0.04, 0), (1.05, 0.16, 1.05), gm)] + [ell((0.95 * math.cos(a), 0.03, 0.95 * math.sin(a)), (0.32, 0.12, 0.32), gm) for a in [TAU * k / 7 + 0.2 * (k % 2) for k in range(7)]] + [ell((x, 0.12, z), r, gm) for x, z, r in ((0.3, 0.2, 0.28), (-0.4, 0.1, 0.22), (0.05, -0.45, 0.25), (-0.1, 0.5, 0.17))], gm, 0.04, 6, 2600)
     G('goo', [o] + [ell(c, r, M('goo bubble', 0xC9FF9C, 0.05), None, 12) for c, r in (((0.32, 0.36, 0.18), 0.1), ((-0.42, 0.30, 0.1), 0.08), ((0.06, 0.34, -0.46), 0.085))], ao=0.4)
@@ -1295,9 +1330,9 @@ def cups():
 def trim_red(): return M('hook red', 0xE0352B, 0.35)
 
 
-ICONS = {'turbo': ('turbo',), 'triple': ('turbo',) * 3, 'disc': ('disc',), 'seeker': ('seeker',), 'goo': ('goojar',), 'shield': ('shieldgen',), 'pulse': ('pulse',), 'overdrive': ('overdrive',),
+ICONS = {'comet': ('comet',), 'bass': ('bass',), 'turbo': ('turbo',), 'triple': ('turbo',) * 3, 'disc': ('disc',), 'seeker': ('seeker',), 'goo': ('goojar',), 'shield': ('shieldgen',), 'pulse': ('pulse',), 'overdrive': ('overdrive',),
          'blades': ('disc',) * 3, 'hook': ('hook',), 'decoy': ('decoy',), 'phantom': ('phantom',), 'swarm': ('firefly',) * 3, 'twister': ('twister',), 'coin': ('coin',) * 3, 'onecoin': ('coin',)}
-VIEW = dict(turbo=(8, 0, -12), disc=(-52, 20, 12), seeker=(12, 125, 18), hook=(8, 20, -14), firefly=(10, 150, 8), twister=(0, 0, 0), coin=(6, 32, 0))
+VIEW = dict(comet=(12, 16, -9), bass=(14, 52, -12), turbo=(8, 0, -12), disc=(-52, 20, 12), seeker=(12, 125, 18), hook=(8, 20, -14), firefly=(10, 150, 8), twister=(0, 0, 0), coin=(6, 32, 0))
 
 
 def icons(out, table=ICONS):

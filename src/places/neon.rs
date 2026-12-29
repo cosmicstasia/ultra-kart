@@ -37,6 +37,7 @@ pub const LOOK: Look = Look {
 
 pub const SKYWAY: TrackDef = TrackDef {
     name: "Neon Skyway",
+    hover: &[(91., 371., -0.69)],
     blurb: "Midnight in the clouds, and a flight between the towers",
     shoulder: 0.,
     steep: 9.,
@@ -44,20 +45,20 @@ pub const SKYWAY: TrackDef = TrackDef {
     look: &LOOK,
     place: skyway,
     tune: Tune { bpm: 154., root: 54., minor: true, chords: [0., 8., 3., 10., 0., 8., 5., 7.], seed: 90, kick: FOUR, bass: OFFBEAT, busy: true, lead: Lead::Saws, mode: MINOR, hook: &[(0, 7), (6, 6), (12, 4), (16, 5), (22, 4), (28, 2)], comp: Comp::Arp, beat: Drums::Clap, solo: Lead::Chip, ..BASE_TUNE },
-    path: Path::Points(1.35, &[
+    path: Path::Points(1.37, &[
         (0., 0., 20., 9., true),
-        (90., 0., 20., 9., true),
-        (160., 20., 22., 9., true),
-        (190., 80., 26., 8.5, true),
-        (150., 130., 30., 8.5, true),
-        (82., 122., 33., 8.5, false),
-        (32., 72., 36., 8.5, false),
-        (8., 0., 38., 8., true),
-        (-10., -70., 36., 8., true),
-        (-60., -112., 32., 8.5, true),
-        (-130., -102., 30., 8.5, true),
-        (-168., -46., 26., 8.5, true),
-        (-142., 8., 22., 8.5, false),
+        (90., 0., 20., 10.1, true),
+        (170., 15., 24., 10.6, true),
+        (199., 82., 31., 9.2, true),
+        (150., 146., 38., 8.5, true),
+        (82., 122., 44., 8.5, false),
+        (41., 72., 48., 8.5, false),
+        (26., 0., 51., 8., true),
+        (2., -77., 44., 8., true),
+        (-74., -135., 37., 8.5, true),
+        (-149., -102., 31., 8.5, true),
+        (-171., -40., 26., 9.8, true),
+        (-137., 10., 22., 10.1, false),
         (-75., 6., 20., 9., true),
     ]),
     ramps: &[
@@ -65,17 +66,19 @@ pub const SKYWAY: TrackDef = TrackDef {
         RampDef { at: 0.495, lat: 0., half: FULL, len: 11., h: 2.6 },
         RampDef { at: 0.92, lat: 0.45, half: 3., len: 9., h: 1.8 },
     ],
-    pads: &[(0.07, 0.4), (0.24, -0.45), (0.385, 0.), (0.48, 0.), (0.88, -0.4)],
-    boxes: &[0.12, 0.34, 0.552, 0.85],
     blocks: &[(0.17, 0.), (0.66, 0.)],
     movers: &[(0.29, 0.75, 0.8), (0.72, 0.75, 1.0), (0.74, 0.75, 1.3)],
     gaps: &[(0.4075, 12.)],
     glides: &[(0.495, 0.605)],
     hoops: &[(0.522, 0.9, 1.5), (0.538, -0.9, -1.), (0.566, 0.7, 2.), (0.582, -0.4, -1.)],
+    shortcut: Some((474., Route::Dash, Entry::Needle, "shard")),
+    boxes: &[(146., Lineup::Left), (350., Lineup::Sweep), (680., Lineup::Right), (826., Lineup::Left), (1143., Lineup::Split)],
+    pads: &[(146., 0.52), (319., -0.54), (566., 0.28), (699., -0.31), (935., 0.64), (1143., 0.), (1292., -0.46)],
     ..BASE
 };
 
 fn skyway(x: &mut Ctx) {
+    conduit(x, 0.08, 10, [0x15EFFF, 0xFF36DF]);
     let t = x.t;
     towers(x, 1400);
     billboards(x, 11);
@@ -139,7 +142,8 @@ fn rings(x: &mut Ctx, n: usize) {
         let mut m = Mb::new();
         let c = [[0.2, 2.6, 4.5, 1.], [4.5, 0.4, 3., 1.], [2., 0.7, 5., 1.]][k % 3];
         let q = turned(yaw_of(f.tan)) * Quat::from_rotation_x(PI / 2.);
-        m.torus(f.pos + Vec3::Y * 1.5, q, f.hw + x.t.shoulder + 2.6, Vec2::splat(0.16), 1., c, (56, 8));
+        let radius = (f.hw + x.t.shoulder) * f.bank.hypot(1.) + 2.6;
+        m.torus(f.pos + Vec3::Y * 1.5, q, radius, Vec2::splat(0.16), 1., c, (56, 8));
         x.glow(m);
         x.lamp(f.pos + Vec3::Y * 7., [c[0] / 5., c[1] / 5., c[2] / 5.], 1_100_000., 34.);
     }
@@ -168,17 +172,18 @@ const STREET: Look = Look {
 pub const METRO: TrackDef = TrackDef {
     name: "Midnight Metro",
     blurb: "Rain-slick streets, square corners, and trains that will not stop",
-    path: Path::Corners(1.12, &[
-        (210., 0., 27., 12.),
-        (210., 112., 25., 8.),
-        (62., 112., 27., 1.),
-        (62., -108., 27., 1.),
-        (-48., -108., 25., 3.),
-        (-48., -198., 25., 6.),
-        (-150., -198., 25., 8.),
-        (-150., -102., 25., 8.),
-        (-240., -102., 25., 10.),
-        (-240., 0., 27., 12.),
+    widths: &[(3., 5., 10.6), (6., 8., 7.8), (16.8, 18., 10.5)],
+    path: Path::Corners(0.99, &[
+        (210., 0., 32., 17.),
+        (210., 135., 28., 12.),
+        (68., 135., 24., 2.),
+        (68., -91., 25., 2.),
+        (-28., -91., 25., 4.),
+        (-28., -204., 28., 9.),
+        (-172., -204., 34., 10.),
+        (-172., -86., 26., 11.),
+        (-258., -86., 25., 15.),
+        (-258., 0., 30., 17.),
     ]),
     land: Land::Flat,
     look: &STREET,
@@ -194,10 +199,13 @@ pub const METRO: TrackDef = TrackDef {
     gaps: &[(16.45, 10.)],
     bridges: &[(0.12, 0.66, 11.), (16.3, 16.85, 6.)],
     surf: &[(6., 10., 2)],
+    boxes: &[(165., Lineup::Right), (363., Lineup::Split), (597., Lineup::Right), (776., Lineup::Sweep), (1008., Lineup::Left), (1345., Lineup::Split)],
+    pads: &[(165., -0.47), (490., 0.55), (690., -0.42), (869., 0.51), (1008., 0.46), (1320., -0.51)],
     ..BASE
 };
 
 fn metro(x: &mut Ctx) {
+    conduit(x, 2.05, 7, [0xFFC238, 0xFF487C]);
     x.town(&["shop0", "shop1", "shop2"], (0., 20.), 2, 2.4, 1.15);
     x.tunnel(&["frame"], (8.1, 9.9), 10., 1., Some([0.55, 0.75, 1.]));
     x.over("frame", 0.6, 1.);

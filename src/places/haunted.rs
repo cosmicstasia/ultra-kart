@@ -37,17 +37,18 @@ pub const LOOK: Look = Look {
 pub const CARNIVAL: TrackDef = TrackDef {
     name: "Haunted Carnival",
     blurb: "Last ride of the night: falling coffins and rolling pumpkins",
-    path: Path::Corners(1.0, &[
-        (190., 0., 36., 7.),
-        (245., 102., 34., 8.),
-        (150., 192., 34., 11.),
-        (42., 132., 34., 17.),
-        (42., -122., 34., 19.),
-        (-62., -190., 36., 17.),
-        (-152., -112., 30., 13.),
-        (-232., -178., 34., 10.),
-        (-308., -92., 36., 8.),
-        (-252., 0., 36., 7.),
+    widths: &[(2., 3.6, 10.), (6., 7.4, 7.6), (10.8, 12., 10.1)],
+    path: Path::Corners(0.91, &[
+        (177., 0., 57., 8.),
+        (260., 156., 47., 10.),
+        (96., 197., 42., 18.),
+        (12., 113., 57., 22.),
+        (12., -125., 34., 24.),
+        (-86., -216., 33., 20.),
+        (-191., -79., 29., 13.),
+        (-270., -165., 29., 13.),
+        (-345., -72., 32., 8.),
+        (-224., 0., 49., 8.),
     ]),
     land: Land::Hills(11., 42.),
     look: &LOOK,
@@ -61,10 +62,14 @@ pub const CARNIVAL: TrackDef = TrackDef {
     bridges: &[(8.36, 8.7, 11.), (10.25, 10.8, 9.)],
     arches: &[1.5, 7.5, 11.5, 15.5],
     surf: &[(7.5, 11.5, 1)],
+    shortcut: Some((891., Route::Cache, Entry::Needle, "pumpkin0")),
+    boxes: &[(188., Lineup::Right), (353., Lineup::Left), (570., Lineup::Split), (769., Lineup::Sweep), (1105., Lineup::Right), (1389., Lineup::Left)],
+    pads: &[(188., -0.54), (353., 0.44), (459., -0.48), (681., 0.55), (793., 0.), (1105., -0.47), (1357., -0.48)],
     ..BASE
 };
 
 fn carnival(x: &mut Ctx) {
+    sails(x, 3.8, 5, [0xB42C63, 0x7740A8, 0xFD9540]);
     x.arches("arch", 1.);
     // The big wheel still turns
     if let Some(&(p, r)) = x.clearings(1, true).first() {
@@ -126,17 +131,18 @@ const MOOR: Look = Look {
 pub const WRAITH: TrackDef = TrackDef {
     name: "Wraithmoor",
     blurb: "Lost in the fog: broken causeways, clinging mud, and the wind",
-    path: Path::Corners(1.05, &[
-        (-145., 0., 55., 6.),
-        (-242., 65., 45., 8.),
-        (-215., 168., 45., 12.),
-        (-92., 155., 38., 16.),
-        (-62., 262., 40., 18.),
-        (62., 285., 48., 14.),
-        (102., 178., 40., 10.),
-        (212., 200., 45., 8.),
-        (245., 78., 45., 6.),
-        (150., 0., 50., 6.),
+    widths: &[(2., 2.9, 7.5), (4., 6., 10.), (10.75, 12.1, 10.2)],
+    path: Path::Corners(1.09, &[
+        (-147., 0., 62., 6.),
+        (-275., 45., 38., 7.),
+        (-188., 153., 43., 13.),
+        (-53., 148., 38., 21.),
+        (-64., 256., 37., 25.),
+        (78., 300., 56., 19.),
+        (128., 169., 35., 10.),
+        (241., 169., 45., 8.),
+        (216., 65., 53., 6.),
+        (105., 0., 59., 6.),
     ]),
     land: Land::Pools(1.8),
     look: &MOOR,
@@ -145,17 +151,21 @@ pub const WRAITH: TrackDef = TrackDef {
     ramps: &[kicker(18.5, 0.4)],
     blocks: &[(4.6, 0.), (14.5, 0.)],
     movers: &[(6.4, 0.8, 1.), (6.7, 0.8, 1.2), (16.5, 0.8, 1.1)],
-    machines: &[machine(4.35, 0., Act::Bolt, 5., 0.), machine(19.4, -0.4, Act::Bolt, 5., 0.3), machine(19.6, 0.4, Act::Bolt, 5., 0.8)],
+    machines: &[machine(4.35, 0., Act::Bolt, 5., 0.), machine(19.12, -0.4, Act::Bolt, 5., 0.3), machine(19.96, 0.4, Act::Bolt, 5., 0.8)],
     zones: &[zone(2.2, 2.8, (0., 1.), Does::Bog(0.6)), zone(12.3, 12.8, (-1., 0.), Does::Bog(0.6)), zone(16.1, 16.85, (-1., 1.), Does::Wind(8.))],
     gaps: &[(10.25, 11.), (8.45, 10.)],
     bridges: &[(8.3, 8.85, 8.), (10.1, 10.75, 8.)],
     arches: &[0.6, 7.5, 13.5],
     surf: &[(8., 11., 1), (2.1, 2.9, 2), (12.2, 12.9, 2)],
     tide: (4., 4.),
+    shortcut: Some((521., Route::Cache, Entry::Soft, "pumpkin1")),
+    boxes: &[(109., Lineup::Split), (284., Lineup::Left), (640., Lineup::Right), (855., Lineup::Left), (1132., Lineup::Right)],
+    pads: &[(109., 0.), (250., -0.51), (566., 0.18), (662., -0.18), (855., 0.43), (1026., -0.42)],
     ..BASE
 };
 
 fn wraith(x: &mut Ctx) {
+    x.row(&["fence"], (5.1, 6.2), 3.8, 0., 0.8, 1.3);
     x.arches("arch", 1.);
     x.landmarks(&["mansion"], true, 1.5);
     x.landmarks(&["mansion", "mansion"], false, 1.8);

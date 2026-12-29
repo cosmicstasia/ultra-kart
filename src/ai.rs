@@ -169,6 +169,23 @@ pub fn drive(b: &mut Brain, k: &Kart, t: &Track, see: &Sight, dt: f32) -> Input 
     if t.wall(k.s).is_some() {
         span = (here.0.max(-room), here.1.min(room));
     }
+    // Choose a fork before the island, then respect the side actually entered.
+    if let Some(cut) = t.cut {
+        let ahead = cut.s - k.s;
+        if (-16. ..19. + look).contains(&ahead) {
+            let inside = if ahead <= 20. { k.lat * cut.side > 4.8 }
+                else {
+                    let ready = match cut.entry {
+                        Entry::Soft => k.boosting(),
+                        Entry::Gust => gust(k.clock + 1.) < 0.62,
+                        Entry::Needle => b.level > 0.45,
+                    };
+                    ready && b.bold + b.level > 1.1 && k.lat * cut.side > -2.
+                };
+            let (lo, hi) = if inside { (8.2, 9.8) } else { (-room, 2.2) };
+            span = if cut.side > 0. { (lo, hi) } else { (-hi, -lo) };
+        }
+    }
     if span.0 > span.1 {
         span = (span.1, span.1);
     }
@@ -253,6 +270,13 @@ pub fn use_item(b: &mut Brain, k: &Kart, t: &Track, ahead: f32, behind: f32, las
     };
     b.item_t -= dt;
     // Someone who sees it coming keeps the shield, and the guard, for the last moment
+    if item == Item::Bass && k.spin_t <= 0. {
+        // Wait for the dive. A nervous driver sometimes misses the counter.
+        let close = k.lock_on.is_some_and(|left| left < 0.48) || k.menace.is_some_and(|gap| gap < 7.);
+        if close && b.rng.f() < dt * (1.5 + b.level * 6.) {
+            return (true, false);
+        }
+    }
     let alarm = k.menace.is_some_and(|g| g < 22.) && b.rng.f() < 0.3 * b.level;
     if alarm && k.spin_t <= 0. && matches!(item, Item::Shield | Item::Blades | Item::Phantom | Item::Overdrive) {
         return (!k.trail, false);
@@ -278,13 +302,15 @@ pub fn use_item(b: &mut Brain, k: &Kart, t: &Track, ahead: f32, behind: f32, las
         // Worth more as a guard, until someone is close enough to drive into it
         Item::Goo | Item::Decoy => (behind < 14. || b.aim > 0) && !danger && b.item_t < if keep { -7. } else { -2.5 },
         Item::Shield | Item::Blades => behind < 14. && k.rank > 1 || ahead < 8. || b.item_t < -9.,
+        Item::Comet => k.rank > 1,
+        Item::Bass => k.lock_on.is_none() && k.rank != 1 && ahead.min(behind) < 6.,
         Item::Pulse => k.rank > 2,
         Item::Hook => straight && (8. ..60.).contains(&ahead),
         Item::Twister => ahead < 60.,
         Item::Coins => k.coins < MAX_COINS - 1 || k.spare.is_some(),
         Item::Phantom | Item::Overdrive => true,
     };
-    if go || b.item_t < -14. {
+    if go || (b.item_t < -14. && !matches!(item, Item::Bass | Item::Comet)) {
         b.item_t = b.rng.range(1., 2.5);
         // Things that can be trailed go when the button comes up
         return (!k.trail, false);

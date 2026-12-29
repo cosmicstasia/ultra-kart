@@ -51,7 +51,9 @@ tunes are synthesised by the game.
 
 ## Font
 
-Lilita One, under the [SIL Open Font License](src/fonts/OFL.txt).
+Barlow Semi Condensed by The Barlow Project Authors for menus and race text, under the [SIL Open Font License](src/fonts/OFL-Barlow.txt).
+
+Lilita One for the logo and garage art, under the [SIL Open Font License](src/fonts/OFL.txt).
 
 ## Libraries
 

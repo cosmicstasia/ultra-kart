@@ -40,40 +40,43 @@ pub const TANGLEWOOD: TrackDef = TrackDef {
     look: &LOOK,
     place: tanglewood,
     tune: Tune { bpm: 126., root: 55., minor: true, chords: [0., 3., 5., 3., 0., 10., 8., 10.], seed: 118, kick: &[0, 3, 8, 11, 14], lead: Lead::Flute, perc: Perc::Hands, mode: MINOR, hook: &[(0, 2), (3, 4), (6, 5), (10, 4), (16, 7), (19, 6), (22, 4), (26, 2)], comp: Comp::Pluck, beat: Drums::Clave, low: Bassist::Sub, solo: Lead::Koto, ..BASE_TUNE },
-    path: Path::Points(1.25, &[
+    path: Path::Points(1.27, &[
         (0., 0., 8., 8.5, true),
-        (80., 0., 8., 8.5, true),
-        (145., -14., 8., 8., true),
-        (185., -60., 10., 8., true),
-        (172., -115., 13., 8., true),
-        (115., -138., 16., 8., true),
-        (62., -112., 19., 8., true),
-        (40., -58., 21., 8., true),
-        (36., 0., 22., 8., true),
-        (30., 60., 22., 8., true),
-        (-12., 104., 20., 8., true),
-        (-70., 112., 16., 8., true),
-        (-122., 80., 12., 8., true),
-        (-150., 28., 9., 8., true),
-        (-128., -28., 8., 8., true),
+        (80., 0., 8., 9.6, true),
+        (141., -10., 9., 9.6, true),
+        (193., -60., 13., 8.7, true),
+        (163., -125., 19., 8., true),
+        (103., -157., 24., 8., true),
+        (42., -118., 30., 8., true),
+        (35., -61., 32., 8., true),
+        (56., 0., 32., 8., true),
+        (33., 76., 28., 8., true),
+        (-21., 106., 22., 8., true),
+        (-85., 86., 14., 8., true),
+        (-142., 80., 11., 8., true),
+        (-169., 26., 10., 9.3, true),
+        (-126., -34., 8., 9.6, true),
         (-72., -20., 8., 8.5, true),
     ]),
     ramps: &[
         RampDef { at: 0.66, lat: 0., half: FULL, len: 10., h: 2.2 },
         RampDef { at: 0.205, lat: -0.4, half: 3.2, len: 9., h: 1.8 },
     ],
-    pads: &[(0.055, 0.), (0.18, -0.4), (0.42, 0.), (0.64, 0.), (0.88, 0.35)],
-    boxes: &[0.11, 0.32, 0.56, 0.8],
     blocks: &[(0.15, 0.), (0.37, 0.), (0.75, 0.)],
     movers: &[(0.26, 0.8, 1.0), (0.28, 0.8, 1.3), (0.845, 0.8, 1.1)],
     gaps: &[(0.6675, 13.)],
     bridges: &[(0.425, 0.545, 14.), (0.65, 0.7, 16.)],
     arches: &[0.08, 0.35, 0.6, 0.82],
     tide: (3., 3.),
+    shortcut: Some((440., Route::Dash, Entry::Soft, "fern0")),
+    boxes: &[(130., Lineup::Right), (258., Lineup::Left), (588., Lineup::Sweep), (852., Lineup::Split), (1098., Lineup::Left)],
+    pads: &[(130., -0.46), (258., 0.45), (623., -0.48), (802., 0.55), (903., 0.), (1282., 0.47)],
     ..BASE
 };
 
 fn tanglewood(x: &mut Ctx) {
+    canopy_span(x);
+    x.row(&["jungletree0", "jungletree1"], (0.12, 0.21), 12., 0., 6., 1.85);
     let t = x.t;
     x.landmarks(&["pyramid", "pyramid", "pyramid"], true, 1.5);
     x.landmarks(&["pyramid"], false, 1.9);
@@ -143,16 +146,17 @@ const SWAMP_LOOK: Look = Look {
 pub const SWAMP: TrackDef = TrackDef {
     name: "Firefly Swamp",
     blurb: "Glowing toadstools to bounce on, and mud that will not let go",
-    path: Path::Corners(1.05, &[
-        (83., -187., 46., 5.),
-        (62., -36., 32., 6.),
-        (204., 21., 46., 8.),
-        (120., 166., 46., 10.),
-        (0., 72., 32., 11.),
-        (-120., 166., 46., 9.),
-        (-204., 21., 46., 6.),
-        (-62., -36., 32., 5.),
-        (-83., -187., 46., 5.),
+    widths: &[(2., 4., 10.), (6., 7.8, 7.5), (12.8, 14.3, 10.)],
+    path: Path::Corners(1.035, &[
+        (129., -181., 55., 5.),
+        (46., -20., 31., 7.),
+        (258., 3., 51., 10.),
+        (130., 206., 64., 12.),
+        (28., 68., 33., 8.),
+        (-170., 190., 50., 6.),
+        (-244., 38., 46., 5.),
+        (-78., -64., 33., 9.),
+        (-127., -181., 48., 5.),
     ]),
     land: Land::Pools(1.4),
     look: &SWAMP_LOOK,
@@ -167,10 +171,14 @@ pub const SWAMP: TrackDef = TrackDef {
     gaps: &[(12.45, 10.)],
     bridges: &[(12.3, 12.85, 6.)],
     surf: &[(12.2, 13., 1), (17.4, 0.9, 1), (4.6, 5., 2), (10., 10.5, 2), (16.1, 16.9, 2)],
+    shortcut: Some((753., Route::Cache, Entry::Soft, "shroom1")),
+    boxes: &[(135., Lineup::Right), (394., Lineup::Split), (592., Lineup::Left), (958., Lineup::Sweep), (1270., Lineup::Left)],
+    pads: &[(135., -0.52), (260., -0.34), (438., 0.54), (592., 0.51), (993., -0.46), (1415., -0.45)],
     ..BASE
 };
 
 fn swamp(x: &mut Ctx) {
+    x.strings((10.1, 11.3), 17., &[0x60FFCF, 0xB599FF, 0xB7F751], 2.6);
     let level = x.level();
     x.landmarks(&["pyramid"], false, 1.5);
     x.row(&["hut"], (17., 1.8), 24., 0., 4., 1.1);
@@ -193,4 +201,42 @@ fn swamp(x: &mut Ctx) {
     x.wild(&["fern0", "fern1"], 200, (1.7, 26.), (0.8, 1.7));
     x.wild(&["rock0", "rock1"], 60, (1.8, 60.), (0.5, 2.));
     x.grass(260, 13., 0.55, (0x1E4A34, 0x6EA868), &[0x7FF0FF, 0xFF9FE0]);
+}
+
+/// Lash the treetop road to pairs of carved towers. Follow the deck's
+/// actual curve over the lower road so the hangers never cut the apex.
+fn canopy_span(x: &mut Ctx) {
+    let mut mesh = Mb::new();
+    let t = x.t;
+    let (start, end) = (x.s(0.43), x.s(0.54));
+    let rope = hex(0xCFA253);
+    for side in [-1., 1.] {
+        let base = |u| {
+            let s = mix(start, end, u);
+            t.point(s, side * (t.frame(s).hw + t.shoulder + 0.8))
+        };
+        for span in 0..2 {
+            let mut cable = vec![];
+            for n in 0..=24 {
+                let a = n as f32 / 24.;
+                let foot = base((span as f32 + a) * 0.5);
+                let high = foot + Vec3::Y * (3. + 10. * (2. * a - 1.).powi(2));
+                cable.push(high);
+                if n % 2 == 1 {
+                    mesh.cyl(foot, high, 0.085, rope, 6);
+                    mesh.sq(high, Vec3::splat(0.28), (1., 1.), Quat::IDENTITY, hex(0x77412C), 8);
+                }
+            }
+            mesh.tube(&cable, &[0.24], hex(0x623627), 9);
+        }
+        for u in [0., 0.5, 1.] {
+            let p = base(u);
+            mesh.cyl(p - Vec3::Y, p + Vec3::Y * 14., 0.74, hex(0x61412A), 10);
+            for h in [2., 2.45, 10.8, 11.25, 11.7, 13.55] {
+                mesh.torus(p + Vec3::Y * h, Quat::IDENTITY, 0.76, Vec2::splat(0.17), 1., rope, (12, 6));
+            }
+            x.place("guardian", at(p + Vec3::Y * 14.).with_rotation(turned(yaw_of(-t.frame(mix(start, end, u)).tan))).with_scale(Vec3::splat(0.65)));
+        }
+    }
+    x.solid(mesh, 0.76, 0.);
 }

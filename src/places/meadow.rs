@@ -17,14 +17,15 @@ pub const LOOK: Look = Look {
 pub const WINDMILL: TrackDef = TrackDef {
     name: "Windmill Meadows",
     blurb: "Wide, sunny lanes, a covered bridge, and cows with right of way",
-    path: Path::Corners(1.05, &[
-        (160., 0., 70., 6.),
-        (240., 110., 42., 9.),
-        (150., 215., 55., 13.),
-        (20., 170., 34., 15.),
-        (-90., 245., 55., 11.),
-        (-225., 160., 42., 7.),
-        (-185., 0., 65., 6.),
+    widths: &[(2.1, 2.9, 8.5), (4., 6.4, 11.), (9.5, 11.5, 10.8)],
+    path: Path::Corners(1.1, &[
+        (122., 0., 78., 6.),
+        (262., 92., 41., 8.),
+        (167., 228., 57., 14.),
+        (13., 153., 38., 21.),
+        (-141., 270., 52., 10.),
+        (-243., 142., 60., 7.),
+        (-152., 0., 72., 6.),
     ]),
     land: Land::Hills(15., 58.),
     look: &LOOK,
@@ -33,15 +34,20 @@ pub const WINDMILL: TrackDef = TrackDef {
     width: 9.5,
     ramps: &[kicker(6.5, 0.45), kicker(10.55, -0.45)],
     blocks: &[(8.5, 0.)],
+    mover_model: ("cow", 0.78),
     movers: &[(4.35, 0.75, 0.5), (4.65, 0.75, 0.6), (12.6, 0.7, 0.7)],
     bridges: &[(2.2, 2.85, 9.)],
     arches: &[0.6, 7.5],
     surf: &[(2.15, 2.9, 1), (9.5, 11.5, 2)],
+    shortcut: Some((651., Route::Cache, Entry::Needle, "sunflower")),
+    boxes: &[(99., Lineup::Split), (258., Lineup::Left), (506., Lineup::Right), (875., Lineup::Sweep), (1075., Lineup::Left)],
+    pads: &[(99., 0.), (258., 0.48), (546., -0.47), (813., 0.55), (1075., 0.48), (1208., -0.55)],
     ..BASE
 };
 
 fn windmill(x: &mut Ctx) {
-    x.arches("arch", 1.);
+    sails(x, 0.72, 4, [0xED493D, 0xFFD548, 0x1EBE98]);
+    farm_signs(x);
     x.tunnel(&["bridge"], (2.28, 2.78), 10., 1., None);
     mills(x, true, 2, 1.5);
     mills(x, false, 5, 1.7);
@@ -107,18 +113,19 @@ const AUTUMN: Look = Look {
 pub const HARVEST: TrackDef = TrackDef {
     name: "Harvest Hollow",
     blurb: "Runaway tractors, muddy fields, and a leap over the mill stream",
-    path: Path::Corners(1.05, &[
-        (170., 0., 42., 7.),
-        (170., 105., 28., 7.),
-        (62., 115., 28., 9.),
-        (52., 205., 28., 13.),
-        (185., 215., 38., 17.),
-        (160., 312., 42., 18.),
-        (0., 312., 40., 14.),
-        (-62., 210., 34., 10.),
-        (-172., 240., 42., 8.),
-        (-232., 120., 48., 7.),
-        (-172., 0., 48., 7.),
+    widths: &[(2., 3.5, 7.6), (6., 8.4, 10.), (12.35, 14., 10.5)],
+    path: Path::Corners(1.04, &[
+        (183., 0., 47., 7.),
+        (153., 109., 34., 8.),
+        (8., 123., 29., 12.),
+        (60., 223., 30., 19.),
+        (207., 202., 33., 25.),
+        (126., 320., 51., 23.),
+        (-35., 332., 51., 16.),
+        (-65., 166., 30., 9.),
+        (-183., 215., 33., 8.),
+        (-228., 99., 51., 7.),
+        (-161., 0., 44., 7.),
     ]),
     land: Land::Hills(13., 46.),
     look: &AUTUMN,
@@ -127,17 +134,21 @@ pub const HARVEST: TrackDef = TrackDef {
     width: 8.5,
     ramps: &[kicker(18.5, -0.4)],
     blocks: &[(4.5, 0.), (16.5, 0.1)],
-    movers: &[(10.4, 0.8, 0.8), (12.4, 0.8, 0.9), (12.7, 0.8, 1.1)],
+    movers: &[(10.4, 0.8, 0.8), (12.58, 0.8, 0.9), (12.84, 0.8, 1.1)],
     zones: &[zone(8.15, 8.85, (-0.2, 1.), Does::Bog(0.62)), zone(14.2, 14.85, (-1., 0.15), Does::Bog(0.62))],
     gaps: &[(12.05, 11.)],
     bridges: &[(11.9, 12.32, 8.), (18.1, 18.42, 7.)],
     arches: &[0.6, 6.5, 13.6],
     surf: &[(2., 3.5, 1), (17.5, 19.5, 2)],
+    shortcut: Some((470., Route::Vault, Entry::Soft, "hay")),
+    boxes: &[(159., Lineup::Left), (280., Lineup::Split), (611., Lineup::Sweep), (887., Lineup::Right), (1147., Lineup::Split), (1369., Lineup::Left)],
+    pads: &[(159., 0.54), (405., -0.47), (719., 0.), (887., -0.49), (1051., 0.46), (1369., 0.48)],
     ..BASE
 };
 
 fn harvest(x: &mut Ctx) {
-    x.arches("arch", 1.);
+    x.strings((2.05, 3.42), 16., &[0xFFAB30, 0xFFE896, 0xE46435], 2.1);
+    farm_signs(x);
     x.tunnel(&["bridge"], (18.1, 18.42), 10., 1., None);
     mills(x, true, 1, 1.5);
     mills(x, false, 3, 1.7);
@@ -151,4 +162,16 @@ fn harvest(x: &mut Ctx) {
     x.wild(&["rock0", "rock1"], 60, (2., 60.), (0.4, 1.6));
     x.balloons(4);
     x.grass(420, 15., 0.62, (0x9A6A28, 0xF0C860), &[0xD8481E, 0xF7A928]);
+}
+
+fn farm_signs(x: &mut Ctx) {
+    // The decorated face of the wooden board is on its local -Z side.
+    for &a in x.t.def().arches {
+        let f = x.t.frame(x.s(a));
+        let w = (f.hw + x.t.shoulder + 0.7) / 13.;
+        x.place("arch", at(f.pos).with_rotation(turned(yaw_of(-f.tan))).with_scale(Vec3::new(w, 1., w.max(1.))));
+        for side in [-1., 1.] {
+            x.keep.push((f.pos + f.right * side * 14. * w, 3.));
+        }
+    }
 }

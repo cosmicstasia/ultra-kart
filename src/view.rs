@@ -27,8 +27,8 @@ pub fn region(i: usize, n: usize, stacked: bool) -> [f32; 4] {
     }
 }
 /// How many pictures the screen is shared between right now.
-pub fn views(screen: &Screen, set: &Settings) -> usize {
-    if *screen == Screen::Race { set.humans } else { 1 }
+fn views(screen: &Screen, set: &Settings, sel: &MenuSel) -> usize {
+    if *screen == Screen::Race || (*screen == Screen::Menu && sel.configuring()) { set.humans } else { 1 }
 }
 
 /// Shows the 3D pictures and the interface when there are several, or one smaller than the screen.
@@ -131,6 +131,7 @@ pub struct Output(RenderTarget);
 pub fn resolution(
     mut c: Commands,
     out: Res<Output>,
+    sel: Res<MenuSel>,
     set: Res<Settings>,
     race: Res<Race>,
     time: Res<Time<Real>>,
@@ -149,8 +150,9 @@ pub fn resolution(
     }
     let k = if set.res == 0 { STEPS[gov.step] } else { STEPS[set.res - 1] };
     let full = windows.iter().next().map_or(UVec2::new(1280, 800), |w| w.physical_size());
-    let n = views(screen.get(), &set);
-    let want = ((k < 1. || n > 1) && full.min_element() > 0).then(|| ((full.as_vec2() * k).as_uvec2(), n, set.stacked));
+    let n = views(screen.get(), &set, &sel);
+    let stacked = set.stacked || (*screen.get() == Screen::Menu && sel.configuring());
+    let want = ((k < 1. || n > 1) && full.min_element() > 0).then(|| ((full.as_vec2() * k).as_uvec2(), n, stacked));
     if *now == want {
         return;
     }
@@ -174,7 +176,7 @@ pub fn resolution(
             *vis = Visibility::Hidden;
             continue;
         };
-        let [x, y, w, h] = region(i, n, set.stacked);
+        let [x, y, w, h] = region(i, n, stacked);
         let s = (size.as_vec2() * Vec2::new(w, h)).as_uvec2().max(UVec2::splat(64));
         let p = images.add(Image::new_target_texture(s.x, s.y, TextureFormat::Rgba8UnormSrgb, None));
         im.image = p.clone();
@@ -296,15 +298,26 @@ pub fn camera(
                 Page::Title => Vec4::new(5.4, 1.5, 1.45, 0.12),
                 Page::Racer => Vec4::new(5.5, 1.5, 1.65, -0.35),
                 // Back and up, to fit an open glider in
-                Page::Garage if sel.shows(crate::racers::GLIDER) => Vec4::new(8.6, 2.0, 2.3, 0.15),
-                Page::Garage => Vec4::new(5.2, 1.5, 1.4, -0.35),
+                Page::Setup | Page::Garage if sel.shows(i, crate::racers::GLIDER) => Vec4::new(8.6, 2.0, 2.3, 0.15),
+                Page::Setup | Page::Garage if sel.shows(i, crate::racers::TIRES) => Vec4::new(5.4, 2.15, 1.40, 0.05),
+                Page::Setup | Page::Garage => Vec4::new(5.2, 1.5, 1.4, -0.35),
                 Page::Track | Page::Cup | Page::Join => Vec4::new(8.5, 3.4, 0., -0.4),
                 Page::Options | Page::Credits => Vec4::new(6.4, 2., 2.2, 0.3),
             };
+            let want = if sel.configuring() && set.humans > 1 {
+                // The upper and lower half in two-player have the same height
+                // as a four-player tile but twice its horizontal field.
+                let glider = sel.shows(i, crate::racers::GLIDER);
+                let wheels = sel.shows(i, crate::racers::TIRES);
+                let shift = if set.humans == 2 { 1. } else { 1.65 };
+                Vec4::new(if glider { 9.4 } else { 5.6 }, if wheels { 2.55 } else { 1.8 },
+                    shift * if glider { 1.58 } else { 1. }, if wheels { 1.15 } else { 0.68 })
+            } else { want };
             let first = rig.fov == 1.1;
             rig.frame = if first { want } else { rig.frame + (want - rig.frame) * (1. - (-6. * dt).exp()) };
-            let idle = if sel.page == Page::Garage { 0.35 } else { 0.12 };
-            rig.turn += (ctl.turn * 2.8 + if ctl.turn == 0. { (rig.t * 0.22).cos() * idle } else { 0. }) * dt;
+            let idle = if matches!(sel.page, Page::Garage | Page::Setup) { 0.35 } else { 0.12 };
+            let turn = if sel.configuring() { ctl.each[i].turn } else { ctl.turn };
+            rig.turn += (turn * 2.8 + if turn == 0. { (rig.t * 0.22).cos() * idle } else { 0. }) * dt;
             let v = rig.frame;
             let f = t.frame(k.s);
             let dir = Quat::from_rotation_y(k.yaw + rig.turn) * Vec3::Z;
@@ -342,29 +355,35 @@ pub fn camera(
             let want = if k.spin_t > 0. { rig.yaw } else { want };
             rig.yaw += wrap_angle(want - rig.yaw) * (1. - (-7.5 * dt).exp());
             // Ease vertical movement so kerbs and hops do not jolt the view
-            rig.look_y = damp(rig.look_y, k.pos.y, if k.grounded { 12. } else { 7. }, dt);
+            rig.look_y = damp(rig.look_y, k.pos.y + k.hover * 0.52, if k.grounded { 12. } else { 7. }, dt);
             rig.pos = k.pos.with_y(rig.look_y);
             let back = if k.input.look_back && k.finish.is_none() { -1. } else { 1. };
             let f = heading(rig.yaw) * back;
-            let grade = t.frame(k.s).grade * heading(k.yaw).dot(t.frame(k.s).tan) * back;
+            let road = t.frame(k.s);
+            let grade = road.grade * heading(k.yaw).dot(road.tan) * back
+                + k.hover * road.bank * f.dot(road.right);
             let rush = if k.boosting() { 1. } else { 0. };
             let fast = (k.speed / BASE_SPEED).clamp(0., 1.2);
             // Lean in and swing wide as a slide builds, so the way out of the bend stays in view
             let held = if sliding { k.drift_dir * (0.45 + 0.55 * (k.slip.abs() / 0.45).min(1.)) } else { 0. };
             rig.lean = damp(rig.lean, held, if sliding { 3.5 } else { 6. }, dt);
             rig.air = damp(rig.air, k.glide as i32 as f32, 2.6, dt);
-            tilt = rig.lean * -0.045 - k.banking() * 0.22 * rig.air;
+            // Roll around the driver's line, not the camera lens. Retain
+            // enough horizon to judge steep banks on a small screen.
+            let roll = k.hover * road.bank.atan() * 0.67 * f.dot(road.tan);
+            let up = Quat::from_axis_angle(-f, roll) * Vec3::Y;
+            tilt = rig.lean * -0.045 - k.banking() * 0.22 * rig.air + roll;
             let wide = rig.lean * 0.55;
             // Hang back in flight, so the wing does not hide what is ahead
             let dist = 4.9 + 0.7 * fast + 0.5 * rush + 2.4 * rig.air;
-            let mut eye = rig.pos - f * dist + Vec3::Y * (2.25 + 1.5 * rig.air - grade * dist * 0.75);
+            let mut eye = rig.pos - f * dist + up * (2.25 + 1.5 * rig.air) - Vec3::Y * grade * dist * 0.75;
             let (s, d) = t.locate(eye, k.s);
             if let Some(g) = t.ground(s, d) {
                 eye.y = eye.y.max(g + 1.1);
             }
             let across = f.cross(Vec3::Y);
             eye -= across * wide * back;
-            let mut target = rig.pos + f * 5. + across * wide * 1.5 * back + Vec3::Y * (0.95 + grade * 4.);
+            let mut target = rig.pos + f * 5. + across * wide * 1.5 * back + up * 0.95 + Vec3::Y * grade * 4.;
             if intro {
                 // Swoop in from beside the grid
                 let u = smooth(-4.2, -3.0, race.clock);
@@ -383,7 +402,7 @@ pub fn camera(
         if let Projection::Perspective(p) = &mut *proj {
             // Wide, shallow pictures would otherwise show too much to the sides, and tall ones too little
             let [_, _, w, h] = region(i, n, set.stacked);
-            p.fov = rig.fov * if n == 2 { if h < w { 0.8 } else { 1.12 } } else { 1. };
+            p.fov = rig.fov * if *screen.get() == Screen::Race && n == 2 { if h < w { 0.8 } else { 1.12 } } else { 1. };
             p.far = 4200.;
         }
     }

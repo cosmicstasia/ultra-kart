@@ -244,6 +244,9 @@ impl Cup {
 /// Praise shown to one player.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Cheer {
+    Hover,
+    Flux,
+    Cut,
     Clean,
     Link(u8),
     Block,
@@ -273,6 +276,7 @@ pub const STRIKE: f32 = 1.9;
 pub struct Mine {
     pub wrong_way: f32,
     pub flown: bool,
+    pub hovered: bool,
     pub lap_flash: f32,
     pub lap_start: f32,
     pub last_lap: f32,
@@ -313,6 +317,7 @@ pub struct Race {
     beeped: i32,
     pub autopilot: bool,
     /// Items that landed this frame: thrower and victim by grid slot.
+    pub comet_cooldown: f32,
     pub blows: Vec<(usize, usize, Item)>,
 }
 /// The clock when karts are on the grid, and how long the look round the track before that lasts.
@@ -340,6 +345,7 @@ impl Default for Race {
             waiting: 0.,
             over: false,
             autopilot: false,
+            comet_cooldown: 0.,
             blows: vec![],
         }
     }
@@ -392,7 +398,7 @@ pub fn spawn_karts(
     kit: Res<Kit>,
     mut mats: ResMut<Assets<ModelMaterial>>,
     old: Query<Entity, Or<(With<Kart>, With<RacePart>)>>,
-    mut mine: Query<&mut Kart, With<Player>>,
+    mut mine: Query<(Entity, &Player, &mut Kart)>,
     (cup, sel): (Res<Cup>, Res<crate::ui::MenuSel>),
     mut parts: ResMut<fx::Particles>,
     mut fxm: ResMut<fx::FxMeshes>,
@@ -400,7 +406,51 @@ pub fn spawn_karts(
     mut last: Local<Option<(Screen, usize, Option<usize>, Build)>>,
     mut restart: ResMut<Restart>,
 ) {
-    // The showroom has one kart: whichever was looked at last
+    // A private showroom per player. Update only the driver who changed
+    // parts, leaving the other previews and their animations untouched.
+    if *screen.get() == Screen::Menu && sel.configuring() {
+        let entering = last.take().is_some() || restart.0;
+        if entering {
+            for e in &old {
+                c.entity(e).despawn();
+            }
+            restart.0 = false;
+        }
+        for p in 0..set.humans {
+            let (r, b) = (set.racers[p], set.build(p));
+            if !entering && let Some((entity, _, mut k)) = mine.iter_mut().find(|(_, owner, _)| owner.0 == p) {
+                if k.racer == r && k.build.0[..PAINT] == b.0[..PAINT] {
+                    if k.build != b {
+                        k.build = b;
+                        visual::paint(&kit, &mut mats, &k);
+                    }
+                    continue;
+                }
+                c.entity(entity).despawn();
+            }
+            let mut k = Kart::new(r, b, &track, p);
+            k.s = track.len - 9. - 10. * p as f32;
+            k.lat = 0.;
+            k.pos = track.point(k.s, 0.);
+            k.yaw = yaw_of(track.frame(k.s).tan);
+            let root = c.spawn((Transform::from_translation(k.pos), Visibility::Inherited, Player(p))).id();
+            visual::dress(&mut c, &art, &kit, &mut mats, &k, root);
+            c.entity(root).insert(k);
+            if set.humans > 1 {
+                c.queue(move |world: &mut World| {
+                    let mut parts = vec![root];
+                    while let Some(e) = parts.pop() {
+                        if let Some(children) = world.get::<Children>(e) {
+                            parts.extend(children.iter());
+                        }
+                        world.entity_mut(e).insert(bevy::camera::visibility::RenderLayers::layer(crate::view::layer(p)));
+                    }
+                });
+            }
+        }
+        return;
+    }
+    // The regular showroom has one kart: whichever was looked at last
     let who = set.racers[if *screen.get() == Screen::Menu { sel.focus } else { 0 }];
     let build = set.builds[who];
     let key = (*screen.get(), who, loaded.now, build);
@@ -414,7 +464,7 @@ pub fn spawn_karts(
         && !restart.0
         && (l.0, l.1, l.2) == (key.0, key.1, key.2)
         && l.3.0[..PAINT] == build.0[..PAINT]
-        && let Ok(mut k) = mine.single_mut()
+        && let Ok((_, _, mut k)) = mine.single_mut()
     {
         k.build = build;
         visual::paint(&kit, &mut mats, &k);
@@ -573,23 +623,30 @@ pub fn simulate(
         }
         k.clock = before.max(0.);
         k.wade = if !t.tides() { 0. } else { (race.tide - k.pos.y).max(0.) };
+        let before_step = k.s;
         let n = (dt / (1. / 120.)).ceil() as u32;
         for _ in 0..n {
             k.step(&t, dt * rush / n as f32);
             k.input.drift_pressed = false;
         }
-        // Boost pads
-        for p in &t.pads {
-            let x = t.delta(p.0, k.s);
-            if (0. ..5.).contains(&x) && (k.lat - p.1).abs() < 2.4 && k.grounded && k.boost_t < 0.8 {
-                k.boost(1.1);
-            }
-        }
+        k.touch_pads(&t);
         if let Some(p) = me.filter(|_| k.finish.is_none()) {
             let lap = |p: f32| (p / t.len).floor();
             let old = k.progress - k.speed * dt * rush;
             let now = race.clock;
             let m = &mut race.me[p];
+            if !m.hovered && k.hover > 0.1 {
+                m.hovered = true;
+                m.cheer = Some((Cheer::Hover, 2.4));
+                sfx.pitched(Sfx::Wind, 0.45, 1.35);
+            }
+            if let Some(cut) = t.cut
+                && before_step < cut.s && k.s >= cut.s && k.s < cut.s + 10.
+                && k.lat * cut.side > cut.divider().abs()
+            {
+                m.cheer = Some((Cheer::Cut, 0.95));
+                sfx.pitched(Sfx::Tier, 0.55, 1.2);
+            }
             if lap(k.progress) > lap(old) && lap(k.progress) >= 1. && k.speed > 0. && now - m.lap_start > 10. {
                 m.last_lap = now - m.lap_start;
                 m.lap_start = now;
@@ -867,6 +924,10 @@ pub fn feedback(
             }
             if e.linked {
                 m.cheer = Some((Cheer::Link(k.chain + 1), 1.3));
+            }
+            if e.surge {
+                m.cheer = Some((Cheer::Flux, 1.25));
+                sfx.pitched(Sfx::Tier, 0.6 * v, 1.65);
             }
             // The road tugs at the wheel in a slide, harder the further round it goes
             m.buzz -= time.delta_secs();

@@ -280,7 +280,11 @@ impl Ctx<'_, '_, '_> {
         let s = self.s(at_);
         let f = self.t.frame(s);
         let w = (f.hw + self.t.shoulder + 0.7) / 13.;
-        self.place(name, at(f.pos).with_rotation(turned(yaw_of(f.tan))).with_scale(Vec3::new(w, tall, w.max(1.))));
+        // The span is measured on the deck. Roll about local Z, then
+        // compensate for foreshortening so both feet still meet the rails.
+        let bank = if self.t.hover(s) > 0. { f.bank } else { 0. };
+        let q = turned(yaw_of(f.tan)) * Quat::from_rotation_z(bank.atan());
+        self.place(name, at(f.pos).with_rotation(q).with_scale(Vec3::new(w * bank.hypot(1.), tall, w.max(1.))));
         self.keep.push((f.pos + f.right * 14. * w, 3.));
         self.keep.push((f.pos - f.right * 14. * w, 3.));
     }
@@ -294,7 +298,7 @@ impl Ctx<'_, '_, '_> {
     pub fn tunnel(&mut self, names: &[&str], (a, b): (f32, f32), step: f32, tall: f32, light: Option<[f32; 3]>) {
         let a = self.s(a);
         let len = (self.s(b) - a).rem_euclid(self.t.len);
-        let n = (len / step) as usize;
+        let n = ((len / step) as usize).max(1);
         for k in 0..=n {
             let s = a + len * k as f32 / n as f32;
             self.over(names[k % names.len()], self.t.to_at(s / self.t.len), tall * (1. + 0.06 * (k as f32 * 2.4).sin()));

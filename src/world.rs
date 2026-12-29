@@ -124,6 +124,7 @@ pub fn build(
     c.spawn((
         WorldPart,
         Sun,
+        bevy::camera::visibility::RenderLayers::from_layers(&[0, 1, 2, 3, 4]),
         DirectionalLight { color: crate::racers::rgb(look.light.1), illuminance: look.light.0, shadow_maps_enabled: true, ..default() },
         CascadeShadowConfigBuilder::default().build(),
         Transform::default().looking_to(-sky.sun.xyz(), Vec3::Y),
@@ -211,6 +212,8 @@ pub fn animate(time: Res<Time>, t: Res<Track>, race: Res<Race>, mut q: Query<(&M
             Motion::Swing { rest, axis, reach, rate, phase } => tr.rotation = rest * Quat::from_axis_angle(axis, reach * (now * rate + phase).sin()),
             Motion::Along { from, len, lat, phase, rate } => {
                 let s = from + 0.6 + (phase + now * rate).rem_euclid(len) * (1. - 1.2 / len);
+                tr.scale.x = t.frame(s).hw;
+                let lat = lat * tr.scale.x;
                 tr.translation = t.point(s, lat) + Vec3::Y * 0.05;
                 tr.rotation = Quat::from_rotation_arc(Vec3::Y, t.normal(s, lat)) * Quat::from_rotation_y(yaw_of(t.frame(s).tan));
             }
@@ -273,7 +276,7 @@ pub fn animate(time: Res<Time>, t: Res<Track>, race: Res<Race>, mut q: Query<(&M
                     Roll::Scuttle => 0.1 * (now * 22.).sin().abs(),
                 };
                 tr.translation = t.point(s, d) + Vec3::Y * up;
-                tr.rotation = match kind {
+                tr.rotation = Quat::from_rotation_arc(Vec3::Y, t.normal(s, d)) * match kind {
                     Roll::Hover => Quat::from_rotation_y(now * 1.4),
                     // Roll about the direction of the road
                     Roll::Ball => Quat::from_axis_angle(f.tan, d / MOVER_R) * Quat::from_rotation_y(0.4),

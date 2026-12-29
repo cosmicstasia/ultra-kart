@@ -36,20 +36,22 @@ pub const LOOK: Look = Look {
 
 pub const MOTHERBOARD: TrackDef = TrackDef {
     name: "Motherboard",
+    hover: &[(144., 355., -0.61)],
     blurb: "Follow the copper past chips, fans and falling keys",
-    path: Path::Corners(1.12, &[
-        (172., 0., 32., 5.),
-        (235., 63., 32., 5.),
-        (235., 160., 32., 6.),
-        (178., 217., 26., 8.),
-        (105., 217., 26., 11.),
-        (62., 174., 26., 13.),
-        (-12., 174., 26., 13.),
-        (-62., 224., 26., 10.),
-        (-135., 224., 32., 7.),
-        (-135., 132., 26., 6.),
-        (-198., 69., 26., 5.),
-        (-198., 0., 32., 5.),
+    widths: &[(3., 5., 10.5), (7., 9., 8.), (15.45, 17., 10.6)],
+    path: Path::Corners(1.1, &[
+        (164., 0., 35., 5.),
+        (254., 90., 35., 6.),
+        (254., 178., 34., 8.),
+        (180., 252., 28., 13.),
+        (89., 252., 32., 20.),
+        (27., 190., 27., 22.),
+        (-33., 190., 27., 20.),
+        (-104., 261., 28., 15.),
+        (-176., 261., 32., 8.),
+        (-176., 119., 32., 6.),
+        (-240., 55., 26., 5.),
+        (-240., 0., 28., 5.),
     ]),
     land: Land::Flat,
     look: &LOOK,
@@ -57,14 +59,18 @@ pub const MOTHERBOARD: TrackDef = TrackDef {
     tune: Tune { bpm: 150., root: 57., minor: true, chords: [0., 8., 5., 7., 0., 8., 10., 10.], seed: 229, kick: FOUR, bass: OFFBEAT, busy: true, lead: Lead::Chip, mode: MINOR, hook: &[(0, 0), (1, 2), (2, 4), (4, 7), (8, 6), (9, 4), (10, 2), (12, 4), (16, 5), (17, 3), (18, 5), (20, 7), (24, 4)], comp: Comp::Arp, beat: Drums::Clap, solo: Lead::Pulse, ..BASE_TUNE },
     width: 9.,
     shoulder: 3.5,
-    ramps: &[kicker(4.3, 0.4), kicker(23.4, -0.4)],
+    ramps: &[kicker(4.3, 0.4), kicker(23.8, -0.4)],
     blocks: &[(8.5, 0.), (22.5, 0.)],
     movers: &[(4.6, 0.75, 1.1), (4.8, 0.75, 1.3), (18.4, 0.75, 1.2)],
     machines: &[machine(12.4, -0.5, Act::Stomp(3.2), 3.8, 0.), machine(12.65, 0.5, Act::Stomp(3.2), 3.8, 0.5), machine(18.65, 0.5, Act::Stomp(3.2), 3.8, 0.), machine(18.85, -0.5, Act::Stomp(3.2), 3.8, 0.5), machine(20.5, 0., Act::Spring, 1., 0.)],
     zones: &[zone(0.2, 0.8, (-0.35, 0.35), Does::Belt(9.)), zone(16.15, 16.85, (0., 1.), Does::Belt(9.)), zone(16.15, 16.85, (-1., 0.), Does::Belt(-6.))],
     glides: &[(13.8, 15.5)],
+    hoops: &[(14.264, 0.6, 0.3), (14.586, 0.0, 0.3), (14.920, -0.6, 0.3)],
     arches: &[3.5, 11.5, 17.5, 21.5],
     surf: &[(5.5, 9.5, 1), (15.8, 17.2, 2), (19.5, 21.5, 1)],
+    shortcut: Some((1004., Route::Dash, Entry::Needle, "led1")),
+    boxes: &[(140., Lineup::Split), (334., Lineup::Left), (507., Lineup::Right), (739., Lineup::Sweep), (883., Lineup::Left), (1168., Lineup::Right), (1442., Lineup::Split)],
+    pads: &[(140., 0.), (334., 0.52), (507., -0.51), (688., 0.46), (820., 0.), (1168., -0.47), (1442., 0.)],
     ..BASE
 };
 
@@ -90,6 +96,7 @@ fn parts(x: &mut Ctx) {
 }
 
 fn motherboard(x: &mut Ctx) {
+    conduit(x, 6.05, 8, [0x1AFF9B, 0x39CCFF]);
     x.arches("arch", 1.);
     x.landmarks(&["cpu"], true, 2.2);
     x.landmarks(&["cpu", "sink", "sink"], false, 2.6);
@@ -124,18 +131,20 @@ const SERVERS: Look = Look {
 
 pub const MAINFRAME: TrackDef = TrackDef {
     name: "Mainframe",
+    hover: &[(503., 766., -0.79)],
     blurb: "The last race: every trap in the book, and no slow corners",
-    path: Path::Corners(0.82, &[
-        (238., 0., 30., 6.),
-        (238., 238., 30., 14.),
-        (-62., 238., 28., 17.),
-        (-62., 78., 26., 20.),
-        (132., 78., 24., 33.),
-        (132., 158., 24., 36.),
-        (-162., 158., 28., 29.),
-        (-162., 258., 28., 23.),
-        (-256., 258., 28., 18.),
-        (-256., 0., 30., 6.),
+    widths: &[(2., 4., 10.), (9., 11., 7.5), (12.65, 14., 10.4)],
+    path: Path::Corners(0.745, &[
+        (240., 0., 35., 6.),
+        (240., 274., 34., 14.),
+        (-72., 274., 31., 17.),
+        (-72., 80., 25., 25.),
+        (134., 80., 26., 40.),
+        (134., 168., 24., 43.),
+        (-181., 168., 27., 38.),
+        (-181., 258., 27., 34.),
+        (-277., 258., 31., 16.),
+        (-277., 0., 31., 6.),
     ]),
     land: Land::Flat,
     look: &SERVERS,
@@ -158,12 +167,16 @@ pub const MAINFRAME: TrackDef = TrackDef {
     ],
     zones: &[zone(4.6, 4.92, (0., 1.), Does::Belt(-7.)), zone(4.6, 4.92, (-1., 0.), Does::Belt(10.)), zone(12.76, 12.95, (-1., 1.), Does::Belt(8.))],
     glides: &[(12.18, 12.7)],
+    hoops: &[(12.322, -0.45, 0.0), (12.432, 0.33, 1.3), (12.536, 0.55, 1.1), (12.628, -0.24, -0.4)],
     arches: &[3.5, 7.5, 13.5, 17.5],
     surf: &[(4.5, 5., 2), (9., 11.6, 1), (15., 17., 1)],
+    boxes: &[(129., Lineup::Right), (395., Lineup::Split), (552., Lineup::Left), (712., Lineup::Right), (923., Lineup::Right), (1025., Lineup::Left), (1120., Lineup::Split), (1462., Lineup::Sweep)],
+    pads: &[(129., -0.49), (359., 0.51), (552., 0.46), (712., -0.5), (948., -0.46), (1120., 0.), (1268., 0.54), (1533., -0.48)],
     ..BASE
 };
 
 fn mainframe(x: &mut Ctx) {
+    conduit(x, 9.05, 10, [0x247DFF, 0xEF52FF]);
     x.arches("arch", 1.);
     x.landmarks(&["cpu"], true, 1.8);
     x.town(&["rack"], (0., 20.), 2, 3., 1.35);

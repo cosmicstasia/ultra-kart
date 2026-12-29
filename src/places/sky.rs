@@ -29,16 +29,17 @@ pub const LOOK: Look = Look {
 pub const CLOUDTOP: TrackDef = TrackDef {
     name: "Cloudtop Citadel",
     blurb: "Two great glides between islands in the sky",
-    path: Path::Corners(0.96, &[
-        (180., 0., 52., 24.),
-        (268., 112., 48., 29.),
-        (190., 238., 48., 37.),
-        (62., 236., 42., 42.),
-        (30., 112., 36., 46.),
-        (112., -125., 45., 42.),
-        (-30., -205., 50., 36.),
-        (-190., -132., 48., 29.),
-        (-222., 0., 42., 24.),
+    widths: &[(2., 4., 11.), (6., 8., 8.), (10.75, 12.5, 11.)],
+    path: Path::Corners(0.94, &[
+        (162., 0., 59., 22.),
+        (289., 75., 47., 30.),
+        (216., 240., 64., 41.),
+        (68., 240., 47., 51.),
+        (18., 100., 36., 53.),
+        (114., -165., 42., 44.),
+        (-87., -191., 57., 34.),
+        (-211., -99., 56., 24.),
+        (-203., 0., 38., 22.),
     ]),
     land: Land::Void,
     look: &LOOK,
@@ -48,12 +49,15 @@ pub const CLOUDTOP: TrackDef = TrackDef {
     shoulder: 0.,
     steep: 7.,
     ramps: &[kicker(4.5, 0.4), kicker(16.5, -0.4)],
-    blocks: &[(6., 0.), (14.6, 0.)],
+    blocks: &[(6., 0.), (14.88, 0.)],
     movers: &[(6.5, 0.75, 1.), (12.5, 0.75, 1.1)],
     machines: &[machine(14.25, 0.4, Act::Spring, 1., 0.), machine(14.42, -0.4, Act::Spring, 1., 0.)],
-    glides: &[(10.1, 10.8)],
+    glides: &[(2.15, 3.12), (10.1, 10.8)],
+    hoops: &[(2.519, -0.48, 1.2), (2.877, 0.27, 0.5), (10.276, 0.55, -0.4), (10.447, 0.58, 1.3), (10.658, -0.51, 0.8)],
     arches: &[1.5, 5.5, 9.4, 13.5, 17.4],
     surf: &[(5.5, 9.5, 1), (13.5, 15.5, 1)],
+    boxes: &[(113., Lineup::Sweep), (245., Lineup::Right), (457., Lineup::Left), (644., Lineup::Split), (830., Lineup::Left), (1009., Lineup::Right), (1294., Lineup::Sweep)],
+    pads: &[(169., -0.24), (311., 0.54), (457., 0.48), (719., 0.38), (1009., -0.55), (1140., 0.43), (1420., -0.52)],
     ..BASE
 };
 
@@ -64,6 +68,7 @@ fn heavens(x: &mut Ctx, clouds: [&str; 2]) {
 }
 
 fn cloudtop(x: &mut Ctx) {
+    x.tunnel(&["arch"], (6.6, 8.25), 19., 1.2, None);
     x.arches("arch", 1.);
     let t = x.t;
     // The citadel stands in the middle of the lap on an island of its own
@@ -114,15 +119,17 @@ const STORM: Look = Look {
 
 pub const THUNDER: TrackDef = TrackDef {
     name: "Thunderhead",
+    hover: &[(102., 376., 0.73)],
     blurb: "Lightning strikes twice here. Watch the rings, mind the wind",
+    widths: &[(2., 3.9, 10.6), (4., 5., 7.8), (6.6, 8.2, 10.7)],
     path: Path::Corners(1.12, &[
-        (-185., 0., 45., 22.),
-        (-185., 125., 38., 28.),
-        (-52., 125., 36., 36.),
-        (-52., -125., 45., 42.),
-        (95., -195., 48., 38.),
-        (215., -125., 45., 29.),
-        (215., 0., 40., 22.),
+        (-166., 0., 54., 20.),
+        (-216., 158., 42., 32.),
+        (-82., 145., 33., 43.),
+        (-82., -141., 51., 48.),
+        (127., -166., 65., 38.),
+        (246., -82., 45., 22.),
+        (139., 0., 35., 20.),
     ]),
     land: Land::Void,
     look: &STORM,
@@ -146,12 +153,17 @@ pub const THUNDER: TrackDef = TrackDef {
     ],
     zones: &[zone(4.15, 4.85, (-1., 1.), Does::Wind(8.)), zone(10.15, 10.7, (-1., 1.), Does::Wind(-8.))],
     glides: &[(6.1, 6.62)],
+    hoops: &[(6.229, -0.6, 1.4), (6.339, -0.17, 0.0), (6.449, 0.52, -0.5), (6.555, 0.12, 0.7)],
     arches: &[1.6, 5.5, 9.5, 13.4],
     surf: &[(4., 5., 2), (9.5, 11.5, 1)],
+    shortcut: Some((729., Route::Dash, Entry::Gust, "rod")),
+    boxes: &[(162., Lineup::Left), (328., Lineup::Right), (559., Lineup::Sweep), (838., Lineup::Left), (978., Lineup::Split), (1158., Lineup::Right)],
+    pads: &[(162., 0.46), (328., -0.49), (472., 0.), (838., 0.51), (978., 0.), (1314., -0.44)],
     ..BASE
 };
 
 fn thunder(x: &mut Ctx) {
+    conduit(x, 2.25, 7, [0x88C4FF, 0xFFC744]);
     x.arches("arch", 1.);
     x.street("rod", (0., 14.), 46., Some(([0.55, 0.75, 1.], 2_600_000.)));
     heavens(x, ["cloud1", "cloud1"]);

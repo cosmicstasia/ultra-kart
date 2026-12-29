@@ -31,7 +31,7 @@ pub struct Input {
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Events {
     pub hop: bool,
-    /// A trailed item took a hit.
+    /// A trailed item or sound wave intercepted a hit.
     pub block: bool,
     pub boost: bool,
     pub tier_up: bool,
@@ -61,6 +61,7 @@ pub struct Events {
     pub spill: u8,
     /// The tow behind another kart paid out.
     pub draft: bool,
+    pub surge: bool,
 }
 
 #[derive(Component, Clone)]
@@ -79,6 +80,9 @@ pub struct Kart {
     pub speed: f32,
     pub vy: f32,
     pub grounded: bool,
+    /// Magnetic suspension, from ordinary tires to fully deployed coils.
+    pub hover: f32,
+    link_cooldown: f32,
     pub air: f32,
     pub s: f32,
     pub lat: f32,
@@ -154,6 +158,8 @@ pub struct Kart {
     pub gloat_t: f32,
     /// Something is coming, and is this many metres off.
     pub menace: Option<f32>,
+    /// Real seconds left to intercept a locked Crown Comet.
+    pub lock_on: Option<f32>,
 }
 
 /// Charge needed for each spark colour, and the boost each one is worth.
@@ -163,8 +169,7 @@ pub const MAX_CHAIN: u8 = 5;
 
 impl Kart {
     pub fn new(racer: usize, build: Build, track: &Track, slot: usize) -> Self {
-        let back = 7. + slot as f32 * 4.2;
-        let lat = if slot % 2 == 0 { -3.2 } else { 3.2 };
+        let (back, lat) = grid_slot(slot);
         let s = track.len - back;
         let pos = track.point(s, lat);
         let yaw = yaw_of(track.frame(s).tan);
@@ -181,6 +186,8 @@ impl Kart {
             speed: 0.,
             vy: 0.,
             grounded: true,
+            hover: 0.,
+            link_cooldown: 0.,
             air: 0.,
             s,
             lat,
@@ -232,6 +239,7 @@ impl Kart {
             rush: 1.,
             gloat_t: 9.,
             menace: None,
+            lock_on: None,
         }
     }
 
@@ -251,6 +259,14 @@ impl Kart {
         self.boost_t = self.boost_t.max(t);
         self.ev.boost = true;
     }
+    pub fn touch_pads(&mut self, t: &Track) {
+        if self.grounded && self.boost_t < 0.8 && t.pads.iter().any(|&(s, d)| {
+            (0. ..5.).contains(&t.delta(s, self.s)) && (self.lat - d).abs() < 2.4
+        }) {
+            self.boost(1.1);
+        }
+    }
+
     pub fn boosting(&self) -> bool {
         self.boost_t > 0. || self.over_t > 0.
     }
@@ -396,6 +412,7 @@ impl Kart {
         let st = self.stats;
         let mut inp = self.input;
         for t in [
+            &mut self.link_cooldown,
             &mut self.boost_t,
             &mut self.spin_t,
             &mut self.shield_t,
@@ -419,6 +436,7 @@ impl Kart {
         }
 
         if self.respawn_t > 0. {
+            self.hover = 0.;
             self.respawn_t -= dt;
             let f = track.frame(self.s);
             self.lat = 0.;
@@ -555,7 +573,7 @@ impl Kart {
                 let angle = (self.slip * self.drift_dir / 0.4).clamp(0., 1.);
                 let hold = 0.38 + 0.75 * angle + 0.3 * inward.max(0.);
                 let gain = if self.offroad { 0. } else { hold * if self.apex { 1.45 } else { 1. } };
-                self.drift_charge += dt * gain * mix(1., st.handling, 0.6);
+                self.drift_charge += dt * gain * mix(1., st.handling, 0.6) * (1. + 0.18 * self.hover);
                 self.ev.tier_up |= self.tier() > before;
             }
         }
@@ -602,6 +620,7 @@ impl Kart {
         let was = self.s;
         self.progress += track.delta(self.s, s);
         (self.s, self.lat) = (s, d);
+        self.hover = track.hover(s);
         let f = track.frame(s);
         let limit = f.hw + track.shoulder - RADIUS;
         if self.glide {
@@ -623,7 +642,8 @@ impl Kart {
                 }
             }
         }
-        if f.rail && !track.gap[track.at(s)] && self.lat.abs() > limit && self.pos.y > f.pos.y - 3. {
+        let deck = f.deck(self.lat);
+        if f.rail && !track.gap[track.at(s)] && self.lat.abs() > limit && self.pos.y > deck - 3. {
             let side = self.lat.signum();
             self.pos -= f.right * (self.lat - side * limit);
             self.lat = side * limit;
@@ -651,8 +671,8 @@ impl Kart {
             }
         }
         // The wall down the middle of a split road
-        if let Some(half) = track.wall(self.s).filter(|_| self.ghost_t <= 0.) {
-            let off = self.lat - WALL_AT;
+        if let Some((at, half)) = track.divider(self.s).filter(|_| self.ghost_t <= 0.) {
+            let off = self.lat - at;
             let room = half + RADIUS;
             if off.abs() < room {
                 let side = if off < 0. { -1. } else { 1. };
@@ -678,7 +698,7 @@ impl Kart {
         // Road blocks shove karts aside
         for &(bs, bd) in &track.blocks {
             let x = track.delta(bs, self.s);
-            if x.abs() > 4. || self.ghost_t > 0. || self.pos.y > f.pos.y + 3.5 {
+            if x.abs() > 4. || self.ghost_t > 0. || self.pos.y > deck + 3.5 {
                 continue;
             }
             let c = track.point(bs, bd);
@@ -702,7 +722,7 @@ impl Kart {
         // --- Vertical ---
         let ground = track.ground(self.s, self.lat).filter(|g| self.pos.y > g - 2.);
         match ground {
-            Some(g) if self.grounded && self.pos.y - g < 0.3 => {
+            Some(g) if self.grounded && self.pos.y - g < 0.3 + self.hover * 0.65 => {
                 let climb = (g - self.pos.y) / dt;
                 self.vy = damp(self.vy, climb.clamp(-14., 14.), 30., dt);
                 self.pos.y = g;
@@ -757,7 +777,7 @@ impl Kart {
                 }
             }
         }
-        if self.pos.y < f.pos.y - 9. {
+        if self.pos.y < deck - 9. {
             // Set down on the far side of whatever was missed
             let mut skipped = 0.;
             if let Some(e) = track.past_gap(self.s) {
@@ -782,7 +802,10 @@ impl Kart {
 /// Push overlapping karts apart, heavier ones moving less.
 pub fn collide(a: &mut Kart, b: &mut Kart) {
     let d = b.pos - a.pos;
-    if d.y.abs() > 1.6 || a.respawn_t > 0. || b.respawn_t > 0. || a.ghost_t > 0. || b.ghost_t > 0. {
+    // On a bank, two neighbours can be nearly two metres apart vertically.
+    // Keep the normal height limit between decks and against airborne karts.
+    let height = if a.hover > 0.8 && b.hover > 0.8 && a.grounded && b.grounded { 2.25 } else { 1.6 };
+    if d.y.abs() > height || a.respawn_t > 0. || b.respawn_t > 0. || a.ghost_t > 0. || b.ghost_t > 0. {
         return;
     }
     let d = d.with_y(0.);
@@ -802,6 +825,21 @@ pub fn collide(a: &mut Kart, b: &mut Kart) {
         a.hit();
     }
     let rel = (heading(a.travel) * a.speed - heading(b.travel) * b.speed + a.knock - b.knock).dot(n);
+    // Flux Link rewards a glancing pass, never a ram. Both coils have
+    // to recharge before either driver can start another link.
+    let ready = |k: &Kart| k.hover > 0.8 && k.link_cooldown <= 0. && k.grounded
+        && k.speed > 14. && k.over_t <= 0. && k.spin_t <= 0. && k.squash_t <= 0.
+        && !k.offroad && heading(k.travel).dot(n).abs() < 0.68;
+    if rel > 0. && ready(a) && ready(b) && heading(a.travel).dot(heading(b.travel)) > 0.6 {
+        a.knock -= n * 1.5;
+        b.knock += n * 1.5;
+        for k in [a, b] {
+            k.boost(0.65);
+            k.link_cooldown = 1.5;
+            k.ev.surge = true;
+        }
+        return;
+    }
     if rel > 0. {
         let k = (rel * 0.7 + 1.5).min(11.);
         a.knock -= n * k * share * 1.4;
@@ -816,10 +854,70 @@ mod tests {
     use super::*;
     use crate::{ai, track::{Does, TRACKS}};
 
+    #[test]
+    fn hover_rail_catches_a_kart_on_the_low_side() {
+        let t = Track::new(23);
+        let s = 275.;
+        let f = t.frame(s);
+        assert!(f.rail && f.bank < -0.9);
+        let mut k = Kart::new(0, RACERS[0].build, &t, 0);
+        k.s = s;
+        k.lat = f.hw - RADIUS + 0.1;
+        k.pos = t.point(s, k.lat);
+        k.yaw = yaw_of(f.right);
+        k.travel = k.yaw;
+        k.speed = 25.;
+        k.step(&t, 1. / 120.);
+        assert!(k.grounded && k.ev.bump > 0. && k.lat <= t.frame(k.s).hw - RADIUS + 0.01);
+    }
+
+    #[test]
+    fn flux_link_needs_a_side_pass_and_charged_coils() {
+        let t = Track::new(2);
+        let mut a = Kart::new(0, RACERS[0].build, &t, 0);
+        a.pos = Vec3::ZERO;
+        a.speed = 27.;
+        a.travel = -0.15;
+        a.hover = 1.;
+        let mut b = a.clone();
+        b.travel = 0.;
+        b.pos = Vec3::new(1.8, -1.72, 0.);
+        let mut rear = b.clone();
+        rear.pos = Vec3::NEG_Z * 1.8;
+        rear.speed = 19.;
+        collide(&mut a.clone(), &mut rear);
+        assert!(!rear.ev.surge);
+        for i in 0..3 {
+            let mut other = b.clone();
+            match i {
+                0 => other.hover = 0.,
+                1 => other.grounded = false,
+                _ => other.travel = std::f32::consts::PI,
+            }
+            collide(&mut a.clone(), &mut other);
+            assert!(!other.ev.surge);
+        }
+        let fresh = b.clone();
+        collide(&mut a, &mut b);
+        assert!(a.ev.surge && b.ev.surge && a.boosting() && b.boosting());
+        let mut next = fresh;
+        a.knock = Vec3::ZERO;
+        collide(&mut a, &mut next);
+        assert!(!next.ev.surge);
+    }
+
     /// A lone AI kart must lap every track quickly and without getting stuck.
     #[test]
     fn ai_laps_every_track() {
-        std::thread::scope(|s| (0..TRACKS.len()).for_each(|i| drop(s.spawn(move || laps(i, 0., 1., 0.8)))));
+        let times = std::thread::scope(|s| {
+            let runs: Vec<_> = (0..TRACKS.len()).map(|i| s.spawn(move || laps(i, 0., 1., 0.8))).collect();
+            runs.into_iter().map(|j| j.join().unwrap()).collect::<Vec<_>>()
+        });
+        for cup in crate::tracks::CUPS {
+            let mut medians = cup.tracks.map(|i| times[i]);
+            medians.sort_by(f32::total_cmp);
+            assert!(medians[3] < medians[0] * 1.13, "{} uneven lap times {medians:?}", cup.name);
+        }
     }
     /// With the tide in, they must also find the dry way round.
     #[test]
@@ -837,13 +935,14 @@ mod tests {
     fn ai_laps_in_every_class() {
         std::thread::scope(|s| {
             for i in 0..TRACKS.len() {
-                for (rush, level) in [(0.8, 0.2), (1.22, 1.)] {
+                for (rush, level) in [(0.8, 0.2), (0.9, 0.5), (1.22, 1.)] {
                     s.spawn(move || laps(i, 0., rush, level));
                 }
             }
         });
     }
-    fn laps(i: usize, sea: f32, rush: f32, level: f32) {
+    fn laps(i: usize, sea: f32, rush: f32, level: f32) -> f32 {
+        let mut times = Vec::new();
         {
             let t = Track::new(i);
             let tide = if sea > 0. { t.sea(sea, 3.) } else { -99. };
@@ -866,17 +965,23 @@ mod tests {
                     k.input.drift_pressed = false;
                     k.step(&t, rush / 120.);
                     falls += k.ev.fell as i32;
+                    k.touch_pads(&t);
                     bumps += (k.ev.bump > 9.) as i32;
                     drifts += (was == 0. && k.drift_dir != 0.) as i32;
                     tiers += k.ev.tier_up as i32;
                     time += 1. / 60.;
                     assert!(time < 160. / rush, "{} {} stuck at s={} lat={}", t.def().name, racer, k.s, k.lat);
                 }
+                times.push(time * 0.5);
                 println!("{:14} racer {racer} lap {:.1}s falls {falls} bumps {bumps} drifts {drifts} tiers {tiers} tide {sea} wet {:.1}s", t.def().name, time / 2., soaked as f32 / 60.);
                 assert!(soaked < 90, "{racer} spent {soaked} ticks in deep water");
                 assert!(falls <= 1 && (tiers > 0 || level < 0.5) && bumps < 9, "{} {racer}: {falls} falls, {tiers} tiers, {bumps} bumps", t.def().name);
             }
         }
+        times.sort_by(f32::total_cmp);
+        let median = (times[(times.len() - 1) / 2] + times[times.len() / 2]) / 2.;
+        println!("median {i} {median:.2}");
+        median
     }
 
     #[test]
@@ -1042,7 +1147,8 @@ mod tests {
         for i in 0..TRACKS.len() {
             let t = Track::new(i);
             for z in &t.zones {
-                let (s, lat) = (z.from + t.delta(z.from, z.to) / 2., (z.lat.0 + z.lat.1) / 2.);
+                let s = z.from + t.delta(z.from, z.to) / 2.;
+                let lat = (z.lat.0 + z.lat.1) * t.frame(s).hw / 2.;
                 // Wind comes in gusts, so look over a while
                 let felt = (0..600).map(|c| t.zone(s, lat, c as f32 / 20.)).fold((0f32, 0f32, 1f32), |a, b| (a.0.max(b.0.abs()), a.1.max(b.1.abs()), a.2.min(b.2)));
                 let ok = match z.does {

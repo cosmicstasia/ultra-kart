@@ -1,8 +1,8 @@
 //! Development harness: plays the game with no window and saves screenshots.
 //!
 //! `ultra-kart --shots OUT_DIR --at 0.5,6,12 [--menu] [--track N] [--racer N] [--build 0,0,0,0,0,0,0,0,0,0,0,0]
-//! [--quality N] [--class N] [--res N] [--laps N] [--labels N] [--give ITEM] [--keys TIME:KEY,...] [--moments NAME,...]
-//! [--players N] [--side] [--assist] [--short] [--live] [--watch] [--clean] [--zoom N]`
+//! [--quality N] [--class N] [--res N] [--laps N] [--labels N] [--give ITEM] [--rival-give ITEM] [--keys TIME:KEY,...] [--moments NAME,...]
+//! [--inputs TIME:PLAYER:BUTTON,...] [--players N] [--side] [--assist] [--short] [--live] [--watch] [--hz 20..60] [--clean] [--zoom N]`
 use crate::{kart::TIERS, race::*, racers::*, track::TRACKS};
 use bevy::{
     app::ScheduleRunnerPlugin,
@@ -25,8 +25,10 @@ pub struct Plan {
     at: Vec<f32>,
     menu: bool,
     give: Option<usize>,
+    rival_give: Option<usize>,
     /// Also capture the first frame of each named moment.
     moments: Vec<String>,
+    hz: u32,
     frame: u32,
     warm: u32,
     tail: u32,
@@ -82,8 +84,10 @@ impl Plan {
             dir,
             at,
             menu: a.iter().any(|x| x == "--menu"),
+            rival_give: get("--rival-give").and_then(|v| v.parse().ok()),
             give: get("--give").and_then(|v| v.parse().ok()),
             moments: get("--moments").map(|m| m.split(',').map(String::from).collect()).unwrap_or_default(),
+            hz: num("--hz", 60).clamp(20, 60) as u32,
             frame: 0,
             warm: 90,
             tail: 0,
@@ -112,7 +116,11 @@ impl Plan {
                                 "R" => KeyCode::KeyR,
                                 "C" => KeyCode::KeyC,
                                 "Space" => KeyCode::Space,
+                                "W" => KeyCode::KeyW,
+                                "A" => KeyCode::KeyA,
+                                "S" => KeyCode::KeyS,
                                 "D" => KeyCode::KeyD,
+                                "E" => KeyCode::KeyE,
                                 "Back" => KeyCode::Backspace,
                                 _ => KeyCode::Enter,
                             };
@@ -126,6 +134,37 @@ impl Plan {
 }
 
 pub fn headless(app: &mut App, plan: &Plan) {
+    // Menu tests can supply independent presses for seats without physical
+    // gamepads. A shared menu action still comes from the keyboard script.
+    let mut args = std::env::args();
+    if let Some(inputs) = args.find(|s| s == "--inputs").and_then(|_| args.next()) {
+        let mut events = inputs.split(',').map(|e| {
+            let mut fields = e.split(':');
+            let t = fields.next().unwrap().parse::<f32>().expect("button time");
+            let p = fields.next().unwrap().parse::<usize>().expect("player number");
+            assert!((1..=plan.settings.humans).contains(&p));
+            (t, p - 1, fields.next().expect("button name").to_string())
+        }).collect::<Vec<_>>();
+        events.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let script = move |plan: Res<Plan>, mut ctl: ResMut<crate::pad::Controls>| {
+            if plan.frame <= 4 { return; }
+            let t = (plan.frame - 4) as f32 / plan.hz as f32;
+            while events.last().is_some_and(|e| e.0 <= t) {
+                let (_, player, key) = events.pop().unwrap();
+                let m = &mut ctl.each[player];
+                match key.as_str() {
+                    "Ready" => m.ok = true,
+                    "Back" => m.back = true,
+                    "Up" => m.menu.y = -1,
+                    "Down" => m.menu.y = 1,
+                    "Left" => m.menu.x = -1,
+                    "Right" => m.menu.x = 1,
+                    _ => panic!("unknown menu button {key}"),
+                }
+            }
+        };
+        app.add_systems(Update, script.after(crate::pad::read).before(crate::ui::menu).run_if(in_state(Screen::Menu)));
+    }
     app.add_plugins(
         DefaultPlugins
             .set(crate::audio::log())
@@ -134,7 +173,7 @@ pub fn headless(app: &mut App, plan: &Plan) {
     )
     .add_plugins(ScheduleRunnerPlugin::run_loop(Duration::ZERO))
     .add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin)
-    .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1. / 60.)));
+    .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1. / plan.hz as f64)));
     let mut img = Image::new_target_texture(1280 * plan.zoom, 800 * plan.zoom, TextureFormat::Rgba8UnormSrgb, None);
     img.texture_descriptor.usage |= TextureUsages::COPY_SRC;
     let h = app.world_mut().resource_mut::<Assets<Image>>().add(img);
@@ -196,7 +235,7 @@ pub fn drive(
         cup.score(&order.into_iter().map(|o| o.1).collect::<Vec<_>>());
         next.set(Screen::Podium);
     }
-    let t = (p.frame - 4) as f32 / 60.;
+    let t = (p.frame - 4) as f32 / p.hz as f32;
     input.release_all();
     while p.keys.first().is_some_and(|k| k.0 <= t) {
         let k = p.keys.remove(0).1;
@@ -207,11 +246,13 @@ pub fn drive(
         *meter = Some(*screen.get());
         info!("shot screen {:?} at {t:.2} with {} karts", screen.get(), karts.iter().count());
     }
-    if let Some(g) = p.give {
+    if p.frame % (3 * p.hz) == 0 {
         for (mut k, me) in &mut karts {
-            if me && k.item.is_none() && p.frame % 180 == 0 {
-                k.item = Some(crate::items::Item::ALL[g % crate::items::Item::ALL.len()]);
-                k.item_n = if g == 1 { 3 } else { 1 };
+            let grant = if me { p.give } else if k.rank == FIELD { p.rival_give } else { None };
+            if let Some(g) = grant.filter(|_| k.item.is_none()) {
+                let item = crate::items::Item::ALL[g % crate::items::Item::ALL.len()];
+                k.item = Some(item);
+                k.item_n = item.uses();
             }
         }
     }
@@ -235,6 +276,10 @@ pub fn drive(
             "trail" => k.trail && k.throw_t > 0.5,
             "block" => k.ev.block,
             "glide" => k.glide && k.air > 1.5,
+            "hover" => k.hover > 0.99,
+            "surge" => k.ev.surge,
+            "cut" => track.as_ref().and_then(|t| t.cut).is_some_and(|c| (36. ..41.).contains(&(c.s - k.s))),
+            "lock" => k.lock_on.is_some_and(|left| left < 0.72),
             "wade" => k.wade > 0.18 && k.grounded,
             "float" => k.wade > 0.9,
             "shield" => k.shield_t > 0. && k.shield_t < 8.,

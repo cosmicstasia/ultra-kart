@@ -28,7 +28,7 @@ pub struct Racer {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Build(pub [u8; 12]);
 pub const BODY: usize = 0;
-pub const TYRES: usize = 1;
+pub const TIRES: usize = 1;
 pub const WING: usize = 2;
 pub const GLIDER: usize = 3;
 pub const TOPPER: usize = 4;
@@ -71,14 +71,14 @@ pub static BODIES: [Part; 16] = [
     part("Tractor", "body.tractor", "Goes anywhere, and in no hurry about it", st(-0.012, 0.02, -0.01, 0.25, 0.10)),
 ];
 pub static WHEEL_SETS: [Part; 12] = [
-    part("Street", "wheel.street", "Dependable grip on tarmac", st(0., 0., 0., 0., 0.)),
+    part("Street", "wheel.street", "Dependable grip on asphalt", st(0., 0., 0., 0., 0.)),
     part("Mudder", "wheel.mudder", "Chunky tread that shrugs off sand and snow", st(-0.012, 0.04, -0.01, 0.1, 0.16)),
     part("Turbine", "wheel.turbine", "Slippery rims for more top speed", st(0.012, -0.05, -0.01, 0., -0.03)),
     part("Halo", "wheel.halo", "Feather-light, and quick to turn", st(-0.006, 0.03, 0.03, -0.12, -0.02)),
     part("Whitewall", "wheel.whitewall", "For cruising the boulevard, briskly", st(0.004, 0., -0.004, 0.06, 0.)),
     part("Wire", "wheel.wire", "Laced spokes that weigh next to nothing", st(0.003, 0.02, 0.008, -0.10, -0.01)),
     part("Cog", "wheel.cog", "Machined from one very large gear", st(0.006, -0.03, 0., 0.12, 0.02)),
-    part("Doughnut", "wheel.donut", "Please do not eat the tyres", st(-0.008, 0.05, 0.004, 0.02, 0.03)),
+    part("Doughnut", "wheel.donut", "Please do not eat the tires", st(-0.008, 0.05, 0.004, 0.02, 0.03)),
     part("Slick", "wheel.slick", "No tread, no grip off the road, no regrets", st(0.008, 0.02, 0.012, 0., -0.08)),
     part("Disc", "wheel.disc", "Digitally remastered", st(0.008, -0.01, 0., -0.06, -0.03)),
     part("Daisy", "wheel.daisy", "Flower power", st(-0.004, 0.03, 0.01, -0.04, 0.02)),
@@ -108,7 +108,7 @@ pub const GLIDERS: [(&str, &str, &str); 5] = [
 ];
 /// What waves about on top of the aerial.
 pub const TOPPERS: [(&str, &str); 12] = [
-    ("None", ""), ("Chequered Flag", "top.flag"), ("Pennant", "top.pennant"), ("Tennis Ball", "top.ball"), ("Star", "top.star"), ("Heart", "top.heart"),
+    ("None", ""), ("Checkered Flag", "top.flag"), ("Pennant", "top.pennant"), ("Tennis Ball", "top.ball"), ("Star", "top.star"), ("Heart", "top.heart"),
     ("Bolt", "top.bolt"), ("Crown", "top.crown"), ("Duck", "top.duck"), ("Gear", "top.gear"), ("Cherry", "top.cherry"), ("Ghost", "top.ghost"),
 ];
 /// Saved builds and `RACERS` refer to these by place, so add new ones at the end.
@@ -122,13 +122,13 @@ pub const COLOURS: [(&str, u32); 36] = [
 ];
 pub const FINISHES: [&str; 12] = ["Gloss", "Metallic", "Matte", "Chrome", "Pearl", "Glitter", "Satin", "Candy", "Carbon", "Brushed", "Chameleon", "Neon"];
 pub const PATTERNS: [&str; 18] = [
-    "Plain", "Stripes", "Flames", "Chequers", "Two-tone", "Lightning", "Polka dots", "Fade", "Camo", "Tiger", "Honeycomb", "Circuit board",
+    "Plain", "Stripes", "Flames", "Checkers", "Two-tone", "Lightning", "Polka dots", "Fade", "Camo", "Tiger", "Honeycomb", "Circuit board",
     "Stars", "Hearts", "Waves", "Halftone", "Pixels", "Scales",
 ];
 const N: u8 = COLOURS.len() as u8;
 pub const SLOTS: [(&str, u8); 12] = [
-    ("BODY", BODIES.len() as u8), ("TYRES", WHEEL_SETS.len() as u8), ("WING", WINGS.len() as u8), ("GLIDER", GLIDERS.len() as u8),
-    ("AERIAL", TOPPERS.len() as u8), ("NUMBER", 100), ("UNDERGLOW", N + 1), ("PAINT", N), ("TRIM", N), ("RIMS", N + 1),
+    ("BODY", BODIES.len() as u8), ("TIRES", WHEEL_SETS.len() as u8), ("WING", WINGS.len() as u8), ("GLIDER", GLIDERS.len() as u8),
+    ("ANTENNA", TOPPERS.len() as u8), ("NUMBER", 100), ("UNDERGLOW", N + 1), ("PAINT", N), ("TRIM", N), ("RIMS", N + 1),
     ("FINISH", FINISHES.len() as u8), ("PATTERN", PATTERNS.len() as u8),
 ];
 
@@ -137,7 +137,7 @@ impl Build {
         &BODIES[self.0[BODY] as usize]
     }
     pub fn wheels(&self) -> &'static Part {
-        &WHEEL_SETS[self.0[TYRES] as usize]
+        &WHEEL_SETS[self.0[TIRES] as usize]
     }
     pub fn wing(&self) -> &'static Part {
         &WINGS[self.0[WING] as usize]
@@ -176,14 +176,14 @@ impl Build {
         let v = self.0[slot] as usize;
         let (name, about) = match slot {
             BODY => (self.body().name, self.body().blurb),
-            TYRES => (self.wheels().name, self.wheels().blurb),
+            TIRES => (self.wheels().name, self.wheels().blurb),
             WING => (self.wing().name, self.wing().blurb),
             GLIDER => (GLIDERS[v].0, GLIDERS[v].2),
-            TOPPER => (TOPPERS[v].0, "For the end of your aerial"),
+            TOPPER => (TOPPERS[v].0, "For the end of your antenna"),
             NUMBER if v > 0 => return (v.to_string(), "Hold left or right to run through them"),
             NUMBER => ("None", "Pick a race number for the bodywork"),
             FINISH => (FINISHES[v], "How the paint and trim catch the light"),
-            PATTERN => (PATTERNS[v], "Drawn over the paint in the trim colour"),
+            PATTERN => (PATTERNS[v], "Drawn over the paint in the trim color"),
             _ => match self.swatch(slot) {
                 Some(c) => (COLOURS[c].0, ""),
                 None if slot == RIMS => ("Chrome", ""),
@@ -202,7 +202,7 @@ impl Build {
         let v: Vec<u8> = s.split(',').map_while(|x| x.trim().parse().ok()).collect();
         let v = match v[..] {
             // Saves from before version 0.4 had fewer slots, and no way to go without a wing
-            [body, tyres, wing, paint, trim, finish, pattern] => [body, tyres, wing.saturating_add(1), 0, 0, 0, 0, paint, trim, 0, finish, pattern],
+            [body, tires, wing, paint, trim, finish, pattern] => [body, tires, wing.saturating_add(1), 0, 0, 0, 0, paint, trim, 0, finish, pattern],
             _ => v.try_into().ok()?,
         };
         v.iter().zip(SLOTS).all(|(a, s)| *a < s.1).then_some(Self(v))
@@ -253,9 +253,9 @@ pub const CREDITS: [(&str, &str, &str); 10] = [
     ("Konqi", "KDE", "Stefan Spatz and Tyson Tan, CC BY-SA 4.0"),
     ("Zero", "Zig", "Zig Software Foundation, CC BY 4.0"),
     ("Godette", "Godot", "Godot Engine contributors, CC BY 4.0"),
-    ("Gnu", "GNU", "Etienne Suvasa and Aurelio Heckert, free licences"),
+    ("Gnu", "GNU", "Etienne Suvasa and Aurelio Heckert, free licenses"),
     ("Wilber", "GIMP", "Tuomas Kuosmanen and the GIMP team, CC BY-SA 4.0"),
-    ("Duke", "Java", "Joe Palrang, New BSD licence"),
+    ("Duke", "Java", "Joe Palrang, New BSD license"),
     ("Suzanne", "Blender", "Willem-Paul van Overbruggen, GPL"),
 ];
 

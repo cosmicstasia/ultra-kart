@@ -19,12 +19,14 @@ pub enum Item {
     Swarm,
     Twister,
     Coins,
+    Comet,
+    Bass,
 }
 use Item::*;
 
 impl Item {
-    pub const ALL: [Item; 15] =
-        [Turbo, TripleTurbo, Disc, Seeker, Goo, Shield, Pulse, Overdrive, Blades, Hook, Decoy, Phantom, Swarm, Twister, Coins];
+    pub const ALL: [Item; 17] =
+        [Turbo, TripleTurbo, Disc, Seeker, Goo, Shield, Pulse, Overdrive, Blades, Hook, Decoy, Phantom, Swarm, Twister, Coins, Comet, Bass];
     pub fn name(self) -> &'static str {
         match self {
             Turbo => "Turbo Cell",
@@ -42,6 +44,8 @@ impl Item {
             Swarm => "Firefly Swarm",
             Twister => "Pocket Twister",
             Coins => "Coin Stash",
+            Comet => "Crown Comet",
+            Bass => "Bass Blast",
         }
     }
     /// Can be held behind the kart to block what comes from there.
@@ -65,11 +69,12 @@ impl Item {
 /// Leaders get defence, backmarkers get speed.
 pub fn roll(rank: usize, field: usize, r: f32) -> Item {
     let t = (rank.max(1) - 1) as f32 / (field.max(2) - 1) as f32;
-    let front = [14., 0., 18., 3., 22., 18., 0., 0., 9., 0., 16., 0., 0., 0., 12.];
-    let mid = [14., 12., 13., 15., 6., 8., 4., 1., 9., 9., 5., 5., 5., 7., 5.];
-    let back = [5., 24., 1., 9., 0., 2., 12., 16., 3., 8., 0., 9., 12., 7., 0.];
-    let w: [f32; 15] =
+    let front = [14., 0., 18., 3., 22., 18., 0., 0., 9., 0., 16., 0., 0., 0., 12., 0., 12.];
+    let mid = [14., 12., 13., 15., 6., 8., 4., 1., 9., 9., 5., 5., 5., 7., 5., 3., 7.];
+    let back = [5., 24., 1., 9., 0., 2., 12., 16., 3., 8., 0., 9., 12., 7., 0., 10., 3.];
+    let mut w: [f32; Item::ALL.len()] =
         std::array::from_fn(|i| if t < 0.5 { mix(front[i], mid[i], t * 2.) } else { mix(mid[i], back[i], t * 2. - 1.) });
+    if rank <= field / 2 || rank == 1 { w[Comet as usize] = 0.; }
     let mut x = r * w.iter().sum::<f32>();
     for (i, w) in w.iter().enumerate() {
         x -= w;
@@ -162,20 +167,16 @@ pub fn setup_art(mut c: Commands, mut me: ResMut<Assets<Mesh>>, mut ma: ResMut<A
 }
 
 pub fn spawn_boxes(c: &mut Commands, art: &ItemArt, kit: &Kit, t: &Track) {
-    for &s in &t.boxes {
-        let hw = t.frame(s).hw;
-        for k in 0..5 {
-            let d = (k as f32 - 2.) * (hw * 0.38);
-            c.spawn((
-                WorldPart,
-                ItemBox { s, d, off: 0. },
-                art.get("box"),
-                MeshMaterial3d(kit.solid.clone()),
-                Transform::from_translation(t.point(s, d) + Vec3::Y * (1.25 + t.cruise(s))),
-                NotShadowCaster,
-                children![(art.get("box.shell"), MeshMaterial3d(art.glass.clone()), NotShadowCaster)],
-            ));
-        }
+    for &(s, d) in &t.boxes {
+        c.spawn((
+            WorldPart,
+            ItemBox { s, d, off: 0. },
+            art.get("box"),
+            MeshMaterial3d(kit.solid.clone()),
+            Transform::from_translation(t.point(s, d) + Vec3::Y * (1.25 + t.cruise(s))),
+            NotShadowCaster,
+            children![(art.get("box.shell"), MeshMaterial3d(art.glass.clone()), NotShadowCaster)],
+        ));
     }
 }
 
@@ -346,10 +347,13 @@ pub fn fire(
     mut race: ResMut<Race>,
     mut fx: ResMut<Particles>,
     mut sfx: ResMut<SfxQueue>,
+    comets: Query<&Hunter>,
     mut karts: Query<(&mut Kart, Has<Player>)>,
 ) {
     let dt = time.delta_secs();
     let field = karts.iter().count();
+    race.comet_cooldown = (race.comet_cooldown - dt).max(0.);
+    let mut airborne = !comets.is_empty();
     // slot, rank, place on the road
     let order: Vec<(usize, usize, f32)> = karts.iter().map(|(k, _)| (k.slot, k.rank, k.progress)).collect();
     let ahead = |rank: usize, by: usize| order.iter().find(|o| o.1 + by == rank).copied();
@@ -360,7 +364,14 @@ pub fn fire(
         if k.roulette > 0. {
             k.roulette -= dt;
             if k.roulette <= 0. {
-                let it = roll(k.rank, field, race.rng.f());
+                let mut it = roll(k.rank, field, race.rng.f());
+                if it == Comet {
+                    if race.comet_cooldown > 0. || airborne {
+                        it = TripleTurbo;
+                    } else {
+                        race.comet_cooldown = 18.;
+                    }
+                }
                 if k.item.is_none() {
                     k.item = Some(it);
                     k.item_n = it.uses();
@@ -414,6 +425,9 @@ pub fn fire(
         if it == Hook && prey.is_none() {
             continue;
         }
+        if it == Comet && (airborne || k.rank == 1 || k.finish.is_some()) {
+            continue;
+        }
         k.take_item();
         let vol = ears.volume(k.pos);
         let f = heading(k.yaw);
@@ -421,6 +435,22 @@ pub fn fire(
         k.throw_t = 0.;
         let shot = |kind, target, s, d, vel, life| Shot { kind, owner: slot, target, s, d, vel, life, age: 0. };
         match it {
+            Comet => {
+                airborne = true;
+                c.spawn((
+                    RacePart, Hunter { owner: slot, progress: k.progress, lock: None },
+                    art.get("comet"), MeshMaterial3d(kit.solid.clone()),
+                    Transform::from_translation(k.pos + Vec3::Y * 1.8),
+                ));
+                sfx.play(Sfx::Shoot, vol);
+                fx.burst(k.pos + Vec3::Y * 1.7, 18, ION, 6., 0.2, 0.32);
+            }
+            Bass => {
+                c.spawn((RacePart, Wave { owner: slot, age: 0., hit: [false; FIELD] },
+                    art.get("bass"), MeshMaterial3d(kit.solid.clone()), Transform::from_translation(k.pos)));
+                sfx.play(Sfx::Bass, vol);
+                fx.burst(k.pos + Vec3::Y * 1.4, 16, ION, 6., 0.13, 0.24);
+            }
             Turbo | TripleTurbo => {
                 k.boost(1.3);
                 k.throw_t = 9.;
@@ -681,13 +711,13 @@ pub fn shots(
                 }
             }
             match t.ground(s.s, s.d) {
-                Some(g) => p.y = damp(p.y, g + 0.6, 14., dt),
+                Some(g) => p.y = damp(p.y, g + 0.6, 14., dt).max(g + 0.3),
                 None => match t.flight(s.s) {
                     Some(_) => p.y = damp(p.y, f.pos.y + t.cruise(s.s) + 0.6, 1.2, dt),
                     None => p.y -= 6. * dt,
                 },
             }
-            dead |= p.y < f.pos.y - 6. || t.blocks.iter().any(|b| t.point(b.0, b.1).with_y(p.y).distance_squared(p) < BLOCK_R * BLOCK_R);
+            dead |= p.y < f.deck(s.d) - 6. || t.blocks.iter().any(|b| t.point(b.0, b.1).with_y(p.y).distance_squared(p) < BLOCK_R * BLOCK_R);
         }
         tr.translation = p;
         // Tell players what is coming
@@ -894,19 +924,293 @@ pub fn shots(
     }
 }
 
+const ION: [f32; 3] = [0.12, 3.8, 3.2];
+const LOCK: f32 = 1.18;
+
+#[derive(Component)]
+pub struct Hunter {
+    owner: usize,
+    // Unwrapped distance, so a racer a lap down can still attack the leader.
+    progress: f32,
+    lock: Option<(usize, f32)>,
+}
+
+#[derive(Component)]
+pub struct Wave {
+    owner: usize,
+    age: f32,
+    hit: [bool; FIELD],
+}
+
+impl Wave {
+    fn radius(age: f32) -> f32 {
+        3. + 7. * smooth(0., 0.22, age)
+    }
+    fn contains(age: f32, center: Vec3, p: Vec3) -> bool {
+        let r = Self::radius(age);
+        center.distance_squared(p) <= r * r
+    }
+}
+
+/// Resolve interceptions before ordinary shots move or touch a kart.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub fn powers(
+    mut c: Commands,
+    time: Res<Time>,
+    t: Res<Track>,
+    mut race: ResMut<Race>,
+    mut fx: ResMut<Particles>,
+    mut sfx: ResMut<SfxQueue>,
+    mut waves: Query<(Entity, &mut Wave, &mut Transform), Without<Hunter>>,
+    mut hunters: Query<(Entity, &mut Hunter, &mut Transform)>,
+    loose: Query<(Entity, &Transform), (Or<(With<Shot>, With<Trap>)>, Without<Wave>, Without<Hunter>)>,
+    mut karts: Query<(&mut Kart, Has<Player>)>,
+) {
+    let dt = time.delta_secs().min(0.05);
+    let ears = Ears::new(karts.iter().filter(|k| k.1).map(|k| k.0.pos));
+    let mut fields = vec![];
+    for (mut k, _) in &mut karts {
+        k.lock_on = None;
+    }
+    for (e, mut wave, mut tr) in &mut waves {
+        wave.age += dt;
+        let Some((driver, _)) = karts.iter().find(|k| k.0.slot == wave.owner) else {
+            c.entity(e).despawn();
+            continue;
+        };
+        let center = driver.pos + Vec3::Y;
+        let face = heading(driver.yaw);
+        tr.translation = center + Vec3::Y * 1.45 + face.cross(Vec3::Y) * 1.3;
+        tr.rotation = Quat::from_rotation_y(driver.yaw + 1.95 + wave.age) * Quat::from_rotation_x(0.22 + wave.age);
+        tr.scale = Vec3::splat(0.92 * smooth(0.44, 0.28, wave.age).max(0.01));
+        if wave.age >= 0.44 {
+            c.entity(e).despawn();
+            continue;
+        }
+        if wave.age > 0.32 { continue; }
+        fields.push((center, wave.age, wave.owner));
+        // The outer rim travels with the driver, like the damage volume.
+        let radius = Wave::radius(wave.age);
+        for j in 0..64 {
+            let a = j as f32 * std::f32::consts::TAU / 64.;
+            let h = 0.28 * (a * 8. + wave.age * 34.).sin();
+            let p = center + Vec3::new(radius * a.cos(), h, radius * a.sin());
+            fx.trail(p, if j % 4 == 0 { [4., 1.5, 0.12] } else { ION }, 0.15, 0.065);
+        }
+        for (obj, at) in &loose {
+            if Wave::contains(wave.age, center, at.translation) {
+                fx.burst(at.translation, 12, ION, 8., 0.16, 0.42);
+                c.entity(obj).try_despawn();
+            }
+        }
+        for (mut k, _) in &mut karts {
+            if k.slot == wave.owner || wave.hit[k.slot] || !Wave::contains(wave.age, center, k.pos + Vec3::Y) { continue; }
+            wave.hit[k.slot] = true;
+            if k.hit() {
+                let away = (k.pos - center).with_y(0.).normalize_or_zero();
+                k.knock += away * 12.;
+                race.blows.push((wave.owner, k.slot, Bass));
+            }
+        }
+    }
+
+    for (e, mut hunter, mut tr) in &mut hunters {
+        let old = tr.translation;
+        let goal = karts.iter().find(|(k, _)| match hunter.lock {
+            Some((slot, _)) => k.slot == slot,
+            None => k.rank == 1,
+        });
+        let Some((goal, player)) = goal.filter(|(k, _)| k.finish.is_none() && k.slot != hunter.owner) else {
+            fx.burst(old, 18, ION, 6., 0.2, 0.35);
+            c.entity(e).despawn();
+            continue;
+        };
+        let gap = goal.progress - hunter.progress;
+        if hunter.lock.is_none() && gap <= 8. {
+            hunter.lock = Some((goal.slot, LOCK));
+            sfx.play(Sfx::Dive, if player { 0.8 } else { ears.volume(goal.pos) * 0.65 });
+        }
+        let mut impact = false;
+        if let Some((slot, left)) = hunter.lock {
+            let left = left - dt;
+            hunter.lock = Some((slot, left));
+            let u = 1. - left / LOCK;
+            let dive = smooth(0.68, 1., u);
+            let angle = u * std::f32::consts::TAU;
+            let f = t.frame(goal.s);
+            let orbit = f.right * angle.sin() * 2.7 + f.tan * (2. - 2.8 * angle.cos()) + Vec3::Y * 4.25;
+            let target = goal.pos + Vec3::Y * 0.65;
+            tr.translation = old.lerp(target + orbit * (1. - dive), smooth(0., 0.24, u));
+            let aim = target - tr.translation + f.tan * 0.6;
+            tr.look_to(aim, Vec3::Y);
+            tr.rotate_local_z(0.45 * angle.cos());
+            // A contracting, segmented targeting ring around the victim.
+            for i in 0..24 {
+                let a = angle + i as f32 * std::f32::consts::TAU / 24.;
+                let p = goal.pos + Vec3::Y * 0.28 + Vec3::new(a.cos(), 0., a.sin()) * (3.6 - 2.3 * u);
+                fx.trail(p, if left < 0.45 { [5., 0.36, 0.1] } else { [3., 0.6, 4.] }, 0.14, 0.055);
+            }
+            impact = left <= 0.;
+        } else {
+            let speed = (78. + gap * 0.6).min(320.);
+            hunter.progress += (speed * goal.rush * dt).min(gap);
+            let s = goal.s - (goal.progress - hunter.progress);
+            let f = t.frame(s);
+            tr.translation = t.point(s, f.line) + Vec3::Y * (t.cruise(s) + 3.2);
+            tr.look_to(f.tan, Vec3::Y);
+            tr.rotate_local_z(-f.curv * 11.);
+        }
+        let p = tr.translation;
+        for side in [-1., 1.] {
+            fx.trail(p + tr.rotation * Vec3::X * side * 0.96, ION, 0.17, 0.24);
+        }
+        fx.trail(p, [2.6, 0.5, 4.], 0.36, 0.3);
+        if let Some(&(_, _, owner)) = fields.iter().find(|&&(center, age, _)| Wave::contains(age, center, p)) {
+            if let Some((mut k, _)) = karts.iter_mut().find(|k| k.0.slot == owner) {
+                k.ev.block = true;
+            }
+            fx.burst(p, 44, ION, 11., 0.26, 0.55);
+            sfx.play(Sfx::Clink, ears.volume(p));
+            c.entity(e).despawn();
+        } else if impact {
+            fx.explode(p);
+            fx.burst(p, 48, [3.6, 0.5, 4.], 16., 0.2, 0.4);
+            sfx.play(Sfx::Boom, ears.volume(p));
+            for (mut k, _) in &mut karts {
+                if k.finish.is_none() && k.pos.distance_squared(p) < 5.5 * 5.5 && k.hit() {
+                    race.blows.push((hunter.owner, k.slot, Comet));
+                    if !k.glide {
+                        k.vy = 7.;
+                        k.grounded = false;
+                        k.pos.y += 0.2;
+                    }
+                }
+            }
+            c.entity(e).despawn();
+        } else if let Some((slot, left)) = hunter.lock {
+            if let Some((mut k, _)) = karts.iter_mut().find(|k| k.0.slot == slot) {
+                k.lock_on = Some(left);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    // Step the real item systems with stationary karts so the timing of a
+    // counter, a lead change and a projectile crossing the wave is repeatable.
+    fn duel() -> (World, Entity, Entity) {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut w = World::new();
+        w.init_resource::<Assets<Mesh>>();
+        w.init_resource::<Assets<StandardMaterial>>();
+        w.init_resource::<Assets<ModelMaterial>>();
+        w.init_resource::<Particles>();
+        w.init_resource::<SfxQueue>();
+        w.init_resource::<Time>();
+        w.resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f32(1. / 60.));
+        w.init_resource::<Race>();
+        w.resource_mut::<Race>().clock = 5.;
+        w.run_system_once(crate::materials::setup).unwrap();
+        w.run_system_once(setup_art).unwrap();
+        let t = Track::new(0);
+        let kart = |slot| Kart::new(slot, crate::racers::RACERS[slot].build, &t, slot);
+        let mut first = kart(0);
+        first.rank = 1;
+        first.coins = 6;
+        let mut last = kart(1);
+        last.rank = 2;
+        last.progress -= t.len;
+        last.item = Some(Comet);
+        last.item_n = 1;
+        last.input.item = true;
+        last.pos -= t.frame(last.s).tan * 20.;
+        w.insert_resource(t);
+        let a = w.spawn((first, Player(0))).id();
+        let b = w.spawn(last).id();
+        w.run_system_once(fire).unwrap();
+        w.get_mut::<Kart>(b).unwrap().input.item = false;
+        (w, a, b)
+    }
+
+    #[test]
+    fn comet_catches_a_lap_and_commits_before_impact() {
+        use bevy::ecs::system::RunSystemOnce;
+        let (mut w, a, b) = duel();
+        for _ in 0..700 {
+            w.run_system_once(powers).unwrap();
+            if w.get::<Kart>(a).unwrap().lock_on.is_some() { break; }
+        }
+        assert!(w.get::<Kart>(a).unwrap().lock_on.unwrap() > 1.);
+        w.get_mut::<Kart>(a).unwrap().rank = 2;
+        w.get_mut::<Kart>(b).unwrap().rank = 1;
+        for _ in 0..75 { w.run_system_once(powers).unwrap(); }
+        assert_eq!(w.resource::<Race>().blows, [(1,0,Comet)]);
+        assert_eq!(w.get::<Kart>(a).unwrap().coins, 3);
+        assert_eq!(w.query::<&Hunter>().iter(&w).count(), 0);
+    }
+
+    #[test]
+    fn bass_intercepts_and_clears_only_nearby_objects() {
+        use bevy::ecs::system::RunSystemOnce;
+        let (mut w, a, _) = duel();
+        w.query::<&mut Hunter>().single_mut(&mut w).unwrap().progress = -10.;
+        for _ in 0..40 { w.run_system_once(powers).unwrap(); }
+        let pos = w.get::<Kart>(a).unwrap().pos;
+        let trap = || Trap { kind: Goo, owner: 1, s: 0., d: 0., age: 1. };
+        let near = w.spawn((trap(), Transform::from_translation(pos + Vec3::X * 7.))).id();
+        let far = w.spawn((trap(), Transform::from_translation(pos + Vec3::X * 12.))).id();
+        let disc = Shot { kind: Disc, owner: 1, target: None, s: 0., d: 0., vel: Vec3::ZERO, age: 1., life: 1. };
+        let shot = w.spawn((disc, Transform::from_translation(pos + Vec3::Y))).id();
+        {
+            let mut k = w.get_mut::<Kart>(a).unwrap();
+            assert!(k.lock_on.is_some());
+            k.item = Some(Bass);
+            k.item_n = 1;
+            k.input.item = true;
+        }
+        w.run_system_once(fire).unwrap();
+        for _ in 0..45 { w.run_system_once(powers).unwrap(); }
+        let k = w.get::<Kart>(a).unwrap();
+        assert!(k.ev.block && k.lock_on.is_none() && k.coins == 6 && k.item.is_none());
+        assert!(w.get::<Trap>(near).is_none() && w.get::<Trap>(far).is_some());
+        assert!(w.get::<Shot>(shot).is_none());
+        assert!(w.resource::<Race>().blows.is_empty());
+    }
+
+    #[test]
+    fn bass_spends_one_shield_and_never_hits_its_owner() {
+        use bevy::ecs::system::RunSystemOnce;
+        let (mut w, a, b) = duel();
+        let pos = w.get::<Kart>(a).unwrap().pos;
+        {
+            let mut k = w.get_mut::<Kart>(b).unwrap();
+            k.pos = pos + Vec3::X * 5.;
+            k.shield_t = 5.;
+        }
+        w.spawn((Wave { owner: 0, age: 0., hit: [false; FIELD] }, Transform::default()));
+        for _ in 0..22 { w.run_system_once(powers).unwrap(); }
+        let victim = w.get::<Kart>(b).unwrap();
+        assert!(victim.ev.shield_pop && !victim.ev.hit);
+        assert!(!w.get::<Kart>(a).unwrap().ev.hit);
+    }
+
     #[test]
     fn odds_favour_the_back() {
         let mut r = Rng::new(3);
-        let mut n = [[0; 2]; 15];
+        let mut n = [[0; 2]; Item::ALL.len()];
         for _ in 0..40_000 {
             let f = r.f();
             n[roll(1, 8, f) as usize][0] += 1;
             n[roll(8, 8, f) as usize][1] += 1;
         }
         let of = |i: Item| n[i as usize];
+        for rank in 1..=4 {
+            assert!((0..1000).all(|i| roll(rank, 8, i as f32 / 1000.) != Comet));
+        }
+        assert!(of(Comet)[0] == 0 && of(Comet)[1] > 1000);
+        assert!(of(Bass)[0] > of(Bass)[1] && of(Bass)[1] > 0);
         assert!(of(Overdrive)[0] == 0 && of(Overdrive)[1] > 3000, "Overdrive only for the back");
         assert!(of(Goo)[0] > 6000 && of(Goo)[1] == 0, "Goo is a leader's item");
         assert!(of(Swarm)[0] == 0 && of(Decoy)[1] == 0 && of(Coins)[1] == 0);

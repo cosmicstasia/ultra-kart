@@ -1,7 +1,11 @@
 # Making a track
 
+For the individual courses and driving tips, see the [race guide](courses.md).
+
 A track is data plus one function that decorates it. Tracks live in `src/places`, one file for each
 kind of place, and the shared code turns them into road, land, scenery, a minimap and a racing line.
+
+![Neon Skyway, Windmill Meadows, Ember Canyon and Oasis Bazaar](course-gallery.jpg)
 
 ## The shortest track that works
 
@@ -19,6 +23,8 @@ pub const PADDOCK: TrackDef = TrackDef {
     land: Land::Hills(10., 40.),
     look: &LOOK,
     place: paddock,
+    pads: &[(95., 0.), (320., -0.4), (520., 0.5), (770., 0.)],
+    boxes: &[(95., Lineup::Split), (320., Lineup::Right), (520., Lineup::Left), (810., Lineup::Sweep)],
     ..BASE
 };
 
@@ -32,10 +38,48 @@ for the menus: `assets/tracks/N.png`, 440 by 280, where N is its place in `TRACK
 
 ## Saying where
 
-Most fields take an *at*. Below 1 it is a share of the lap, so `0.5` is halfway. From 1 up it counts
-corners: `6.5` is midway between corners 6 and 7. The second form stays put when you move other corners.
+For `Path::Points`, positions are fractions of a lap. For `Path::Corners`, they count
+segments from zero, alternating straights and bends. For example, `0.5` is halfway
+through the first segment and `6.5` is halfway through segment 6.
 
-Sideways positions run from -1, the left edge, to 1, the right edge.
+Sideways positions run from -1 at the left edge to 1 at the right edge. Belts and bogs
+follow the local width. On corner tracks, `widths: &[(2.1, 2.9, 8.5)]` makes a 17 m
+wide stretch in segment 2. The edges ease in and out and return to the base width
+at jumps and flights. Point tracks set their half-width directly at each control point.
+
+**Pads, box formations and shortcut apexes use meters from the start** on both path types.
+A pad occupies the next five meters. A box formation uses the local width at each pickup.
+Pair a left or right half-row with a pad on the opposite side, or put a center pad in a
+split. Leave a sweep clear for six meters either side. Each slot is shared by rendering,
+pickup collisions and AI steering. Check these distances after a path edit.
+
+## Banking a hover section
+
+On Orbit Station, `hover: &[(136., 616., -0.96)]` starts the field 136 meters from
+the grid, ends it at 616 meters and drops the right edge 0.96 meters per horizontal
+meter. Use a positive slope for left bends. Keep the field clear of ramps, tidal roads,
+forks and gaps. Allow 68 meters at either end for the deck to roll. The suspension
+folds over the first 16 meters and retracts over the last 16.
+
+Road geometry and collision use the same crossfall. The kart follows that surface,
+with a visual suspension lift of 52 cm. Items and pickups still use the contact point.
+The camera follows two thirds of the roll. A link needs two grounded racers on the
+road, travelling together above 14 m/s, with charged coils and closing side contact.
+
+## Designing a shortcut
+
+The first value in `shortcut: Some((651., Route::Cache, Entry::Needle, "sunflower"))` is the distance
+in meters from the start to the apex. Choose a continuous bend with space for the road to
+widen over the preceding 55 meters and narrow again over the next 55. Keep the middle
+38 meters clear of other hazards and junctions. The last value names a model from
+the track's packs for the central island.
+
+Choose `Cache` for coins, `Dash` for a boost or `Vault` for a trick ramp.
+`Entry::Needle` widens the island at its midpoint. `Entry::Soft` hides the map marker
+and crosses a 24 m bog. `Entry::Gust` adds wind confined to the side lane.
+Omit `shortcut` entirely for a course with a different challenge. Run
+`cargo test inside_routes -- --nocapture` to compare path lengths, then check the
+approach with `--moments cut` in the screenshot harness.
 
 ## What a track can have
 
@@ -44,7 +88,7 @@ Sideways positions run from -1, the left edge, to 1, the right edge.
 | `width`, `widths` | Half-width of the road, and stretches that differ |
 | `ramps` | `kicker` for tricks, `jump` over a gap, `launch` into a flight |
 | `gaps`, `glides`, `hoops` | Missing road, flights, and boost hoops along them |
-| `pads`, `boxes` | Boost pads and item boxes. Left out, sensible places are found |
+| `pads`, `boxes` | Authored pads and staggered item formations, at least four of each |
 | `blocks`, `movers` | Solid ornaments, and hazards that go back and forth |
 | `machines` | Things that act on a beat: `Stomp`, `Vent`, `Flame`, `Bolt`, `Spring`, `Cross` |
 | `zones` | Belts, wind and bogs |
@@ -85,3 +129,46 @@ To look at it without opening a window:
     cargo run --release -- --shots out --track N --tour --at 2,5,8
 
 `--moments m0,m1` takes a picture on the way up to the first and second machine.
+
+### Driving and replay checks
+
+Run `cargo test --offline ai_laps_every_track -- --nocapture` to see the median times.
+A cup fails the check if the slowest course median is 13% or more above the fastest.
+The other driving tests exercise 50cc, 100cc, 200cc, high water and extreme glide inputs.
+
+On x86-64 Linux, `scripts/course-vms.sh` runs four isolated QEMU microVMs under KVM.
+It packs the test executable and its runtime libraries into a temporary initramfs.
+Set `KERNEL` to a readable Linux kernel with serial console support if the running
+kernel image is elsewhere. Each guest uses four vCPUs, 768 MiB, no disk and no network.
+Logs go to `target/course-vms/`.
+
+Run `scripts/film-courses.sh` on a Vulkan host with FFmpeg. Each 150cc race has eight
+drivers and one lap. The script saves silent 10 fps review footage, race logs and
+event stills in `target/course-films/`. Allow several GiB. The renderer advances in
+20 Hz steps, so this is a visual check and cannot measure device frame rates.
+The first frame corresponds to four seconds on the screenshot clock.
+
+Pass a directory and selected track indices to film only those courses, for example
+`scripts/film-courses.sh target/course-films 2 23`. Use `--moments hover,surge` with
+the screenshot harness to capture full wheel deployment and the first Flux Link.
+
+
+### Course review
+
+All four microVM suites passed. The 4,096 solo laps across four classes and 64 extra
+tidal laps recorded no falls. The 150cc medians ranged from 42.10 to 50.57 seconds.
+The widest gap within a cup was 5.08 seconds in Root Cup.
+
+The separate GPU capture reached the results screen on all 32 courses. One racer
+fell in the eight-kart Moonlit Marina race. Four follow-up races, one per class,
+finished without a fall. These runs sampled the chase camera on a desktop GPU.
+They do not measure Steam Deck performance.
+
+### Kart setup checks
+
+The headless menu can send simultaneous button presses to individual players.
+Use `--keys` for shared menu navigation and `--inputs` for time, player number
+and button name. Give the capture its own save directory when testing menus.
+
+    XDG_DATA_HOME="$PWD/target/setup-saves" cargo run --offline -- --menu --players 4 --shots target/setup \
+      --keys 0.5:Enter,1:Enter --inputs 1:2:Ready,1:3:Ready,1:4:Ready,2:2:Down,2:3:Right,3:4:Ready --at 1.9,2.9,4

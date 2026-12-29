@@ -2,7 +2,7 @@
 use super::*;
 
 pub const LOOK: Look = Look {
-    packs: &["canyon"],
+    packs: &["canyon", "western"],
     air: &[(Air::Wind, 0.6)],
     top: (0x3566B8, 0.85),
     horizon: (0xFFC08A, 1.05),
@@ -40,41 +40,43 @@ pub const EMBER: TrackDef = TrackDef {
     look: &LOOK,
     place: ember,
     tune: Tune { bpm: 132., root: 57., minor: true, chords: [0., 0., 10., 8., 0., 3., 10., 7.], seed: 64, kick: &[0, 6, 10], bass: &[0, 3, 6, 8, 11, 14], lead: Lead::Twang, mode: DORIAN, hook: &[(0, 0), (3, 2), (4, 3), (8, 4), (14, 3), (16, 2), (19, 3), (20, 4), (24, 6)], comp: Comp::Strum, beat: Drums::Half, low: Bassist::Slap, solo: Lead::Flute, ..BASE_TUNE },
-    path: Path::Points(1.25, &[
+    path: Path::Points(1.26, &[
         (0., 0., 8., 8.5, true),
-        (80., 5., 8., 8.5, true),
-        (145., 30., 10., 8., true),
-        (172., 82., 14., 8., true),
-        (135., 126., 18., 8., true),
-        (75., 120., 20., 7.5, true),
-        (25., 90., 17., 7.5, true),
+        (80., 5., 8., 9.6, true),
+        (151., 34., 12., 9.6, true),
+        (181., 91., 19., 8.7, true),
+        (130., 134., 26., 8., true),
+        (75., 120., 28., 7.5, true),
+        (25., 83., 21., 7.5, true),
         (-28., 90., 14., 8., true),
-        (-50., 135., 10., 8., true),
-        (-22., 185., 8., 8., true),
-        (-55., 228., 8., 8., true),
-        (-122., 225., 10., 8., true),
-        (-152., 172., 14., 7.5, true),
-        (-122., 116., 16., 7.5, true),
-        (-150., 62., 12., 8., true),
-        (-132., 12., 9., 8., true),
+        (-50., 136., 10., 8., true),
+        (-34., 194., 8., 8., true),
+        (-66., 241., 13., 8., true),
+        (-136., 218., 17., 8., true),
+        (-179., 174., 22., 7.5, true),
+        (-137., 107., 23., 7.5, true),
+        (-150., 58., 16., 9.3, true),
+        (-132., 12., 10., 9.6, true),
         (-70., -6., 8., 8.5, true),
     ]),
     ramps: &[
         RampDef { at: 0.318, lat: 0., half: FULL, len: 11., h: 2.6 },
         RampDef { at: 0.945, lat: -0.45, half: 3., len: 9., h: 1.8 },
     ],
-    pads: &[(0.05, -0.4), (0.27, 0.35), (0.305, 0.), (0.65, 0.4), (0.8, -0.3)],
-    boxes: &[0.1, 0.366, 0.55, 0.77],
     blocks: &[(0.17, 0.), (0.615, 0.1)],
     movers: &[(0.29, 0.8, 1.0), (0.87, 0.8, 0.9), (0.89, 0.8, 1.2)],
     glides: &[(0.318, 0.414)],
     hoops: &[(0.343, 0.8, 1.), (0.379, -0.9, 0.), (0.394, 0.2, -1.)],
     bridges: &[(0.3175, 0.4155, 27.)],
     arches: &[0.2, 0.5, 0.71],
+    shortcut: Some((794., Route::Vault, Entry::Gust, "cactus0")),
+    boxes: &[(137., Lineup::Right), (327., Lineup::Left), (513., Lineup::Right), (738., Lineup::Left), (1110., Lineup::Split)],
+    pads: &[(137., -0.45), (327., 0.52), (420., 0.), (633., -0.55), (933., 0.42), (1150., -0.44)],
     ..BASE
 };
 
 fn ember(x: &mut Ctx) {
+    x.tunnel(&["timber"], (0.124, 0.173), 10., 1.15, Some([1., 0.48, 0.16]));
     let t = x.t;
     x.arches("arch", 1.05);
     // An ore train circling the middle of the canyon on its trestle
@@ -137,34 +139,38 @@ const GULCH_LOOK: Look = Look {
 pub const GULCH: TrackDef = TrackDef {
     name: "Prospector's Gulch",
     blurb: "Through the old gold mine, and mind the trains",
+    widths: &[(2., 4., 10.), (6.1, 8.6, 7.5), (12.48, 14., 10.)],
     path: Path::Corners(0.86, &[
-        (230., 0., 40., 8.),
-        (230., 96., 30., 10.),
-        (-20., 96., 30., 17.),
-        (-20., 190., 30., 20.),
-        (230., 190., 30., 26.),
-        (230., 284., 38., 28.),
-        (-112., 284., 44., 19.),
-        (-112., 160., 40., 14.),
-        (-196., 130., 40., 11.),
-        (-196., 0., 44., 8.),
+        (222., 0., 39., 8.),
+        (225., 114., 36., 12.),
+        (-41., 86., 31., 22.),
+        (-28., 189., 28., 26.),
+        (242., 226., 33., 33.),
+        (193., 324., 42., 34.),
+        (-117., 284., 52., 21.),
+        (-111., 153., 34., 12.),
+        (-211., 113., 42., 10.),
+        (-185., 0., 39., 8.),
     ]),
     land: Land::Mesas(12.),
     look: &GULCH_LOOK,
     place: gulch,
     tune: Tune { bpm: 148., root: 55., chords: [0., 0., 5., 0., 7., 5., 0., 7.], seed: 103, kick: &[0, 4, 8, 12], bass: &[0, 4, 8, 12], lead: Lead::Twang, perc: Perc::Wood, mode: MIXO, hook: &[(0, 0), (2, 1), (4, 2), (6, 4), (8, 5), (10, 4), (12, 2), (16, 6), (18, 5), (20, 4), (24, 2), (28, 0)], comp: Comp::Strum, beat: Drums::Train, low: Bassist::Upright, solo: Lead::Koto, busy: true, ..BASE_TUNE },
     ramps: &[kicker(4.3, 0.4), kicker(16.5, -0.4)],
-    blocks: &[(4.7, 0.), (14.5, 0.)],
+    blocks: &[(4.86, 0.), (14.5, 0.)],
     movers: &[(8.3, 0.8, 1.), (8.6, 0.8, 1.2)],
     machines: &[machine(0.7, 0., Act::Cross, 8., 0.), machine(12.8, 0., Act::Cross, 7., 0.4), machine(18.5, 0., Act::Cross, 8., 0.6), machine(4.5, 0., Act::Vent, 4., 0.)],
     gaps: &[(12.3, 13.)],
     bridges: &[(12.22, 12.46, 18.)],
     arches: &[7.5, 15.5],
     surf: &[(12.1, 12.6, 1), (6., 10., 2)],
+    boxes: &[(187., Lineup::Left), (536., Lineup::Sweep), (755., Lineup::Split), (1054., Lineup::Right), (1408., Lineup::Left)],
+    pads: &[(187., 0.55), (448., -0.4), (755., 0.), (882., 0.17), (1089., -0.43), (1408., 0.5)],
     ..BASE
 };
 
 fn gulch(x: &mut Ctx) {
+    x.row(&["hoodoo0", "hoodoo1"], (3.8, 5.6), 13., 0., 7., 1.65);
     x.arches("arch", 1.05);
     x.town(&["shop0", "shop1", "shop2"], (17.8, 1.2), 1, 5., 1.2);
     x.tunnel(&["timber"], (8.08, 8.92), 9., 1., Some([1., 0.55, 0.22]));

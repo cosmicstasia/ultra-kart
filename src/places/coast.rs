@@ -26,19 +26,19 @@ pub const CORAL: TrackDef = TrackDef {
     land: Land::Coast { cliffs: 6. },
     look: &LOOK,
     place: build,
-    path: Path::Points(1.3, &[
+    path: Path::Points(1.18, &[
         (-62., 2., 4., 9.5, true),
-        (0., 0., 4., 9.5, true),
-        (66., 0., 4.2, 9.5, true),
-        (122., -8., 5., 9., true),
-        (160., -42., 7.5, 9., true),
-        (164., -88., 10.5, 8.5, true),
-        (138., -120., 13., 8.5, true),
-        (150., -160., 15.5, 8.5, true),
-        (134., -200., 17., 8.5, true),
-        (96., -208., 17., 8.5, true),
-        (72., -180., 15.5, 8., true),
-        (76., -142., 14., 8., true),
+        (0., 0., 4., 10.6, true),
+        (66., 0., 4.2, 11.1, true),
+        (122., -8., 5., 9.7, true),
+        (165., -43., 8., 9., true),
+        (161., -91., 13., 8.5, true),
+        (138., -123., 17., 8.5, true),
+        (150., -167., 21., 8.5, true),
+        (134., -212., 23., 8.5, true),
+        (94., -217., 22., 8.5, true),
+        (70., -181., 19., 8., true),
+        (76., -142., 16., 8., true),
         (62., -104., 12.5, 8., true),
         (24., -84., 9.5, 8., true),
         (-14., -94., 5.5, 10., true),
@@ -61,8 +61,6 @@ pub const CORAL: TrackDef = TrackDef {
         RampDef { at: 0.872, lat: -0.5, half: 3.4, len: 9., h: 1.7 },
         RampDef { at: 0.868, lat: 0.62, half: 3.2, len: 10., h: 2.3 },
     ],
-    pads: &[(0.085, 0.45), (0.2, -0.4), (0.478, 0.), (0.605, 0.72), (0.645, 0.72), (0.622, 0.), (0.85, 0.55), (0.895, 0.6), (0.975, -0.4)],
-    boxes: &[0.13, 0.325, 0.525, 0.665, 0.84],
     blocks: &[(0.105, 0.)],
     movers: &[(0.255, 0.7, 0.8), (0.43, 0.7, 0.9), (0.455, 0.7, 1.15), (0.735, 0.75, 1.)],
     glides: &[(0.492, 0.573)],
@@ -76,10 +74,13 @@ pub const CORAL: TrackDef = TrackDef {
     paved: &[(0.947, 0.143)],
     tide: (-0.35, 1.75),
     tune: Tune { root: 60., chords: [0., 5., 7., 5., 9., 5., 2., 7.], seed: 21, kick: &[0, 6, 8, 14], bass: &[0, 3, 6, 8, 11, 14], lead: Lead::Bells, perc: Perc::Shaker, hook: &[(0, 4), (3, 5), (6, 4), (8, 2), (11, 4), (14, 5), (16, 7), (22, 6), (24, 4)], comp: Comp::Strum, beat: Drums::Clave, low: Bassist::Slap, solo: Lead::Flute, busy: true, ..BASE_TUNE },
+    boxes: &[(95., Lineup::Split), (321., Lineup::Right), (757., Lineup::Left), (954., Lineup::Sweep), (1180., Lineup::Right), (1361., Lineup::Left)],
+    pads: &[(95., 0.), (294., -0.45), (683., 0.), (868., 0.7), (919., 0.69), (934., 0.), (1212., 0.58), (1291., 0.58), (1361., 0.51)],
     ..BASE
 };
 
 fn build(x: &mut Ctx) {
+    sails(x, 0.148, 4, [0x08BACA, 0xFF674C, 0xFFCD3E]);
     town(x);
     headland(x);
     x.tunnel(&["cave0", "cave1", "cave0", "cave2", "cave2", "cave2", "cave0", "cave1"], CAVE, 9., 1., Some([1., 0.45, 0.14]));
@@ -340,16 +341,17 @@ const NIGHT: Look = Look {
 
 pub const MARINA: TrackDef = TrackDef {
     name: "Moonlit Marina",
-    blurb: "Race round the harbour by lamplight and jump the open drawbridge",
-    path: Path::Corners(1.1, &[
-        (-188., 0., 44., 4.),
-        (-188., 112., 32., 5.),
-        (-92., 112., 28., 6.),
-        (-92., 205., 38., 9.),
-        (62., 205., 42., 9.),
-        (62., 95., 32., 6.),
-        (182., 95., 42., 4.),
-        (182., 0., 42., 4.),
+    blurb: "Race round the harbor by lamplight and jump the open drawbridge",
+    widths: &[(3., 5., 10.), (7.9, 8.9, 7.6), (11.9, 13.6, 10.4)],
+    path: Path::Corners(1.15, &[
+        (-210., 0., 49., 4.),
+        (-258., 145., 37., 5.),
+        (-109., 115., 32., 7.),
+        (-60., 288., 45., 14.),
+        (140., 221., 52., 12.),
+        (68., 100., 29., 6.),
+        (211., 83., 34., 5.),
+        (208., 0., 36., 4.),
     ]),
     land: Land::Coast { cliffs: 99. },
     look: &NIGHT,
@@ -365,10 +367,15 @@ pub const MARINA: TrackDef = TrackDef {
     surf: &[(16., 2.9, 2), (8.25, 8.85, 1), (10., 12., 1)],
     paved: &[(13.6, 3.6)],
     tide: (0.4, 0.4),
+    shortcut: Some((1304., Route::Cache, Entry::Needle, "crates")),
+    boxes: &[(163., Lineup::Sweep), (412., Lineup::Right), (724., Lineup::Split), (951., Lineup::Left), (1201., Lineup::Right)],
+    pads: &[(114., -0.55), (412., -0.45), (574., 0.45), (781., 0.), (951., 0.46), (1410., -0.48)],
     ..BASE
 };
 
 fn marina(x: &mut Ctx) {
+    drawbridge(x);
+    sails(x, 11.04, 4, [0x167C93, 0xF87A46, 0x458CCC]);
     let level = x.level();
     x.town(&["shop0", "house0", "shop1", "house1", "shop2", "house2"], (13.8, 3.4), 2, 7., 1.15);
     x.street("lamp", (0., 17.), 24., Some(([1., 0.66, 0.34], 1_900_000.)));
@@ -396,4 +403,41 @@ fn marina(x: &mut Ctx) {
     x.afloat(&["boat", "buoy", "rowboat", "trawler"], 60, (8., 90.), (0.9, 1.3));
     x.leapers("dolphin", 4, 0.6, -1., 40., 1.);
     wild(x);
+}
+
+/// The bascule's lifting frames stand outside the playable deck. The two
+/// halves leave the gap and the landing visible between the pulleys.
+fn drawbridge(x: &mut Ctx) {
+    let (mut steel, mut lights) = (Mb::new(), Mb::new());
+    let t = x.t;
+    let lip = x.s(8.42) + 10.;
+    let blue = hex(0x217DA0);
+    let ivory = hex(0xFFEBD2);
+    for (s, dir) in [(lip - 7., 1.), (lip + 20., -1.)] {
+        let f = t.frame(s);
+        let q = turned(yaw_of(f.tan));
+        let width = f.hw + t.shoulder + 1.65;
+        for side in [-1., 1.] {
+            let p = |h, u| t.point(s, side * width) + Vec3::Y * h + f.tan * (dir * u);
+            steel.cube(p(4., 0.), Vec3::new(0.83, 9., 1.1), q, blue);
+            for j in 0..4 {
+                steel.cube(p(2. + 2.7 * j as f32, 0.), Vec3::new(0.91, 0.4, 1.18), q, ivory);
+            }
+            steel.cyl(p(0., -6.), p(9., 0.), 0.42, blue, 10);
+            let hub = p(13.2, 0.);
+            steel.cyl(hub - f.right, hub + f.right, 1.5, ivory, 20);
+            for edge in [-1., 1.] {
+                steel.cyl(hub + f.right * edge, hub + f.right * 1.2 * edge, 0.85, blue, 16);
+            }
+            for (end, h) in [(-9f32, 0.), (6., 2.)] {
+                steel.cyl(p(13.6, end.signum() * 1.15), p(h, end), 0.12, ivory, 8);
+            }
+            for h in [4., 6., 8.] {
+                lights.sq(p(h, -dir * 1.22), Vec3::splat(0.4), (1., 1.), q, [8., 2., 0.22, 1.], 12);
+            }
+            lights.sq(p(14.95, 0.), Vec3::splat(0.44), (1., 1.), q, [7., 0.1, 0.18, 1.], 10);
+        }
+    }
+    x.solid(steel, 0.32, 0.36);
+    x.glow(lights);
 }

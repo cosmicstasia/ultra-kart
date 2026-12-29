@@ -1,4 +1,6 @@
 //! Puts karts and drivers together from their parts, and brings them to life.
+mod hover;
+pub use hover::trail as hover_trail;
 use crate::{kart::*, materials::*, models::Pack, race::*, racers::*, track::*, util::*};
 use bevy::{light::NotShadowCaster, mesh::MeshTag, platform::collections::HashMap, prelude::*};
 use std::f32::consts::{PI, TAU};
@@ -19,7 +21,13 @@ pub struct KartArt {
     glass: Handle<StandardMaterial>,
     /// A pool of light for under a kart, and a lamp of each colour to light it with.
     pool: Handle<Mesh>,
+    sleeves: Vec<hover::Sleeve>,
     lamps: Vec<Handle<StandardMaterial>>,
+}
+impl KartArt {
+    pub fn tread(&self, build: Build) -> Handle<Image> {
+        self.sleeves[build.0[TIRES] as usize].strip.clone()
+    }
 }
 /// Read a marker triangle: its first corner points along X, and lies a hundredth of the size away.
 fn facing(m: &crate::geom::Mb) -> (Quat, f32) {
@@ -55,7 +63,7 @@ fn pool() -> Mesh {
         .with_inserted_indices(bevy::mesh::Indices::U32(idx))
 }
 
-pub fn setup(mut c: Commands, mut me: ResMut<Assets<Mesh>>, mut ma: ResMut<Assets<StandardMaterial>>) {
+pub fn setup(mut c: Commands, mut me: ResMut<Assets<Mesh>>, mut ma: ResMut<Assets<StandardMaterial>>, mut im: ResMut<Assets<Image>>) {
     let mut names: Vec<&str> = RACERS.iter().map(|r| r.id).collect();
     names.push("karts");
     let p = Pack::load(&names);
@@ -69,6 +77,7 @@ pub fn setup(mut c: Commands, mut me: ResMut<Assets<Mesh>>, mut ma: ResMut<Asset
         })
         .collect();
     c.insert_resource(KartArt {
+        sleeves: hover::load(&mut me, &mut ma, &mut im),
         shapes,
         bubble: ma.add(StandardMaterial {
             base_color: Color::srgba(0.5, 0.85, 1., 0.24),
@@ -141,7 +150,8 @@ pub struct KartVis {
     arms: [Entity; 2],
     hands: [Entity; 2],
     wheel: Entity,
-    tyres: [Entity; 4],
+    tires: [Entity; 4],
+    coils: [Entity; 4],
     shield: Entity,
     aura: Entity,
     glider: Entity,
@@ -169,6 +179,7 @@ pub struct KartVis {
     /// Body height on its springs, and how fast it is moving.
     heave: Vec2,
     spin: f32,
+    preview: f32,
     look: f32,
     last_v: Vec3,
     floppy: [Floppy; 3],
@@ -262,7 +273,12 @@ pub fn dress(c: &mut Commands, art: &KartArt, kit: &Kit, mats: &mut Assets<Model
     let arms = [0, 1].map(|_| put(c, &format!("{id}.arm"), body, default(), false));
     let hands = [0, 1].map(|_| put(c, &format!("{id}.hand"), body, default(), false));
     let axles = b.axles();
-    let tyres = axles.map(|(x, z, r)| put(c, b.wheels().model, chassis, Transform::from_xyz(x, r, z).with_scale(Vec3::splat(r)), true));
+    let tires = axles.map(|(x, z, r)| put(c, b.wheels().model, chassis, Transform::from_xyz(x, r, z).with_scale(Vec3::splat(r)), true));
+    let sleeve = &art.sleeves[b.0[TIRES] as usize];
+    let coils = tires.map(|tire| c.spawn((
+        Mesh3d(sleeve.mesh.clone()), MeshMaterial3d(sleeve.material.clone()),
+        Transform::IDENTITY, Visibility::Hidden, NotShadowCaster, ChildOf(tire),
+    )).id());
     let glider = put(c, GLIDERS[b.0[GLIDER] as usize].1, chassis, Transform::from_scale(Vec3::splat(0.01)), true);
     c.entity(glider).insert(Visibility::Hidden);
     let mut bubble = |m: &Handle<StandardMaterial>, s: f32| {
@@ -296,7 +312,8 @@ pub fn dress(c: &mut Commands, art: &KartArt, kit: &Kit, mats: &mut Assets<Model
         arms,
         hands,
         wheel,
-        tyres,
+        tires,
+        coils,
         shield,
         aura,
         glider,
@@ -319,6 +336,7 @@ pub fn dress(c: &mut Commands, art: &KartArt, kit: &Kit, mats: &mut Assets<Model
         lean: Vec2::ZERO,
         heave: Vec2::ZERO,
         spin: 0.,
+        preview: 0.,
         look: 0.,
         last_v: Vec3::ZERO,
         floppy: default(),
@@ -357,11 +375,19 @@ pub fn animate(
     for (k, mut v, mut root) in &mut q {
         let v = &mut *v;
         v.age += dt;
+        let showing = |slot| *screen.get() == Screen::Menu && sel.shows(k.slot, slot);
+        let hover = if *screen.get() == Screen::Menu {
+            v.preview = damp(v.preview, if showing(TIRES) { 1. } else { 0. }, 9., dt);
+            v.preview
+        } else {
+            k.hover
+        };
         let up = if k.grounded { t.normal(k.s, k.lat) } else { Vec3::Y };
         v.up = v.up.lerp(up, 1. - (-(if k.grounded { 16. } else { 1.5 }) * dt).exp()).normalize_or(Vec3::Y);
         // Karts float once the water is over their axles
         let float = (k.wade - 0.4).max(0.);
         root.translation = k.pos + Vec3::Y * (float * 0.92 + float.min(0.3) * 0.2 * (v.age * 3.1).sin());
+        root.translation += v.up * hover * (0.52 + 0.055 * (now * 5.4 + k.slot as f32).sin());
         root.rotation = Quat::from_rotation_arc(Vec3::Y, v.up) * Quat::from_rotation_y(k.yaw);
         any_aura |= k.over_t > 0.;
 
@@ -465,7 +491,7 @@ pub fn animate(
         }
 
         // The wing springs open, and folds away on landing
-        let fly = k.glide || (*screen.get() == Screen::Menu && sel.shows(GLIDER));
+        let fly = k.glide || showing(GLIDER);
         v.open.y += ((fly as i32 as f32 - v.open.x) * 190. - v.open.y * 15.) * dt;
         v.open.x = (v.open.x + v.open.y * dt).clamp(0., 1.25);
         if let Ok((mut g, mut vis, ..)) = parts.get_mut(v.glider) {
@@ -488,20 +514,26 @@ pub fn animate(
             b.translation = Vec3::Y * (v.heave.x + jig + shake + kick * 0.55);
             b.rotation = Quat::from_rotation_z(v.roll + v.rock.x.clamp(-0.3, 0.3)) * if k.grounded { Quat::from_rotation_x(v.pitch) } else { Quat::IDENTITY };
         }
-        v.spin = (v.spin - k.speed * dt).rem_euclid(TAU * 90.);
-        for (i, e) in v.tyres.iter().enumerate() {
+        // Slow the motor in the field so the tread reads as a pattern at speed.
+        v.spin = (v.spin - mix(k.speed, 0.46, hover) * dt).rem_euclid(TAU * 90.);
+        for (i, e) in v.tires.iter().enumerate() {
             if let Ok((mut w, ..)) = parts.get_mut(*e) {
                 let (x, z, r) = v.axles[i];
                 let steer = if i < 2 { -k.steer * 0.42 - v.slide * 0.8 } else { 0. };
                 // Hubs face outwards, so the left pair is turned round and rolls backwards
                 let flip = if x < 0. { PI } else { 0. };
                 let roll = (v.spin / r).rem_euclid(TAU) * if x < 0. { -1. } else { 1. };
-                w.rotation = Quat::from_rotation_y(steer + flip) * Quat::from_rotation_x(roll);
+                w.rotation = Quat::from_rotation_y(steer + flip)
+                    * Quat::from_rotation_z(hover * PI * 0.5)
+                    * Quat::from_rotation_x(roll);
                 let bob = rough * 0.035 * (now * (37. + i as f32 * 5.) + i as f32 * 2.).sin();
                 // A boost lifts the nose, and a hard slide the wheels on the inside
                 let inside = if k.drift_dir != 0. && x.signum() == k.drift_dir { 0.05 * tight * (k.slip.abs() / 0.4).min(1.) } else { 0. };
                 let lift = if i < 2 && kick > 0. { v.pitch * 1.1 } else { 0. } + if i < 2 { inside } else { inside * 0.4 };
-                w.translation = Vec3::new(x, r + bob + lift - if k.grounded { 0. } else { 0.07 }, z);
+                w.translation = Vec3::new(x + x.signum() * 0.24 * hover, r + bob + lift - if k.grounded { 0. } else { 0.07 }, z);
+            }
+            if let Ok((_, mut vis, ..)) = parts.get_mut(v.coils[i]) {
+                put(&mut vis, if hover > 0.18 && !far { Visibility::Inherited } else { Visibility::Hidden });
             }
         }
         for (e, on, r) in [(v.shield, k.shield_t, 1.75), (v.aura, k.over_t, 1.55)] {

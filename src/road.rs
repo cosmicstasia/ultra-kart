@@ -81,6 +81,20 @@ pub fn features(x: &mut Ctx) {
             m.quad([p(s, d), p(s, d + w), p(s + 0.9, d + w), p(s + 0.9, d)], [[0.; 2]; 4], c);
         }
     }
+    for slot in 0..crate::race::FIELD {
+        let (back, lat) = grid_slot(slot);
+        let mut paint = |a: f32, b: f32, l: f32, r: f32, c: Col| {
+            let p = |s, d| t.point(t.len - back + s, lat + d) + Vec3::Y * 0.024;
+            m.quad([p(a,l), p(a,r), p(b,r), p(b,l)], [[0.; 2]; 4], c);
+        };
+        let white = hex(0xFFFBEA);
+        paint(1.56, 1.78, -1.65, 1.65, white);
+        for d in [-1.55, 1.55] {
+            paint(0.45, 1.56, d - 0.1, d + 0.1, white);
+            paint(-1.6, -0.6, d - 0.1, d + 0.1, white);
+        }
+        paint(1.26, 1.47, -0.8, 0.8, hex(0xFFAE17));
+    }
     let line = x.std(StandardMaterial { perceptual_roughness: 0.6, depth_bias: 40., ..default() });
     x.put(m.mesh(), &line).insert(NotShadowCaster);
 
@@ -186,10 +200,55 @@ pub fn features(x: &mut Ctx) {
             }
         });
     }
+    hover_lanes(x);
     belts(x);
     flights(x);
     decks(x);
     wall(x);
+    if let Some(cut) = t.cut { fork(x, cut); }
+}
+
+/// Split induction gates. The three lit fins point up at entry and down
+/// at the exit, so the change is readable without relying on colour.
+fn hover_lanes(x: &mut Ctx) {
+    let t = x.t;
+    let ice = [0.08, 3.6, 5.4, 1.];
+    let amber = [5., 1.65, 0.18, 1.];
+    for &(start, end, _) in t.def().hover {
+        let (mut steel, mut light) = (Mb::new(), Mb::new());
+        for side in [-1., 1.] {
+            for (s, dir, col) in [(start, 1., ice), (end, -1., amber)] {
+                let edge = t.frame(s).hw + t.shoulder;
+                let at = |inset: f32, y: f32, z: f32| {
+                    t.point(s, side * (edge - inset)) + Vec3::Y * y + t.frame(s).tan * z
+                };
+                let shell = [at(-0.7, -1., 0.), at(-0.7, 4., 0.), at(1.2, 6.4, 0.), at(4.8, 7.1, 0.)];
+                steel.tube(&shell, &[0.49, 0.56, 0.52, 0.2], hex(0x233150), 8);
+                light.tube(&shell.map(|p| p - t.frame(s).tan * 0.43), &[0.13, 0.19, 0.19, 0.09], col, 8);
+                for j in 0..3 {
+                    let y = 2.35 + j as f32 * 0.9;
+                    light.tube(&[at(0.35, y, -0.65), at(1.15, y + dir * 0.45, -0.65), at(1.95, y, -0.65)], &[0.09, 0.16, 0.09], col, 6);
+                }
+                for z in [-0.5, 0.5] {
+                    light.tube(&[at(0., 0.04, z), at(edge, 0.04, z)], &[0.074], col, 6);
+                }
+            }
+            // Follow the actual width and crossfall, leaving the racing line clear.
+            let p = |s: f32, inset: f32| t.point(s, side * (t.frame(s).hw - inset)) + Vec3::Y * 0.055;
+            let mut s = start;
+            while s < end {
+                let col = if s < end - 28. { ice } else { amber };
+                let e = (s + 7.).min(end);
+                light.tube(&[p(s, 0.7), p(mix(s, e, 0.5), 0.7), p(e, 0.7)], &[0.066], col, 6);
+                if s + 2. < end {
+                    light.tube(&[p(s, 1.48), p(s + 2., 0.73)], &[0.12, 0.05], col, 6);
+                }
+                s += 9.;
+            }
+        }
+        x.solid(steel, 0.28, 0.42);
+        x.glow(light);
+    }
 }
 
 /// Moving belts, wind socks and bogs.
@@ -203,12 +262,13 @@ fn belts(x: &mut Ctx) {
                 let mut m = Mb::new();
                 let n = (len / 2.).ceil() as usize;
                 let (a, b) = z.lat;
-                let p = |s: f32, d: f32, y: f32| t.point(s, d) + Vec3::Y * y;
+                let stripe = 0.14 / t.frame(z.from).hw;
+                let p = |s: f32, d: f32, y: f32| t.point(s, d * t.frame(s).hw) + Vec3::Y * y;
                 for i in 0..n {
                     let (s, e) = (z.from + len * i as f32 / n as f32, z.from + len * (i + 1) as f32 / n as f32);
                     m.quad([p(s, a, 0.02), p(s, b, 0.02), p(e, b, 0.02), p(e, a, 0.02)], [[0.; 2]; 4], hex(if i % 2 == 0 { 0x23262F } else { 0x2B2F3A }));
                     for d in [a, b] {
-                        m.quad([p(s, d - 0.14, 0.035), p(s, d + 0.14, 0.035), p(e, d + 0.14, 0.035), p(e, d - 0.14, 0.035)], [[0.; 2]; 4], hex(if i % 2 == 0 { 0xFFC21A } else { 0x1B1C22 }));
+                        m.quad([p(s, d - stripe, 0.035), p(s, d + stripe, 0.035), p(e, d + stripe, 0.035), p(e, d - stripe, 0.035)], [[0.; 2]; 4], hex(if i % 2 == 0 { 0xFFC21A } else { 0x1B1C22 }));
                     }
                 }
                 x.solid(m, 0.5, 0.2).insert(NotShadowCaster);
@@ -248,7 +308,7 @@ fn belts(x: &mut Ctx) {
                 let edge = |i: usize, o: f32| w * (0.72 + 0.5 * noise(i as f32 * 0.4, o, 0)) * (smooth(0., 5., i as f32) * smooth(0., 5., (n - i) as f32)).max(0.02);
                 for i in 0..n {
                     let (s, e) = (z.from + len * i as f32 / n as f32, z.from + len * (i + 1) as f32 / n as f32);
-                    let p = |s: f32, d: f32| t.point(s, mid + d) + Vec3::Y * 0.03;
+                    let p = |s: f32, d: f32| t.point(s, (mid + d) * t.frame(s).hw) + Vec3::Y * 0.03;
                     m.quad([p(s, -edge(i, 3.)), p(s, edge(i, 8.)), p(e, edge(i + 1, 8.)), p(e, -edge(i + 1, 3.))], [[0.; 2]; 4], c);
                 }
                 x.solid(m, 0.12, 0.).insert(NotShadowCaster);
@@ -328,7 +388,8 @@ fn flights(x: &mut Ctx) {
         // Rows of lamps where the road comes back
         for k in 0..6 {
             for s in [-1f32, 1.] {
-                let q = t.point(a + l + 1. + k as f32 * 4.5, s * (f.hw - 0.5)) + Vec3::Y * 0.06;
+                let at = a + l + 1. + k as f32 * 4.5;
+                let q = t.point(at, s * (t.frame(at).hw - 0.8)) + Vec3::Y * 0.09;
                 lit.cube(q, Vec3::new(0.35, 0.05, 0.35), Quat::IDENTITY, [0.3, 5., 2.2, 1.]);
             }
         }
@@ -492,6 +553,8 @@ pub fn furniture(x: &mut Ctx) {
         }
     }
 
+    festival(x);
+
     // Start gantry
     let f = t.frame(1.);
     let w = f.hw + t.shoulder + 1.;
@@ -499,11 +562,13 @@ pub fn furniture(x: &mut Ctx) {
 
     // Ornaments standing in the road, and hazards rolling across it
     for &(s, d) in &t.blocks {
-        x.place("block", at(t.point(s, d)).with_rotation(turned(yaw_of(t.frame(s).tan))));
+        let tilt = Quat::from_rotation_arc(Vec3::Y, t.normal(s, d));
+        x.place("block", at(t.point(s, d)).with_rotation(tilt * turned(yaw_of(t.frame(s).tan))));
     }
     for i in 0..t.movers.len() {
         let size = if x.look.roll == Roll::Ball { MOVER_R } else { 1. };
-        x.moving("mover", Transform::from_scale(Vec3::splat(size)), Motion::Hazard { i, kind: x.look.roll });
+        let (model, scale) = t.def().mover_model;
+        x.moving(model, Transform::from_scale(Vec3::splat(size * scale)), Motion::Hazard { i, kind: x.look.roll });
     }
     for i in 0..t.machines.len() {
         machine(x, i);
@@ -516,19 +581,24 @@ pub fn furniture(x: &mut Ctx) {
     let mut last = -100f32;
     for i in 0..t.n {
         let s = i as f32 * t.ds;
-        if t.curv[i].abs() < 0.021 || s - last < 8. || !t.rail[i] || t.bridge[i] > 0. {
+        // Read the bend before reaching it. Space boards farther apart on sweepers.
+        let bend = t.frame(s + 11.).curv;
+        if bend.abs() < 0.014 || s - last < (0.32 / bend.abs()).clamp(9., 18.)
+            || !t.rail[i] || t.gap[i] || t.bridge[i] > 0. || t.tidal(s).is_some() {
             continue;
         }
         last = s;
         let f = t.frame(s);
-        let side = -t.curv[i].signum();
+        let side = -bend.signum();
         let p = t.point(s, side * (f.hw + t.shoulder + 0.9));
         let q = Quat::from_rotation_y(yaw_of(f.tan) + side * -0.9);
         m.cyl(p - Vec3::Y, p + Vec3::Y * 1.5, 0.07, hex(0x8A8F9C), 8);
-        m.cube(p + Vec3::Y * 1.95, Vec3::new(0.95, 0.6, 0.05), q, hex(0x15171F));
+        let center = p + Vec3::Y * 1.95;
+        m.cube(center, Vec3::new(1.05, 0.69, 0.06), q, hex(0xFFE8A0));
+        m.cube(center + q * Vec3::Z * 0.04, Vec3::new(0.98, 0.62, 0.03), q, hex(0x11192D));
         let (tip, c) = (-side, if dark { [6., 4., 0.3, 1.] } else { [1.6, 1.05, 0.05, 1.] });
         for k in [-0.4f32, 0.25] {
-            let at = |a: f32, b: f32| p + Vec3::Y * (1.95 + b) + q * Vec3::new((a + k) * tip, 0., 0.075);
+            let at = |a: f32, b: f32| p + Vec3::Y * (1.95 + b) + q * Vec3::new((a + k) * tip, 0., 0.09);
             for d in [-1f32, 1.] {
                 let mut r = [at(-0.2, d * 0.42), at(0.15, 0.), at(0.42, 0.), at(0.07, d * 0.42)];
                 // Wind whichever way faces the oncoming driver
@@ -614,4 +684,147 @@ fn machine(x: &mut Ctx, i: usize) {
         let tilt = Quat::from_rotation_arc(Vec3::Y, t.normal(k.s, k.d));
         x.glow(m).insert((at(o + Vec3::Y * 0.06).with_rotation(tilt * q), Motion::Warn { i }));
     }
+}
+
+/// Paired sail banners frame the grid. Their broad faces turn towards the
+/// approaching driver, with a swallowtail and a checkered band near the tip.
+fn festival(x: &mut Ctx) {
+    let t = x.t;
+    let colors = match x.look.kerb {
+        Kerb::Stripes(a, b) => [hex(a), hex(b)],
+        Kerb::Glow(a, b) => [lit(a), lit(b)],
+        Kerb::None => [hex(0xEE6840), hex(0xFFCF36)],
+    };
+    let (mut frame, mut cloth) = (Mb::new(), Mb::new());
+    for (k, s) in [-60., -48., -36., -12., 12., 36., 60., 72.].into_iter().enumerate() {
+        let f = t.frame(s);
+        if !f.rail || t.gap[t.at(s)] || t.tidal(s).is_some() {
+            continue;
+        }
+        for side in [-1., 1.] {
+            let base = t.point(s, side * (f.hw + t.shoulder + 0.48));
+            let h = 5.8 + if k % 2 == 0 { 1. } else { 0. };
+            let at = |u: f32, v: f32| {
+                let billow = (v * PI).sin();
+                base + Vec3::Y * (h - v * 3.95 - 0.48 * u * u - 0.48 * v.powi(8) * (2. * u - 1.).abs())
+                    - f.right * side * u * (1.55 + 0.22 * billow)
+                    + f.tan * u * (0.45 + 0.42 * (v * TAU).sin())
+            };
+            frame.cyl(base - Vec3::Y, at(0., 0.), 0.075, hex(0x25344B), 8);
+            frame.tube(&[at(0., 0.), at(0.5, 0.), at(1., 0.)], &[0.065], hex(0xE1E6EE), 6);
+            for j in 0..12 {
+                for i in 0..5 {
+                    let p = |i: usize, j: usize| at(i as f32 / 5., j as f32 / 12.);
+                    let c = match j {
+                        2 | 3 if (i + j) % 2 == 0 => hex(0x172039),
+                        2 | 3 | 9 => hex(0xFFF9DF),
+                        10 | 11 => colors[1 - k % 2],
+                        _ => colors[k % 2],
+                    };
+                    cloth.quad([p(i,j), p(i+1,j), p(i+1,j+1), p(i,j+1)], [[0.; 2]; 4], c);
+                }
+            }
+        }
+    }
+    if frame.len() > 0 {
+        x.solid(frame, 0.35, 0.45);
+        x.cloth(cloth);
+    }
+}
+
+/// A split with its own gateway. The two ends of the island taper to a nose,
+/// following exactly the same profile as the collision surface.
+fn fork(x: &mut Ctx, cut: Cut) {
+    let t = x.t;
+    let (mut m, mut g) = (Mb::new(), Mb::new());
+    let ink = hex(0x1A203B);
+    let trim = hex(0xF7F1DF);
+    let lamp = match cut.route {
+        Route::Cache => [4.2, 2.1, 0.12, 1.],
+        Route::Vault => [4.1, 0.38, 1.4, 1.],
+        Route::Dash => [0.1, 3.7, 3.4, 1.],
+    };
+    let at = |u: f32, d: f32, y: f32| t.point(cut.s + u, d) + Vec3::Y * y;
+    let wall = |u: f32, side: f32, y| at(u, cut.divider() + side * cut.half(cut.s + u).max(0.04), y);
+    for i in -19i32..19 {
+        let a = i as f32;
+        let b = a + 1.;
+        m.quad([wall(a,-1.,0.86), wall(a,1.,0.86), wall(b,1.,0.86), wall(b,-1.,0.86)], [[0.;2];4], ink);
+        for side in [-1., 1.] {
+            let mut q = [wall(a,side,-0.18), wall(b,side,-0.18), wall(b,side,0.86), wall(a,side,0.86)];
+            flip(&mut q, side < 0.);
+            m.quad(q, [[0.;2];4], if i.rem_euclid(4) < 2 { trim } else { ink });
+            g.cyl(wall(a,side,0.85), wall(b,side,0.85), 0.07, lamp, 6);
+        }
+    }
+    // Small landmarks along the spine of the fork. Scale from the actual
+    // model bounds so even the crowns of the trees stay out of the lane.
+    let shape = &x.shapes[cut.ornament];
+    let scale = (0.91 / shape.crown.max(0.01)).min(2.45 / shape.high.max(0.01));
+    for (i, u) in [-10., -5., 0., 5., 10.].into_iter().enumerate() {
+        let p = at(u, cut.divider(), 0.84);
+        let q = turned(yaw_of(t.frame(cut.s + u).tan) + PI);
+        let size = scale * if i % 2 == 0 { 1. } else { 0.73 };
+        x.place(cut.ornament, Transform::from_translation(p).with_rotation(q).with_scale(Vec3::splat(size)));
+    }
+    // The outer foot is beyond the kerb. The inner one sits on the island.
+    // Soft trails hide in the scenery. Gusts have windsocks at the entrance.
+    let arches: &[f32] = match cut.entry {
+        Entry::Soft => &[],
+        Entry::Gust => &[14.],
+        Entry::Needle => &[-15.],
+    };
+    for &u in arches {
+        let p = |d: f32, y: f32| {
+            // Splay the outside foot to the guardrail, clear of the shoulder.
+            let extra = smooth(0., 3.4, d) * smooth(4.6, 1.6, y) * t.shoulder;
+            at(u, cut.side * (8.55 + d + extra), y)
+        };
+        let path = |r: f32| match cut.route {
+            Route::Cache => vec![p(-r,0.5),p(-r,3.6),p(-2.3,5.25),p(0.,5.85),p(2.3,5.25),p(r,3.6),p(r,-0.3)],
+            Route::Dash => vec![p(-r,0.5),p(-r,3.9),p(-2.5,5.1),p(2.5,5.1),p(r,3.9),p(r,-0.3)],
+            Route::Vault => (0..=20).map(|i| {
+                let a = i as f32 * PI / 20.;
+                p(-r * a.cos(), 0.4 + 5.1 * a.sin())
+            }).collect(),
+        };
+        m.tube(&path(3.75), &[0.35], ink, 10);
+        g.tube(&path(3.45), &[0.11], lamp, 8);
+        for side in [-1., 1.] {
+            let post = side * 3.75;
+            m.cyl(p(post,-0.2), p(post,1.4), 0.42, ink, 10);
+            for h in [1., 1.28] {
+                g.cyl(p(post,h), p(post,h+0.13), 0.44, lamp, 10);
+            }
+        }
+        let f = t.frame(cut.s + u);
+        let q = Quat::from_rotation_y(yaw_of(f.tan));
+        let badge = p(0., if cut.route == Route::Dash { 5.1 } else { 5.5 });
+        m.cyl(badge - f.tan * 0.37, badge + f.tan * 0.37, 0.98, ink, 24);
+        g.torus(badge - f.tan * 0.38, q * Quat::from_rotation_x(PI/2.), 0.9, Vec2::splat(0.065), 1., lamp, (32,6));
+        let mark = |x,y| badge + q * Vec3::new(x,y,0.44);
+        match cut.route {
+            Route::Cache => {
+                g.torus(mark(0.,0.), q * Quat::from_rotation_x(PI/2.), 0.48, Vec2::splat(0.08), 1., lamp, (24,6));
+                g.cyl(mark(0.,-0.23),mark(0.,0.23),0.1,lamp,8);
+            }
+            Route::Vault => {
+                g.tube(&[mark(-0.5,0.),mark(0.,0.5),mark(0.5,0.)], &[0.115],lamp,8);
+                g.cyl(mark(0.,-0.53),mark(0.,0.48),0.11,lamp,8);
+            }
+            Route::Dash => {
+                g.tube(&[mark(0.3,0.57),mark(-0.28,0.),mark(0.28,0.),mark(-0.3,-0.57)], &[0.12],lamp,8);
+            }
+        }
+    }
+    // Lead in diagonally so the fork reads before the divider reaches the camera.
+    for i in 0..if cut.entry == Entry::Needle { 4 } else { 0 } {
+        let u = -34. + 4. * i as f32;
+        let d = cut.side * (5. + i as f32 * 1.18);
+        for side in [-1., 1.] {
+            g.tube(&[at(u, d + side * 0.86, 0.085), at(u+1.25,d+cut.side*0.42,0.085)], &[0.105], lamp, 6);
+        }
+    }
+    x.solid(m, 0.44, 0.24);
+    x.glow(g);
 }

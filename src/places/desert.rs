@@ -36,15 +36,16 @@ pub const LOOK: Look = Look {
 pub const PHARAOH: TrackDef = TrackDef {
     name: "Pharaoh's Dunes",
     blurb: "Sandstorms, falling stones, and a flight round the great pyramid",
+    widths: &[(2., 4., 11.), (6., 8., 8.1), (11.25, 13., 11.)],
     path: Path::Corners(1., &[
-        (-240., 0., 50., 7.),
-        (-240., 222., 50., 20.),
-        (-82., 222., 40., 26.),
-        (-82., 92., 35., 30.),
-        (42., 92., 35., 31.),
-        (42., 232., 42., 22.),
-        (222., 232., 50., 11.),
-        (222., 0., 50., 7.),
+        (-233., 0., 68., 7.),
+        (-207., 248., 50., 26.),
+        (-53., 203., 42., 34.),
+        (-81., 74., 32., 37.),
+        (41., 78., 36., 40.),
+        (94., 267., 46., 25.),
+        (236., 174., 52., 11.),
+        (201., 0., 62., 7.),
     ]),
     land: Land::Dunes(15.),
     look: &LOOK,
@@ -57,12 +58,17 @@ pub const PHARAOH: TrackDef = TrackDef {
     machines: &[machine(6.35, -0.5, Act::Stomp(3.4), 4., 0.), machine(6.65, 0.5, Act::Stomp(3.4), 4., 0.5), machine(12.75, 0., Act::Vent, 4., 0.)],
     zones: &[zone(14.2, 14.8, (-1., 1.), Does::Wind(9.)), zone(4.2, 4.42, (0.1, 1.), Does::Bog(0.6))],
     glides: &[(10.12, 11.3)],
+    hoops: &[(10.421, 0.65, 0.0), (10.748, 0.18, 1.3), (11.035, -0.31, 2.0)],
     arches: &[0.5, 5.5, 8.05, 13.5],
     surf: &[(5.5, 9.5, 1), (14.1, 14.9, 2)],
+    shortcut: Some((663., Route::Cache, Entry::Soft, "cat")),
+    boxes: &[(171., Lineup::Split), (251., Lineup::Right), (393., Lineup::Left), (875., Lineup::Right), (1117., Lineup::Sweep), (1373., Lineup::Left)],
+    pads: &[(171., 0.), (393., 0.51), (534., -0.51), (780., -0.26), (972., 0.55), (1276., -0.47)],
     ..BASE
 };
 
 fn pharaoh(x: &mut Ctx) {
+    x.tunnel(&["arch"], (8.45, 9.55), 16., 1.25, Some([1., 0.63, 0.25]));
     x.arches("arch", 1.);
     // The great pyramid fills the first loop of the road
     x.landmarks(&["pyramid", "cat"], true, 2.2);
@@ -121,21 +127,22 @@ const DUSK: Look = Look {
 pub const OASIS: TrackDef = TrackDef {
     name: "Oasis Bazaar",
     blurb: "Tight market streets at dusk, where a wrong turn costs the pots",
+    widths: &[(2., 3.5, 9.8), (6., 8., 7.4), (14.85, 16., 10.)],
     path: Path::Corners(1.06, &[
-        (170., 0., 24., 6.),
-        (170., 72., 22., 6.),
-        (92., 72., 22., 6.),
-        (92., 142., 22., 7.),
-        (195., 152., 26., 9.),
-        (222., 245., 35., 11.),
-        (112., 292., 35., 11.),
-        (50., 222., 28., 10.),
-        (-52., 245., 35., 9.),
-        (-72., 142., 28., 7.),
-        (-165., 152., 28., 6.),
-        (-182., 72., 20., 6.),
-        (-235., 72., 20., 6.),
-        (-235., 0., 24., 6.),
+        (154., 0., 27., 6.),
+        (154., 81., 24., 6.),
+        (82., 81., 22., 7.),
+        (82., 154., 23., 10.),
+        (216., 143., 30., 14.),
+        (240., 248., 41., 18.),
+        (114., 262., 33., 19.),
+        (21., 183., 26., 14.),
+        (-71., 285., 35., 10.),
+        (-128., 163., 29., 7.),
+        (-206., 148., 32., 6.),
+        (-206., 68., 23., 6.),
+        (-124., 68., 21., 6.),
+        (-124., 0., 24., 6.),
     ]),
     land: Land::Pools(2.),
     look: &DUSK,
@@ -153,10 +160,13 @@ pub const OASIS: TrackDef = TrackDef {
     surf: &[(3.5, 9.5, 1), (19.5, 21.5, 1)],
     paved: &[(21.5, 10.)],
     tide: (4., 4.),
+    boxes: &[(155., Lineup::Left), (335., Lineup::Right), (474., Lineup::Sweep), (690., Lineup::Split), (939., Lineup::Left), (1183., Lineup::Right), (1329., Lineup::Sweep)],
+    pads: &[(155., 0.47), (301., -0.49), (601., 0.45), (730., -0.14), (939., 0.53), (1183., -0.51), (1391., 0.49)],
     ..BASE
 };
 
 fn oasis(x: &mut Ctx) {
+    sails(x, 3.85, 6, [0xDA3E31, 0xFFA41A, 0x009E9F]);
     x.arches("arch", 0.92);
     x.town(&["house0", "house1", "house2"], (21.6, 9.9), 3, 5.5, 1.2);
     x.row(&["stall0", "jars", "stall1", "stall2"], (22., 9.5), 9.5, 0., 0.9, 1.);

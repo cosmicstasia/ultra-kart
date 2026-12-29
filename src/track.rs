@@ -79,6 +79,7 @@ pub const WALL_AT: f32 = 0.8;
 pub struct Zone {
     pub from: f32,
     pub to: f32,
+    /// Fractions of the local half-width, even after resolving distances.
     pub lat: (f32, f32),
     pub does: Does,
 }
@@ -181,6 +182,10 @@ pub struct TrackDef {
     /// Half-width of a `Path::Corners`, and stretches that differ: from, to, half-width.
     pub width: f32,
     pub widths: &'static [(f32, f32, f32)],
+    /// Apex distance in metres, reward, entry challenge and divider model.
+    pub shortcut: Option<(f32, Route, Entry, &'static str)>,
+    /// Magnetic lanes in metres from the grid, with signed rise per lateral metre.
+    pub hover: &'static [(f32, f32, f32)],
     /// Stretches without a guard rail.
     pub open: &'static [(f32, f32)],
     pub shoulder: f32,
@@ -189,12 +194,14 @@ pub struct TrackDef {
     /// Share of normal gravity.
     pub gravity: f32,
     pub ramps: &'static [RampDef],
-    /// Left empty, sensible places are found for these three.
+    /// Metres from the start, then fraction of local half-width or box formation.
     pub pads: &'static [(f32, f32)],
-    pub boxes: &'static [f32],
+    pub boxes: &'static [(f32, Lineup)],
     /// Solid ornaments standing in the road.
     pub blocks: &'static [(f32, f32)],
     pub movers: &'static [Mover],
+    /// Hazard mesh and scale, independent of other courses using the same pack.
+    pub mover_model: (&'static str, f32),
     pub machines: &'static [MachineDef],
     pub zones: &'static [Zone],
     /// Missing road: where, and how many metres.
@@ -227,6 +234,8 @@ pub const BASE: TrackDef = TrackDef {
     tune: crate::audio::BASE_TUNE,
     width: 8.5,
     widths: &[],
+    shortcut: None,
+    hover: &[],
     open: &[],
     shoulder: 4.,
     steep: 5.,
@@ -236,6 +245,7 @@ pub const BASE: TrackDef = TrackDef {
     boxes: &[],
     blocks: &[],
     movers: &[],
+    mover_model: ("mover", 1.),
     machines: &[],
     zones: &[],
     gaps: &[],
@@ -263,9 +273,56 @@ pub struct Ramp {
     pub h: f32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Route {
+    Cache,
+    Dash,
+    Vault,
+}
+
+/// Longitudinal offsets in metres and lateral positions in road half-widths.
+/// A split leaves the centre free for a pad. The half-rows leave a whole lane.
+#[derive(Clone, Copy, Debug)]
+pub enum Lineup { Left, Right, Split, Sweep }
+
+impl Lineup {
+    fn slots(self) -> &'static [(f32, f32)] {
+        match self {
+            Self::Left => &[(-3., -0.76), (0., -0.41), (3., -0.06)],
+            Self::Right => &[(-3., 0.76), (0., 0.41), (3., 0.06)],
+            Self::Split => &[(-3., -0.76), (-3., 0.76), (2., -0.41), (2., 0.41)],
+            Self::Sweep => &[(-6., -0.72), (-2., -0.24), (2., 0.24), (6., 0.72)],
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Entry { Needle, Soft, Gust }
+
+/// The narrow path follows the inside radius of a bend. Both paths use the
+/// same progress samples, so there is no checkpoint skip when they rejoin.
+#[derive(Clone, Copy, Debug)]
+pub struct Cut {
+    pub route: Route,
+    pub entry: Entry,
+    pub ornament: &'static str,
+    pub s: f32,
+    pub side: f32,
+}
+impl Cut {
+    pub fn center(self) -> f32 { self.side * 8.8 }
+    pub fn divider(self) -> f32 { self.side * 4.8 }
+    pub fn half(self, s: f32) -> f32 {
+        let dist = (s - self.s).abs();
+        let pinch = if self.entry == Entry::Needle { 1.18 * smooth(14., 4., dist) } else { 0. };
+        (0.94 + pinch) * smooth(19., 14., dist)
+    }
+}
+
 #[derive(Resource, Clone)]
 pub struct Track {
     pub index: usize,
+    pub cut: Option<Cut>,
     pub shoulder: f32,
     pub n: usize,
     pub ds: f32,
@@ -284,7 +341,7 @@ pub struct Track {
     pub ramps: Vec<Ramp>,
     /// s, lateral metres
     pub pads: Vec<(f32, f32)>,
-    pub boxes: Vec<f32>,
+    pub boxes: Vec<(f32, f32)>,
     /// s, lateral metres, and metres above the road
     pub coins: Vec<(f32, f32, f32)>,
     /// s, lateral metres
@@ -292,7 +349,7 @@ pub struct Track {
     /// s, reach in metres, rate
     pub movers: Vec<Mover>,
     pub machines: Vec<Machine>,
-    /// From and to in metres, and across the road in metres.
+    /// From and to in metres, lateral bounds as fractions of the current half-width.
     pub zones: Vec<Zone>,
     pub gap: Vec<bool>,
     /// Where each flight starts, and its length in metres.
@@ -337,6 +394,14 @@ pub struct Frame {
     pub rail: bool,
     pub line: f32,
     pub bridge: f32,
+}
+
+impl Frame {
+    /// Height of the banked deck under this lane. Clamp at the edge so
+    /// driving off the low side cannot lower the fall threshold indefinitely.
+    pub fn deck(&self, d: f32) -> f32 {
+        self.pos.y + self.bank * d.clamp(-self.hw, self.hw)
+    }
 }
 
 /// Wind strength over time, -0.3 to 1: a swell with a lull to it.
@@ -496,11 +561,19 @@ fn turns(segs: &[Seg], d: &TrackDef) -> Line {
     let wide: Vec<f32> = (0..n)
         .map(|i| d.widths.iter().find(|w| within(i as f32 / n as f32, at(w.0), at(w.1))).map_or(d.width, |w| w.2))
         .collect();
-    let wide = blur(&wide, 12);
+    let wide = blur(&blur(&wide, 15), 9);
+    // Keep the runway and touchdown at their authored clearance. Ease the
+    // passing lanes back in only once the kart is clear of the jump.
+    let runways = d.glides.iter().map(|&(a, b)| (at(a), at(b)))
+        .chain(d.gaps.iter().map(|&(a, metres)| (at(a), at(a) + (metres + 12.) / n as f32)))
+        .collect::<Vec<_>>();
     let pts = (0..n)
         .map(|i| {
+            let u = i as f32 / n as f32;
+            let clearance = runways.iter().map(|&(a, b)| (a - u).max(u - b) * n as f32).fold(f32::INFINITY, f32::min);
+            let width = mix(d.width, wide[i], smooth(12., 44., clearance));
             let open = d.open.iter().any(|o| within(i as f32 / n as f32, at(o.0), at(o.1)));
-            (Vec4::new(line[i].x, high[i], line[i].y, wide[i]), !open)
+            (Vec4::new(line[i].x, high[i], line[i].y, width), !open)
         })
         .collect();
     Line { pts, starts }
@@ -513,6 +586,11 @@ fn place(starts: &[f32], at: f32) -> f32 {
     }
     let k = (at.max(0.) as usize).min(starts.len() - 1);
     mix(starts[k], starts.get(k + 1).copied().unwrap_or(1.), at - k as f32).rem_euclid(1.)
+}
+
+/// Metres behind the line and to the right, shared by the paint and the karts.
+pub fn grid_slot(slot: usize) -> (f32, f32) {
+    (7. + slot as f32 * 4.2, if slot % 2 == 0 { -3.2 } else { 3.2 })
 }
 
 impl Track {
@@ -559,7 +637,7 @@ impl Track {
         let tidal: Vec<Tidal> = d.tidal.iter().map(|t| Tidal { from: w(t.from), to: w(t.to), ..*t }).collect();
         // Split and tidal stretches lie flat, so the water meets them evenly
         let flat = |i: usize| tidal.iter().any(|w| (w.from - 0.02..w.to + 0.02).contains(&(i as f32 / n as f32)));
-        let bank = blur(&(0..n).map(|i| if flat(i) { 0. } else { (-curv[i] * d.steep).clamp(-0.26, 0.26) }).collect::<Vec<_>>(), 6);
+        let mut bank = blur(&(0..n).map(|i| if flat(i) { 0. } else { (-curv[i] * d.steep).clamp(-0.26, 0.26) }).collect::<Vec<_>>(), 6);
         let line = blur(
             &(0..n).map(|i| if flat(i) { 0. } else { (curv[i] * 40.).clamp(-1., 1.) * hw[i] * 0.55 }).collect::<Vec<_>>(),
             10,
@@ -572,6 +650,21 @@ impl Track {
         for g in &flights {
             if !near(&ramps, g.0) {
                 ramps.push(launch(g.0));
+            }
+        }
+        // Fade out crossfall at touchdown. Otherwise the raised edge of a banked
+        // landing can protrude above the lowest dive path on the outside.
+        for &(_, end) in &flights {
+            for (i, slope) in bank.iter_mut().enumerate() {
+                *slope *= smooth(4., 32., (i as f32 * ds - end * len).abs());
+            }
+        }
+        // The entire deck (including the kerbs and collision surface) rolls
+        // gradually after the entry gate and levels out before the exit.
+        for &(start, end, slope) in d.hover {
+            for (i, b) in bank.iter_mut().enumerate() {
+                let s = i as f32 * ds;
+                *b = mix(*b, slope, smooth(0., 68., (s - start).min(end - s)));
             }
         }
         let gaps: Vec<(f32, f32)> = d.gaps.iter().map(|g| (w(g.0), g.1)).collect();
@@ -595,35 +688,10 @@ impl Track {
         let machines: Vec<Machine> = d.machines.iter().map(|m| Machine { s: w(m.at) * len, d: m.lat * hw[at(w(m.at))], act: m.act, every: m.every, phase: m.phase }).collect();
         let blocks: Vec<(f32, f32)> = d.blocks.iter().map(|&(f, l)| (w(f) * len, l * hw[at(w(f))])).collect();
         let movers: Vec<Mover> = d.movers.iter().map(|&(f, a, r)| (w(f) * len, a * hw[at(w(f))], r)).collect();
-        // Look for a straight, empty bit of road near where one is wanted
-        let mut taken: Vec<f32> = ramps.iter().map(|r| r.at * len + 6.).chain(blocks.iter().map(|b| b.0)).chain(movers.iter().map(|b| b.0)).chain(machines.iter().map(|b| b.s)).collect();
-        let gap_ = &gap;
-        let curv_ = &curv;
-        let mut seek = |want: f32, clear: f32| -> f32 {
-            let round = |a: f32, b: f32| ((b - a + len / 2.).rem_euclid(len) - len / 2.).abs();
-            let good = |s: f32| {
-                let i = at(s / len);
-                (0..14).all(|k| !gap_[(i + n + k - 7) % n]) && curv_[i].abs() < 0.012 && round(s, 0.) > 22. && taken.iter().all(|t| round(*t, s) > clear)
-            };
-            let s = (0..160).map(|k| (want * len + if k % 2 == 0 { 2. } else { -2. } * (k / 2) as f32).rem_euclid(len)).find(|s| good(*s)).unwrap_or(want * len);
-            taken.push(s);
-            s
-        };
-        let mut boxes: Vec<f32> = if d.boxes.is_empty() { [0.12, 0.36, 0.61, 0.85].map(|f| seek(f, 20.)).to_vec() } else { d.boxes.iter().map(|f| w(*f) * len).collect() };
-        if d.boxes.is_empty() {
-            // Something to fly for as well
-            boxes.extend(glides.iter().map(|g| mix(g.0, g.1, 0.53) * len));
-        }
-        let mut pads: Vec<(f32, f32)> = if d.pads.is_empty() {
-            [(0.06, 0.4), (0.25, -0.4), (0.48, 0.35), (0.72, -0.35), (0.93, 0.4)].map(|(f, l)| (seek(f, 14.), l)).map(|(s, l)| (s, l * hw[at(s / len)])).to_vec()
-        } else {
-            d.pads.iter().map(|&(f, l)| (w(f) * len, l * hw[at(w(f))])).collect()
-        };
-        if d.pads.is_empty() {
-            pads.extend(flights.iter().map(|g| (g.0 * len - 19., 0.)));
-        }
+        let pads = d.pads.iter().map(|&(s, lat)| (s, lat * hw[at(s / len)])).collect();
         let mut t = Self {
             index,
+            cut: None,
             coins: vec![],
             shoulder: d.shoulder,
             n,
@@ -634,11 +702,11 @@ impl Track {
                 .map(|r| Ramp { s: r.at * len, lat: r.lat * hw[at(r.at)], half: r.half.min(hw[at(r.at)] + d.shoulder), len: r.len, h: r.h })
                 .collect(),
             pads,
-            boxes,
+            boxes: vec![],
             blocks,
             movers,
             machines,
-            zones: d.zones.iter().map(|z| { let h = hw[at(w(z.from))]; Zone { from: w(z.from) * len, to: w(z.to) * len, lat: (z.lat.0 * h, z.lat.1 * h), does: z.does } }).collect(),
+            zones: d.zones.iter().map(|z| Zone { from: w(z.from) * len, to: w(z.to) * len, ..*z }).collect(),
             gap,
             hoops: hoops.iter().map(|&(f, l, y)| (f * len, l * hw[at(f)], y)).collect(),
             glides: glides.iter().map(|&(a, b)| (a * len, (b - a) * len)).collect(),
@@ -663,8 +731,38 @@ impl Track {
             rail,
             line,
         };
+        t.build_cut();
+        for &(s, lineup) in d.boxes {
+            for &(ahead, lat) in lineup.slots() {
+                let q = s + ahead;
+                t.boxes.push((q, lat * t.frame(q).hw));
+            }
+        }
         t.coins = t.mint();
         t
+    }
+
+    fn build_cut(&mut self) {
+        let Some((s, route, entry, ornament)) = self.def().shortcut else { return };
+        let cut = Cut { s, side: self.frame(s).curv.signum(), route, entry, ornament };
+        self.cut = Some(cut);
+        let side = cut.side;
+        let lane = if side > 0. { (0.48, 1.) } else { (-1., -0.48) };
+        match entry {
+            Entry::Soft => self.zones.push(zone(s - 20., s + 4., lane, Does::Bog(0.47))),
+            Entry::Gust => self.zones.push(zone(s - 24., s + 15., lane, Does::Wind(-side * 9.))),
+            Entry::Needle => {}
+        }
+        match route {
+            Route::Dash => self.pads.push((s + 8., cut.center())),
+            Route::Vault => self.ramps.push(Ramp { s: s + 5., lat: cut.center(), half: 2.4, len: 9., h: 1.45 }),
+            Route::Cache => {}
+        }
+        for i in 0..self.n {
+            let distance = (i as f32 * self.ds - cut.s).abs();
+            let a = smooth(55., 20., distance);
+            self.hw[i] = mix(self.hw[i], 12., a);
+        }
     }
 
     /// Lay out the coins: strings, rows, slants and risky edges in turn, wherever the road is clear.
@@ -676,16 +774,37 @@ impl Track {
             (0..8).all(|k| !self.gap[(i + self.n + k - 4) % self.n])
                 && d.abs() < self.frame(s).hw - 1.2
                 && apart(0., 12.)
-                && self.boxes.iter().all(|b| apart(*b, 7.))
+                && self.boxes.iter().all(|b| apart(b.0, 6.) || (b.1 - d).abs() > 2.)
                 && self.blocks.iter().all(|b| apart(b.0, 8.) || (d - b.1).abs() > BLOCK_R + 2.)
                 && self.machines.iter().all(|m| apart(m.s, 6.) || (d - m.d).abs() > Self::reach(m) + 1.)
                 && self.pads.iter().all(|p| apart(p.0 + 2., 5.) || (d - p.1).abs() > 2.6)
                 // Nothing under water, or inside the wall of a split
                 && self.low(s, d) < 0.3
-                && self.wall(s).is_none_or(|w| (d - WALL_AT).abs() > w + 1.6)
+                && self.divider(s).is_none_or(|(at, w)| (d - at).abs() > w + 1.6)
                 && out.iter().all(|c| apart(c.0, 1.5) || (c.1 - d).abs() > 1.5)
         };
-        let groups = (self.len / 84.).round();
+        if let Some(cut) = self.cut {
+            let n = if cut.route == Route::Cache { 7 } else { 3 };
+            for j in 0..n {
+                let s = cut.s - 16. + 5. * j as f32;
+                if free(s, cut.center(), &out) {
+                    out.push((s, cut.center(), 0.));
+                }
+            }
+        }
+        // Trace the approach to the widest outside boosts.
+        for &(s, d) in &self.pads {
+            let f = self.frame(s);
+            if d.abs() < f.hw * 0.5 || d * f.curv >= 0. { continue; }
+            for k in 0..3 {
+                let q = s - 15. + k as f32 * 5.;
+                let lat = d * (0.74 + 0.13 * k as f32);
+                if free(q, lat, &out) {
+                    out.push((q, lat, self.ramp_height(q, lat)));
+                }
+            }
+        }
+        let groups = (self.len / 93.).round();
         for g in 0..groups as usize {
             let s0 = (g as f32 + 0.5) / groups * self.len;
             let f = self.frame(s0);
@@ -718,7 +837,7 @@ impl Track {
             }
             for u in [0.35, 0.5, 0.65] {
                 let s = (w[0].0 + run * u).rem_euclid(self.len);
-                if self.boxes.iter().all(|b| self.delta(*b, s).abs() > 6.) {
+                if self.boxes.iter().all(|b| self.delta(b.0, s).abs() > 6.) {
                     out.push((s, mix(w[0].1, w[1].1, u), self.cruise(s) + mix(w[0].2, w[1].2, u)));
                 }
             }
@@ -766,6 +885,10 @@ impl Track {
                 Low::Right => [0., smooth(WALL_AT + 1., WALL_AT - 0.5, d), 0.],
             });
         }
+        if let Some(cut) = self.cut {
+            let lane = smooth(4.3, 6.1, cut.side * d) * smooth(31., 16., (cut.s - s).abs());
+            lay(lane, if cut.route == Route::Dash { [0., 1., 0.] } else { [0., 0., 1.] });
+        }
         w
     }
     /// Whether the liquid rises and falls.
@@ -780,11 +903,12 @@ impl Track {
             if a < 0. || b < 0. {
                 continue;
             }
-            let on = lat > z.lat.0 && lat < z.lat.1;
+            let width = self.frame(s).hw;
+            let on = lat > z.lat.0 * width && lat < z.lat.1 * width;
             match z.does {
                 Does::Belt(v) if on => along += v,
                 Does::Bog(k) if on => top = top.min(k),
-                Does::Wind(v) => side += v * gust(clock) * smooth(0., 12., a) * smooth(0., 12., b),
+                Does::Wind(v) if on => side += v * gust(clock) * smooth(0., 12., a) * smooth(0., 12., b),
                 _ => {}
             }
         }
@@ -859,7 +983,11 @@ impl Track {
     /// If the road is missing at `s`, where it picks up again.
     pub fn past_gap(&self, s: f32) -> Option<f32> {
         let i = self.at(s);
-        self.gap[i].then(|| (i..i + self.n).find(|k| !self.gap[k % self.n]).unwrap() as f32 * self.ds)
+        self.gap[i].then(|| {
+            // Aim inside the first intact sample so rounding cannot put a rescue back in the gap.
+            let end = (i..i + self.n).find(|k| !self.gap[k % self.n]).unwrap();
+            (end as f32 + 0.5) * self.ds
+        })
     }
     /// How far into a flight `s` is, and how far there is to go.
     pub fn flight(&self, s: f32) -> Option<(f32, f32)> {
@@ -944,6 +1072,12 @@ impl Track {
     pub fn wall(&self, s: f32) -> Option<f32> {
         self.tidal(s).filter(|w| w.0.kind == Low::Right && w.1 > 0.6).map(|w| WALL * smooth(0.6, 0.8, w.1))
     }
+    pub fn divider(&self, s: f32) -> Option<(f32, f32)> {
+        if let Some(cut) = self.cut.filter(|c| c.half(s) > 0.) {
+            return Some((cut.divider(), cut.half(s)));
+        }
+        self.wall(s).map(|w| (WALL_AT, w))
+    }
     /// Sea level once the leader has covered `laps` of `total`.
     pub fn sea(&self, laps: f32, total: f32) -> f32 {
         let (low, high) = self.def().tide;
@@ -967,6 +1101,12 @@ impl Track {
             _ => (-hw, hw),
         }
     }
+    /// Wheels unfold over the first and last 16 metres, even in reverse.
+    pub fn hover(&self, s: f32) -> f32 {
+        self.def().hover.iter().find_map(|&(a, b, _)| {
+            (a..=b).contains(&s).then(|| smooth(0., 16., (s - a).min(b - s)))
+        }).unwrap_or(0.)
+    }
     /// Drivable surface height, or None over open air.
     pub fn ground(&self, s: f32, d: f32) -> Option<f32> {
         let f = self.frame(s);
@@ -986,9 +1126,13 @@ impl Track {
         if self.tidal(s).is_some() {
             g -= self.low(s + 0.5, d) - self.low(s - 0.5, d);
             bank -= self.low(s, d + 0.5) - self.low(s, d - 0.5);
+            // The dividing wall itself is never driven on.
+            bank = bank.clamp(-0.6, 0.6);
+        } else if self.hover(s) > 0. {
+            // A changing crossfall pitches the outer lanes in opposite directions.
+            g += d * (self.frame(s + 0.5).bank - self.frame(s - 0.5).bank);
+            g /= (1. - d * f.curv).max(0.5);
         }
-        // The dividing wall itself is never driven on
-        let bank = bank.clamp(-0.6, 0.6);
         (f.right + Vec3::Y * bank).cross(f.tan + Vec3::Y * g).normalize()
     }
     /// Distance to the nearest centreline sample, and its index.
@@ -1199,6 +1343,28 @@ mod tests {
     }
 
     #[test]
+    fn hover_lanes_roll_smoothly_on_solid_road() {
+        for (i, def) in TRACKS.iter().enumerate().filter(|(_, d)| !d.hover.is_empty()) {
+            let t = Track::new(i);
+            for &(a, b, bank) in def.hover {
+                let mid = (a + b) / 2.;
+                assert!(a > 60. && b < t.len && b - a > 140.);
+                assert_eq!([t.hover(a), t.hover(mid), t.hover(b)], [0., 1., 0.]);
+                assert!((t.frame(mid).bank - bank).abs() < 0.001);
+                for m in a as usize..=b as usize {
+                    let s = m as f32;
+                    let f = t.frame(s);
+                    assert!((f.bank - t.frame(s - 1.).bank).abs() < 0.04, "{} at {s}", def.name);
+                    assert!(t.flight(s).is_none() && t.tidal(s).is_none());
+                    for d in [-f.hw, 0., f.hw] {
+                        assert!(t.ground(s, d).is_some_and(|h| (h - t.point(s, d).y).abs() < 0.001));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn locate_round_trips() {
         for i in 0..TRACKS.len() {
             let t = Track::new(i);
@@ -1207,7 +1373,13 @@ mod tests {
                 let d = ((k % 13) as f32 - 6.) * 0.9;
                 let (s2, d2) = t.locate(t.point(s, d), s + 5.);
                 assert!(t.delta(s, s2).abs() < 0.4 && (d - d2).abs() < 0.2, "{i} {s} {d} -> {s2} {d2}");
-                assert!(t.normal(s, d).y > 0.8);
+                let up = t.normal(s, d);
+                if t.hover(s) > 0. {
+                    let across = t.point(s, d + 1.) - t.point(s, d);
+                    assert!(up.y > 0.65 && up.dot(across).abs() < 0.001);
+                } else {
+                    assert!(up.y > 0.8);
+                }
             }
         }
     }
@@ -1260,6 +1432,84 @@ mod tests {
                 assert!(worst.0 > 0.5, "{}", t.def().name);
             }
         }
+    }
+
+    #[test]
+    fn inside_routes_save_distance() {
+        for i in 0..TRACKS.len() {
+            let t = Track::new(i);
+            let Some(cut) = t.cut else { continue };
+            let path = |d: f32| {
+                let p = |j: i32| t.point(cut.s + j as f32, d * smooth(46., 19., j.abs() as f32));
+                (-46..46).map(|j| p(j).distance(p(j+1))).sum::<f32>()
+            };
+            let ramp = t.ramps.iter().find(|r| (r.s - cut.s).abs() < 20.);
+            assert_eq!(ramp.is_some(), cut.route == Route::Vault);
+            if cut.route == Route::Dash {
+                assert!(t.pads.contains(&(cut.s + 8., cut.center())));
+            }
+            if cut.route == Route::Cache {
+                for j in 0..7 {
+                    let s = cut.s - 16. + 5. * j as f32;
+                    assert!(t.coins.contains(&(s, cut.center(), 0.)), "{} missing coin {j}", t.def().name);
+                }
+            }
+            let saved = path(0.) - path(cut.center());
+            assert!(saved > 2., "{}: {saved}", t.def().name);
+            for j in -19..=19 {
+                let s = cut.s + j as f32;
+                assert!(t.ground(s, cut.center()).is_some() && t.tidal(s).is_none(), "{}", t.def().name);
+                assert!(t.frame(s).hw >= cut.center().abs() + 2.5);
+                assert!(t.blocks.iter().all(|b| (s-b.0).abs() > 4.));
+            }
+            println!("{} {:.1} {:?} saves {:.2}", t.def().name, cut.s, cut.side, saved);
+        }
+    }
+
+    #[test]
+    fn passing_lanes_have_smooth_edges_and_room_for_the_grid() {
+        for i in 0..TRACKS.len() {
+            let t = Track::new(i);
+            let name = t.def().name;
+            for j in 0..t.n {
+                let change = (t.hw[j] - t.hw[(j + 1) % t.n]).abs() / t.ds;
+                assert!(change < 0.25, "{name} abrupt edge at {j}: {change}");
+            }
+            for slot in 0..crate::race::FIELD {
+                let (back, lat) = grid_slot(slot);
+                assert!(t.frame(-back).hw > lat.abs() + 1.65 && !t.gap[t.at(-back)], "{name}");
+            }
+            for &(s, d) in &t.pads {
+                for j in 0..=5 {
+                    let q = s + j as f32;
+                    assert!(!t.gap[t.at(q)] && t.frame(q).hw >= d.abs() + 1.9, "{name} pad at {s}");
+                    assert!(t.divider(q).is_none_or(|(at, w)| (at-d).abs() > w+1.9), "{name} pad in divider {s}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn authored_pickups_are_reachable() {
+        let mut bad = vec![];
+        for i in 0..TRACKS.len() {
+            let t = Track::new(i);
+            assert!(t.def().boxes.len() >= 4 && t.pads.len() >= 4);
+            for &(s, d, _) in &t.hoops {
+                assert!(t.flight(s).is_some() && d.abs() + HOOP_R <= t.airspace(s), "{} hoop at {s}", t.def().name);
+            }
+            for &(s,d) in &t.boxes {
+                if s >= t.len || (t.gap[t.at(s)] && t.flight(s).is_none())
+                    || t.ramp_height(s,d) > 0. || t.divider(s).is_some_and(|(a,w)| (d-a).abs()<w+1.5)
+                    || t.pads.iter().any(|p| (p.0+2.5-s).abs()<5. && (p.1-d).abs()<2.95)
+                    || t.blocks.iter().any(|p| (p.0-s).abs()<8.)
+                    || t.machines.iter().any(|m| (m.s-s).abs()<9.)
+                    || t.movers.iter().any(|p| (p.0-s).abs()<9.) {
+                    bad.push(format!("{} at {s}m, lateral {d}",t.def().name));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
     }
 
     #[test]

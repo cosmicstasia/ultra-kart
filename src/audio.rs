@@ -48,13 +48,15 @@ pub enum Sfx {
     Cheer,
     Coin,
     Strike,
+    Bass,
+    Dive,
 }
-const ALL: [Sfx; 37] = {
+const ALL: [Sfx; 39] = {
     use Sfx::*;
     [
         Beep, Go, Boost, Hop, Tier, Bump, Hit, Boom, Pickup, Ready, Shoot, Splat, Shield, Clink, Pulse, Overdrive, Trick, Lap,
         Win, Lose, Fall, Move, Select, Phantom, Wind, Swarm, Warn, Slam, Steam, Zap, Boing, Crash,
-        Splash, Rocket, Cheer, Coin, Strike,
+        Splash, Rocket, Cheer, Coin, Strike, Bass, Dive,
     ]
 };
 
@@ -250,6 +252,18 @@ fn synth(s: Sfx) -> Vec<f32> {
             (saw(ph) * 0.5 + saw(ph * 1.5) * 0.3) * 0.5 * (0.6 + 0.4 * sin(t * 31.)) * (-t * 2.6).exp()
         }),
         Sfx::Boing => tone(0.45, |t, _| sin(t * (190. + 70. * sin(t * 9.) + 330. * t)) * 0.45 * (-t * 7.).exp()),
+        // A bent, double-reed blast with a short sub-bass kick.
+        Sfx::Bass => tone(0.7, |t, r| {
+            ph += (164. + 34. * (-t * 16.).exp() - 26. * t + 2. * sin(t * 12.)) / SR;
+            let reed = (sin(ph) + 0.6 * sin(1.51 * ph) + 0.34 * sin(3. * ph)).tanh();
+            let air = r.range(-1., 1.) * (-t * 22.).exp();
+            (reed + 0.35 * sin(ph * 0.5) + 0.27 * air) * 0.51 * (t * 110.).min(1.) * (-t * 4.).exp()
+        }),
+        Sfx::Dive => tone(1.15, |t, _| {
+            ph += (1140. - t * 660.) / SR;
+            let pulse = (t * (3. + 2. * t)).fract();
+            (sin(ph) + 0.28 * sin(2. * ph)) * 0.23 * smooth(0., 0.06, pulse) * smooth(0.7, 0.3, pulse)
+        }),
         Sfx::Warn => tone(0.34, |t, _| (sq(t * 990.) * 0.12 + sin(t * 990.) * 0.25) * if (t * 9.).fract() < 0.55 { 1. } else { 0. }),
         // Two coins struck together, the second a little after
         Sfx::Coin => tone(0.42, |t, _| {
@@ -1047,7 +1061,7 @@ pub fn loops(
         let r = &mut rev[l.0].1;
         let k = who(l.0);
         let slide = k.filter(|k| on && k.grounded && (k.drift_dir != 0. || k.spin_t > 0.2));
-        // Tyres cry louder the further round the kart is
+        // Tires cry louder the further round the kart is
         *r = damp(*r, slide.map_or(0., |k| 0.07 + 0.16 * (k.slip.abs() / 0.45).min(1.)) * share, 14., dt);
         x.set_volume(Volume::Linear(*r));
         if let Some(k) = k {

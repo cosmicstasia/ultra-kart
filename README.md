@@ -8,13 +8,13 @@ kart, and you can take any of them apart in the garage.
 
 - **16 racers,** from Ferris, Tux and the Go gopher to a triceratops
 - **16 karts,** including a teapot, a bathtub, a steam engine and a flying saucer
-- **32 tracks in eight cups,** with jumps, gliding and rising tides, and a song for each
+- **32 tracks in eight cups,** with 24 optional forks, a tidal route and a song for every course
 - **Four speed classes,** from 50cc to 200cc, with trophies to win in each
-- **15 items,** most of which can be aimed, dodged or blocked
+- **17 items,** most of which can be aimed, dodged or blocked
 - **Split screen for up to four,** on controllers or a shared keyboard
 - **One file to download,** with nothing to install and no account
 
-[Play it](#play-it) · [Controls](#controls) · [Garage](#garage) · [Items](#items) · [Work on it](#work-on-it) · [Licence](#licence)
+[Play it](#play-it) · [Controls](#controls) · [Garage](#garage) · [Items](#items) · [Work on it](#work-on-it) · [License](#license)
 
 ![All sixteen racers in the karts they start with](docs/karts.jpg)
 
@@ -83,6 +83,18 @@ If the prompts show A and B, set **Options > Button labels** to PlayStation.
   you, and Goo Traps and Decoy Crystals can be lobbed ahead. On a keyboard, hold look back instead.
 - **Orbit Blades:** press the item button with empty hands to fling them one at a time, either way.
 
+### Magnetic hover sections
+
+![A side-by-side Flux Link and a banked section on Orbit Station](docs/hover.jpg)
+
+Cyan gates lift your kart and fold the wheels flat. Drifts charge **18% faster**.
+Brush a rival side by side at speed for **Flux Link**. Both drivers get a 0.65 second
+boost, then the coils need 1.5 seconds to recharge. Amber gates put you back on tires.
+
+Try Neon Skyway for an early chance to link in a crowd, or Orbit Station for a long
+bank above open space. Gearspire, Abyss Trench, Motherboard, Thunderhead and
+Mainframe each have a magnetic stretch too.
+
 ## Race together
 
 ![Picking a racer](docs/racers.jpg)
@@ -105,20 +117,28 @@ players hold a slide.
 
 ## Garage
 
-![The garage](docs/garage.jpg)
+![Choosing a kart alone and on a shared screen](docs/kart-setup.jpg)
 
-Each racer keeps their own kart. Bodies, tyres and wings change how it drives. Everything else is for looks.
+Choose a racer, then build your kart before picking the cup or track. Use up and down to
+select a part and left and right to change it. **Ready** locks your setup. In split screen
+everyone can edit at once. Press **Back** to unlock your kart while another driver is still
+choosing. The standalone Garage is also available from the title screen.
+
+Highlight **Tires** to see the wheels deploy and inspect their illuminated tread.
+All 12 designs have their own texture and trail color. [See the full set](docs/hover-tires.jpg).
+
+Each racer keeps their own kart. Bodies, tires and wings change how it drives. Everything else is for looks.
 
 | Slot | Choices |
 |---|---|
 | Body | 16: Dart, Brute, Comet, Bubble, Hopper, Hauler, Teapot, Mainframe, Vintage, Wedge, Banana, Saucer, Tub, Rocket, Loco, Tractor |
-| Tyres | 12, from slicks and mud tyres to compact discs and doughnuts |
+| Tires | 12, from slicks and mud tires to compact discs and doughnuts |
 | Wing | 11, or none. One is a rubber duck |
 | Glider | 5: Delta, Parasol, Bat Wing, Paper Plane, Biplane |
-| Aerial | 11 things to wave about on the end of it, or none |
+| Antenna | 11 things to wave about on the end of it, or none |
 | Number | 1 to 99, or none |
-| Underglow | 36 colours, or off |
-| Paint, trim, rims | 36 colours each, and chrome for the rims |
+| Underglow | 36 colors, or off |
+| Paint, trim, rims | 36 colors each, and chrome for the rims |
 | Finish | 12, including metallic, pearl, carbon and chameleon |
 | Pattern | 18, including flames, camo, tiger stripes and circuit board |
 
@@ -135,6 +155,8 @@ face pops up on your screen.
 | Coin Stash | Three coins at once |
 | Bolt Disc | Flies straight and bounces off barriers |
 | Seeker | Chases the racer in front |
+| Crown Comet | Hunts first place, circles the target and dives. The blast can catch anyone within 5.5 meters |
+| Bass Blast | Knocks nearby rivals into a spin and clears traps, projectiles and incoming Comets |
 | Orbit Blades | Circle your kart, hitting anyone close and stopping shots |
 | Grapple Hook | Reels you in to the racer in front |
 | Goo Trap | Dropped behind you |
@@ -146,7 +168,31 @@ face pops up on your screen.
 | EMP Pulse | Slows everyone ahead |
 | Overdrive | Fast and untouchable for a few seconds |
 
+![Crown Comet, Bass Blast and two shortcut approaches](docs/shortcuts-and-items.jpg)
+
+### Countering a Crown Comet
+
+Only the back half of the field can draw a Comet. It follows the lead until **COMET LOCK** appears.
+Once it circles you, giving up first place won't shake it. Get clear of the pack if you're about
+to be caught in someone else's blast.
+
+If you have Bass Blast ready, hit the item button when **BLAST NOW!** appears. The wave
+grows to ten meters, so you can also protect another racer in split screen or clear a row of traps.
+A Bubble Shield can absorb the hit, but trailing an item behind your kart won't help.
+
 ## Tracks
+
+See the [race guide](docs/courses.md) for all 32 layouts, hazards, racing lines and measured lap times.
+
+On a marked fork, the minimap diamond shows the reward. Enter before the island widens
+and stay on your side until the lanes rejoin. Watch the windsock on exposed turns.
+Six unmarked trails cross soft ground. Save a Turbo Cell or a drift boost for those.
+
+| Gate | What's inside | Try it on |
+|---|---|---|
+| Gold coin | A string of seven coins | Windmill Meadows |
+| Cyan bolt | A boost near the exit | Neon Skyway |
+| Pink arrow | A jump for a trick and landing boost | Frostfall Peak |
 
 ![All 32 tracks](docs/tracks.jpg)
 
@@ -177,7 +223,7 @@ tracing, and a restart after choosing it.
 | `src/tracks.rs` | The order of the tracks, and the cups |
 | `src/track.rs`, `src/road.rs`, `src/land.rs` | Turning a track's data into road and land |
 | `src/ctx.rs`, `src/look.rs` | Helpers for scenery, and how a place looks |
-| `src/racers.rs` | Characters, kart parts, colours and stats |
+| `src/racers.rs` | Characters, kart parts, colors and stats |
 | `src/kart.rs` | Driving physics and handling constants |
 | `src/items.rs` | Items and the odds of getting them |
 | `src/ai.rs` | Computer drivers |
@@ -209,13 +255,13 @@ Python scripts beside it.
 | Check models for faults | `art/audit.sh`, or `art/audit.sh karts` for one file |
 | Make every `.blend` file again, check it and export it | `art/rebuild.sh`, which overwrites edits made by hand |
 
-Rebuild the game afterwards. The audit looks for loose points, lost colour, flickering or inside-out faces and
+Rebuild the game afterwards. The audit looks for loose points, lost color, flickering or inside-out faces and
 parts that hang in the air.
 
 `art/detail.py` has the small parts that buildings share, such as roof tiles, brickwork, planks and thatch.
 
 To add a kart body, write a function for it in `art/garage.py`, then add a line to `BODIES` in `src/racers.rs`.
-Tyres, wings, gliders and aerials work the same way. Add new ones at the end of their list, because saved karts
+For a new tire, also define its luminous tread in `src/visual/hover.rs`. Wings, gliders and antennas work the same way as bodies. Add new ones at the end of their list, because saved karts
 go by position.
 
 ### Releases
@@ -223,9 +269,9 @@ go by position.
 GitHub tests and builds every push. To publish a release, set the new `version` in `Cargo.toml`, commit it, then
 push a tag with the same number, such as `v1.2.3` for version `1.2.3`.
 
-## Licence
+## License
 
 Ultra Kart is free software under the [GNU General Public License](LICENSE), version 3 or later.
-The mascots belong to their own projects. [CREDITS.md](CREDITS.md) lists their artists and licences, and two
-of them, Konqi and Wilber, are under version 3 only. [THIRD-PARTY.txt](THIRD-PARTY.txt) holds the licences of
+The mascots belong to their own projects. [CREDITS.md](CREDITS.md) lists their artists and licenses, and two
+of them, Konqi and Wilber, are under version 3 only. [THIRD-PARTY.txt](THIRD-PARTY.txt) holds the licenses of
 the libraries. After changing one, run `scripts/notices.py`.

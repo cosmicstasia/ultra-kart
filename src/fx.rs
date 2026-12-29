@@ -147,7 +147,9 @@ pub fn emit(time: Res<Time>, t: Res<Track>, mut fx: ResMut<Particles>, mut m: Re
     for k in &q {
         let (f, up) = (heading(k.yaw), t.normal(k.s, k.lat));
         let r = f.cross(Vec3::Y);
-        let wheel = |s: f32| k.pos - f * 0.75 + r * s * 0.8 + up * 0.06;
+        let tilt = Quat::from_rotation_arc(Vec3::Y, up);
+        let base = k.pos + up * (0.52 * k.hover);
+        let wheel = |s: f32| base + tilt * (-f * 0.75 + r * s * (0.8 + 0.24 * k.hover)) + up * (0.06 + 0.2 * k.hover);
         let v = heading(k.travel) * k.speed;
         let chance = |fx: &mut Particles, per_sec: f32| fx.rng.f() < per_sec * dt;
         if k.respawn_t > 0. {
@@ -182,6 +184,16 @@ pub fn emit(time: Res<Time>, t: Res<Track>, mut fx: ResMut<Particles>, mut m: Re
                 }
             }
         }
+        if k.hover > 0.2 && k.speed > 3. {
+            let lamp = crate::visual::hover_trail(k.build.wheels().model);
+            for side in [-1., 1.] {
+                fx.trail(wheel(side), lamp, 0.14 * k.hover, 0.18);
+            }
+        }
+        if k.ev.surge {
+            fx.halo(base + up * 0.45, f, [0.2, 4.8, 6.]);
+            fx.burst(base, 24, [0.15, 3.6, 5.], 7., 0.16, 0.38);
+        }
         let sliding = k.grounded && (k.drift_dir != 0. || k.spin_t > 0.3) && k.speed > 5.;
         if sliding {
             let tier = k.tier();
@@ -191,7 +203,7 @@ pub fn emit(time: Res<Time>, t: Res<Track>, mut fx: ResMut<Particles>, mut m: Re
             let haze = [0.78, 0.78, 0.82].map(|v: f32| v);
             let haze: [f32; 3] = std::array::from_fn(|i| if tier > 0 { mix(haze[i], (c[i] / 5.).min(1.), 0.3) } else { haze[i] });
             for s in [-1f32, 1.] {
-                if chance(&mut fx, 20. + 46. * angle) {
+                if k.hover < 0.3 && chance(&mut fx, 20. + 46. * angle) {
                     let j = fx.rng.dir();
                     fx.smoke(wheel(s), v * 0.3 - r * k.drift_dir * 2.4 + j * 0.9 + Vec3::Y * 0.9, haze, 0.14 + 0.16 * angle, 0.32 + 0.16 * angle, 0.7);
                 }
@@ -252,7 +264,7 @@ pub fn emit(time: Res<Time>, t: Res<Track>, mut fx: ResMut<Particles>, mut m: Re
         }
         if k.boosting() {
             for s in [-1f32, 1.] {
-                let p = k.pos - f * 1.3 + r * s * 0.34 + up * 0.66;
+                let p = base + tilt * (-f * 1.3 + r * s * 0.34) + up * 0.66;
                 for _ in 0..2 {
                     if chance(&mut fx, 60.) {
                         let j = fx.rng.dir();
@@ -330,7 +342,7 @@ pub fn emit(time: Res<Time>, t: Res<Track>, mut fx: ResMut<Particles>, mut m: Re
         };
         let (a, b) = (mark(-1.), mark(1.));
         let now = [a[0], a[1], b[0], b[1]];
-        if sliding && !k.offroad {
+        if sliding && !k.offroad && k.hover < 0.15 {
             match m.last[k.slot] {
                 Some(l) if l[0].distance_squared(now[0]) < 0.36 => {}
                 Some(l) if l[0].distance_squared(now[0]) < 9. => {

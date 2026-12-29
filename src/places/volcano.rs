@@ -37,15 +37,16 @@ pub const LOOK: Look = Look {
 pub const CALDERA: TrackDef = TrackDef {
     name: "Cinder Caldera",
     blurb: "Circle the crater between fire jets and fresh lava",
-    path: Path::Corners(1.12, &[
-        (89., -154., 100., 9.),
-        (172., -46., 100., 10.),
-        (154., 89., 100., 13.),
-        (57., 176., 52., 18.),
-        (-27., 109., 38., 21.),
-        (-137., 124., 52., 18.),
-        (-178., -6., 100., 12.),
-        (-110., -140., 100., 9.),
+    widths: &[(2., 3.6, 10.5), (5.15, 7., 10.8), (8., 10., 7.8)],
+    path: Path::Corners(1.17, &[
+        (101., -153., 113., 8.),
+        (185., -48., 125., 11.),
+        (154., 105., 114., 17.),
+        (71., 214., 46., 27.),
+        (-29., 73., 35., 31.),
+        (-139., 154., 48., 23.),
+        (-203., -5., 104., 13.),
+        (-132., -157., 99., 8.),
     ]),
     land: Land::Hills(26., 60.),
     look: &LOOK,
@@ -58,12 +59,17 @@ pub const CALDERA: TrackDef = TrackDef {
     movers: &[(6.4, 0.8, 1.1), (6.7, 0.8, 1.3), (12.5, 0.8, 1.2)],
     machines: &[machine(0.3, 0.45, Act::Flame, 3.4, 0.), machine(0.55, -0.45, Act::Flame, 3.4, 0.5), machine(2.5, 0., Act::Vent, 4., 0.), machine(10.4, -0.45, Act::Flame, 3.4, 0.), machine(10.7, 0.45, Act::Flame, 3.4, 0.5)],
     glides: &[(4.05, 5.2)],
+    hoops: &[(4.367, 0.32, 0.7), (4.622, -0.62, 1.6), (4.949, -0.2, 0.0)],
     arches: &[1.5, 3.6, 9.5, 13.5],
     surf: &[(7.5, 11.5, 2)],
+    shortcut: Some((581., Route::Dash, Entry::Needle, "basalt0")),
+    boxes: &[(126., Lineup::Sweep), (285., Lineup::Split), (402., Lineup::Left), (757., Lineup::Right), (931., Lineup::Left), (1124., Lineup::Sweep)],
+    pads: &[(88., -0.59), (285., 0.), (470., 0.46), (757., -0.5), (931., 0.54), (1248., -0.6)],
     ..BASE
 };
 
 fn caldera(x: &mut Ctx) {
+    x.row(&["basalt0", "basalt1"], (6.3, 8.35), 10., 0., 5., 1.7);
     x.arches("arch", 1.);
     // The road runs right round the crater
     let mid = x.t.pos.iter().sum::<Vec3>() / x.t.n as f32;
@@ -107,36 +113,42 @@ const RIFT: Look = Look {
 pub const RIFT_TRACK: TrackDef = TrackDef {
     name: "Obsidian Rift",
     blurb: "Hammers, hairpins, and one long leap over the fire",
-    path: Path::Corners(1.05, &[
-        (-202., 0., 36., 12.),
-        (-202., 105., 30., 17.),
-        (-62., 105., 28., 23.),
-        (-62., 192., 28., 27.),
-        (-178., 235., 34., 31.),
-        (-125., 338., 45., 34.),
-        (62., 328., 48., 32.),
-        (92., 205., 42., 18.),
-        (205., 185., 42., 14.),
-        (212., 0., 48., 12.),
+    widths: &[(2., 3.5, 10.), (4., 5.4, 7.5), (15.15, 16.7, 10.3)],
+    path: Path::Corners(1.01, &[
+        (-218., 0., 39., 12.),
+        (-242., 89., 32., 16.),
+        (-87., 138., 27., 24.),
+        (-162., 211., 33., 30.),
+        (-298., 195., 34., 36.),
+        (-151., 340., 46., 43.),
+        (73., 317., 55., 34.),
+        (147., 196., 39., 17.),
+        (86., 112., 39., 12.),
+        (218., 0., 41., 12.),
     ]),
     land: Land::Gorge(22.),
     look: &RIFT,
     place: rift,
     tune: Tune { bpm: 158., root: 50., minor: true, chords: [0., 1., 0., 8., 0., 1., 10., 7.], seed: 197, kick: FOUR, bass: &[0, 2, 3, 6, 8, 10, 11, 14], lead: Lead::Saws, perc: Perc::Clank, mode: MINOR, hook: &[(0, 7), (2, 7), (4, 6), (6, 4), (12, 5), (16, 4), (18, 4), (20, 2), (22, 0), (28, 1)], comp: Comp::Strum, beat: Drums::Break, low: Bassist::Synth, solo: Lead::Organ, busy: true, ..BASE_TUNE },
-    ramps: &[kicker(18.4, 0.4)],
-    blocks: &[(2.5, 0.), (8.5, 0.)],
+    ramps: &[kicker(12.83, 0.4)],
+    blocks: &[(11.76, 0.15)],
     movers: &[(6.5, 0.8, 1.2), (16.5, 0.8, 1.2)],
-    machines: &[machine(4.3, -0.5, Act::Stomp(3.2), 3.4, 0.), machine(4.5, 0.5, Act::Stomp(3.2), 3.4, 0.5), machine(4.7, -0.5, Act::Stomp(3.2), 3.4, 0.), machine(10.4, 0.45, Act::Flame, 3.2, 0.), machine(10.65, -0.45, Act::Flame, 3.2, 0.5), machine(18.6, -0.45, Act::Flame, 3.2, 0.), machine(18.75, 0.45, Act::Flame, 3.2, 0.5)],
+    machines: &[machine(4.15, -0.5, Act::Stomp(3.2), 3.4, 0.), machine(4.5, 0.5, Act::Stomp(3.2), 3.4, 0.5), machine(4.85, -0.5, Act::Stomp(3.2), 3.4, 0.), machine(10.4, 0.45, Act::Flame, 3.2, 0.), machine(10.65, -0.45, Act::Flame, 3.2, 0.5), machine(19.08, -0.45, Act::Flame, 3.2, 0.), machine(19.45, 0.45, Act::Flame, 3.2, 0.5)],
     gaps: &[(12.3, 13.)],
     glides: &[(14.05, 15.2)],
+    hoops: &[(14.411, -0.42, 0.8), (14.644, 0.1, 1.7), (14.900, 0.64, 0.5)],
     bridges: &[(12.15, 12.65, 16.)],
     arches: &[0.5, 7.5, 11.4, 17.5],
     surf: &[(3.6, 5.4, 1), (9.5, 11.5, 2)],
     tide: (7., 7.),
+    shortcut: Some((430., Route::Vault, Entry::Needle, "obsidian1")),
+    boxes: &[(148., Lineup::Left), (298., Lineup::Sweep), (607., Lineup::Split), (778., Lineup::Right), (1060., Lineup::Left), (1218., Lineup::Right)],
+    pads: &[(148., 0.52), (607., 0.), (808., 0.28), (982., -0.45), (1218., -0.48), (1402., 0.34)],
     ..BASE
 };
 
 fn rift(x: &mut Ctx) {
+    x.tunnel(&["arch"], (8.2, 9.45), 16., 1.17, Some([1., 0.18, 0.05]));
     x.arches("arch", 1.);
     x.horizon("volcano", 4.4, 340., 0., 3.4);
     x.landmarks(&["forge"], true, 1.8);

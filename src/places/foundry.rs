@@ -37,17 +37,18 @@ pub const LOOK: Look = Look {
 pub const FOUNDRY: TrackDef = TrackDef {
     name: "Clockwork Foundry",
     blurb: "Pick the right belt and time the hammers",
-    path: Path::Corners(1.1, &[
-        (-200., 0., 30., 5.),
-        (-200., 82., 24., 5.),
-        (-72., 82., 24., 9.),
-        (-72., 165., 24., 11.),
-        (-212., 165., 30., 15.),
-        (-212., 262., 36., 17.),
-        (0., 262., 32., 13.),
-        (52., 172., 38., 9.),
-        (190., 172., 36., 6.),
-        (190., 0., 38., 5.),
+    widths: &[(2., 3.7, 10.6), (7.9, 9., 8.), (15.1, 17., 10.5)],
+    path: Path::Corners(1.04, &[
+        (-202., 0., 33., 5.),
+        (-202., 84., 26., 6.),
+        (-54., 84., 23., 8.),
+        (-54., 169., 25., 13.),
+        (-228., 169., 26., 18.),
+        (-228., 250., 29., 18.),
+        (37., 250., 36., 14.),
+        (122., 158., 43., 10.),
+        (205., 145., 30., 6.),
+        (185., 0., 42., 5.),
     ]),
     land: Land::Flat,
     look: &LOOK,
@@ -67,8 +68,12 @@ pub const FOUNDRY: TrackDef = TrackDef {
     ],
     zones: &[zone(8.1, 8.9, (0., 1.), Does::Belt(10.)), zone(8.1, 8.9, (-1., 0.), Does::Belt(-7.)), zone(12.15, 12.55, (-1., 0.), Does::Belt(10.)), zone(12.15, 12.55, (0., 1.), Does::Belt(-7.))],
     glides: &[(14.1, 15.2)],
+    hoops: &[(14.400, 0.7, -0.3), (14.650, 0.15, 0.3), (14.860, -0.55, 1.3)],
     arches: &[0.5, 7.5, 11.5, 17.5],
     surf: &[(3.8, 5.2, 1), (7.9, 9., 1), (12., 12.9, 1), (17.5, 19.5, 2)],
+    shortcut: Some((719., Route::Dash, Entry::Needle, "boiler")),
+    boxes: &[(123., Lineup::Split), (278., Lineup::Left), (497., Lineup::Sweep), (801., Lineup::Right), (1073., Lineup::Left), (1308., Lineup::Split)],
+    pads: &[(123., 0.), (412., -0.5), (554., 0.56), (801., -0.47), (1007., 0.), (1210., 0.39), (1425., -0.45)],
     ..BASE
 };
 
@@ -87,6 +92,7 @@ fn gears(x: &mut Ctx, n: usize, (near, far): (f32, f32), size: (f32, f32)) {
 }
 
 fn foundry(x: &mut Ctx) {
+    conduit(x, 5.7, 6, [0xFF731F, 0xFFD151]);
     x.arches("arch", 1.);
     x.landmarks(&["clocktower"], true, 1.6);
     x.landmarks(&["clocktower", "crane"], false, 2.);
@@ -122,16 +128,18 @@ const GEARSKY: Look = Look {
 
 pub const GEARSPIRE: TrackDef = TrackDef {
     name: "Gearspire",
+    hover: &[(321., 591., -0.56)],
     blurb: "A clockwork city in the clouds, with the road looped over itself",
-    path: Path::Corners(1.12, &[
-        (185., 0., 45., 21.),
-        (262., 112., 50., 28.),
-        (165., 212., 45., 35.),
-        (72., 112., 40., 41.),
-        (72., -112., 45., 41.),
-        (-62., -162., 45., 34.),
-        (-182., -92., 45., 26.),
-        (-205., 0., 34., 21.),
+    widths: &[(3., 4.9, 10.4), (6., 7., 7.8), (8.85, 10., 10.7)],
+    path: Path::Corners(1.04, &[
+        (141., 0., 55., 18.),
+        (318., 111., 42., 28.),
+        (194., 231., 48., 40.),
+        (-12., 135., 54., 52.),
+        (-12., -130., 48., 48.),
+        (-119., -196., 49., 41.),
+        (-209., -110., 60., 28.),
+        (-206., 0., 39., 18.),
     ]),
     land: Land::Void,
     look: &GEARSKY,
@@ -146,13 +154,18 @@ pub const GEARSPIRE: TrackDef = TrackDef {
     movers: &[(4.4, 0.75, 1.), (4.7, 0.75, 1.2), (13.5, 0.7, 1.)],
     machines: &[machine(2.4, 0.5, Act::Stomp(3.), 4., 0.), machine(2.6, -0.5, Act::Stomp(3.), 4., 0.5), machine(12.5, 0., Act::Vent, 4., 0.)],
     zones: &[zone(6.15, 6.75, (-1., 1.), Does::Belt(8.))],
-    glides: &[(8.1, 8.9)],
+    glides: &[(8.15, 8.82)],
+    hoops: &[(8.312, -0.35, 0.0), (8.447, -0.7, 1.8), (8.647, 0.5, 1.2), (8.735, 0.7, 0.0)],
     arches: &[3.5, 11.5, 14.9],
     surf: &[(6., 7., 1), (10., 11., 2)],
+    boxes: &[(194., Lineup::Sweep), (393., Lineup::Left), (589., Lineup::Right), (918., Lineup::Right), (1160., Lineup::Split), (1461., Lineup::Left)],
+    pads: &[(131., -0.5), (393., 0.52), (550., -0.41), (793., 0.22), (1042., -0.48), (1342., 0.41), (1461., 0.52)],
     ..BASE
 };
 
 fn gearspire(x: &mut Ctx) {
+    escapement(x);
+    conduit(x, 5.7, 7, [0xFFBA36, 0x31D9D0]);
     x.arches("arch", 1.);
     let t = x.t;
     let (lo, hi) = t.bounds();
@@ -190,4 +203,35 @@ fn gearspire(x: &mut Ctx) {
     }
     x.street("lamp", (0., 16.), 30., None);
     x.balloons(7);
+}
+
+/// A working clock around the approach to the upper viaduct. Only the
+/// hands move. Their lowest point is still above the launch arch.
+fn escapement(x: &mut Ctx) {
+    let f = x.t.frame(x.s(6.77));
+    let q = turned(yaw_of(f.tan));
+    let hub = f.pos + Vec3::Y * 19.;
+    let (mut brass, mut light) = (Mb::new(), Mb::new());
+    let gold = hex(0xF3AB44);
+    let dark = hex(0x3A2736);
+    let face = q * Quat::from_rotation_x(PI / 2.);
+    for side in [-1., 1.] {
+        let foot = f.pos + f.right * side * (f.hw + x.t.shoulder + 1.25);
+        brass.tube(&[foot - Vec3::Y, foot + Vec3::Y * 14., hub + f.right * side * 7.], &[1.1, 0.8, 0.7], gold, 12);
+    }
+    brass.cyl(hub, hub + f.tan * 1.8, 8., dark, 56);
+    brass.torus(hub, face, 8., Vec2::splat(0.62), 1., gold, (56, 10));
+    light.torus(hub, face, 7.24, Vec2::splat(0.12), 1., [0.3, 4., 3.6, 1.], (56, 6));
+    for i in 0..60 {
+        let r = q * Quat::from_rotation_z(i as f32 * TAU / 60.);
+        let h = if i % 5 == 0 { 0.65 } else { 0.19 };
+        light.cube(hub + r * Vec3::new(0., 7. - h, 0.08), Vec3::new(0.13, h, 0.09), r, [4., 2.4, 0.6, 1.]);
+    }
+    x.solid(brass, 0.31, 0.54);
+    x.glow(light);
+    for (len, rate, depth) in [(5.8, -0.85, 0.55), (4., -0.85 / 12., 0.92)] {
+        let mut hand = Mb::new();
+        hand.tube(&[-Vec3::Y, Vec3::ZERO, Vec3::Y * len], &[0.24, 0.42, 0.1], [5., 3.6, 1., 1.], 10);
+        x.glow(hand).insert((at(hub - f.tan * depth).with_rotation(q), Motion::Spin { axis: Vec3::Z, rate }));
+    }
 }

@@ -31,16 +31,17 @@ pub const LOOK: Look = Look {
 pub const SUGAR: TrackDef = TrackDef {
     name: "Sugar Rush Valley",
     blurb: "Bounce on the jellies and glide over a river of syrup",
-    path: Path::Corners(1.05, &[
-        (170., 0., 55., 7.),
-        (232., 112., 48., 13.),
-        (122., 165., 38., 20.),
-        (142., 268., 44., 26.),
-        (5., 305., 50., 28.),
-        (-72., 200., 40., 17.),
-        (-182., 232., 48., 11.),
-        (-232., 92., 50., 8.),
-        (-150., 0., 48., 7.),
+    widths: &[(2., 4., 10.6), (6., 8., 8.), (11.3, 13., 10.8)],
+    path: Path::Corners(1.075, &[
+        (175., 0., 61., 7.),
+        (247., 96., 47., 14.),
+        (87., 158., 35., 24.),
+        (148., 278., 40., 35.),
+        (-5., 341., 51., 35.),
+        (-96., 174., 46., 16.),
+        (-216., 216., 42., 12.),
+        (-255., 124., 42., 8.),
+        (-144., 0., 61., 7.),
     ]),
     land: Land::Hills(20., 60.),
     look: &LOOK,
@@ -50,16 +51,21 @@ pub const SUGAR: TrackDef = TrackDef {
     ramps: &[kicker(6.5, 0.4)],
     blocks: &[(4.6, 0.)],
     movers: &[(2.4, 0.8, 1.), (2.7, 0.8, 1.3), (12.5, 0.8, 1.1)],
-    machines: &[machine(14.3, -0.45, Act::Spring, 1., 0.), machine(14.5, 0.45, Act::Spring, 1., 0.), machine(14.7, -0.45, Act::Spring, 1., 0.), machine(0.45, 0.5, Act::Stomp(3.), 4., 0.), machine(0.45, -0.5, Act::Stomp(3.), 4., 0.5)],
-    glides: &[(9.6, 11.35)],
+    machines: &[machine(13.92, -0.45, Act::Spring, 1., 0.), machine(14.5, 0.45, Act::Spring, 1., 0.), machine(15.17, -0.45, Act::Spring, 1., 0.), machine(0.45, 0.5, Act::Stomp(3.), 4., 0.), machine(0.45, -0.5, Act::Stomp(3.), 4., 0.5)],
+    glides: &[(9.71, 11.16)],
+    hoops: &[(10.126, 0.6, 0.4), (10.378, 0.3, 2.0), (10.681, -0.4, 2.0), (10.933, -0.7, 0.4)],
     arches: &[1.5, 5.5, 13.5, 16.5],
     surf: &[(5.8, 9.5, 1), (17.5, 0.95, 2)],
     paved: &[(17.4, 0.9)],
     tide: (3.2, 3.2),
+    shortcut: Some((558., Route::Vault, Entry::Soft, "lolly1")),
+    boxes: &[(124., Lineup::Right), (302., Lineup::Split), (435., Lineup::Left), (808., Lineup::Right), (1014., Lineup::Sweep), (1290., Lineup::Split)],
+    pads: &[(124., -0.46), (302., 0.), (664., 0.48), (701., 0.26), (924., -0.41), (1202., 0.54)],
     ..BASE
 };
 
 fn sugar(x: &mut Ctx) {
+    sails(x, 2.4, 5, [0xFF4697, 0x53D9DB, 0xFFC641]);
     x.arches("arch", 0.92);
     x.landmarks(&["cake", "cupcake0", "cone"], true, 2.2);
     x.landmarks(&["cake", "cone", "cupcake1", "cupcake0"], false, 2.6);
@@ -120,19 +126,20 @@ const NIGHT: Look = Look {
 pub const BAKERY: TrackDef = TrackDef {
     name: "Midnight Bakery",
     blurb: "Ride the oven belts, and mind the rolling pins",
-    path: Path::Corners(1.08, &[
-        (190., 0., 27., 5.),
-        (190., 90., 23., 5.),
-        (92., 90., 23., 5.),
-        (92., 172., 23., 10.),
-        (205., 172., 28., 15.),
-        (205., 268., 32., 16.),
-        (40., 268., 34., 12.),
-        (-35., 182., 32., 9.),
-        (-142., 182., 28., 6.),
-        (-142., 92., 23., 5.),
-        (-232., 92., 23., 5.),
-        (-232., 0., 28., 5.),
+    widths: &[(3., 5., 10.5), (9.8, 11., 7.8), (14.9, 15.9, 10.7)],
+    path: Path::Corners(1.02, &[
+        (183., 0., 29., 5.),
+        (183., 111., 28., 5.),
+        (70., 111., 24., 6.),
+        (70., 196., 23., 11.),
+        (206., 196., 26., 17.),
+        (206., 286., 29., 18.),
+        (-28., 286., 38., 14.),
+        (-86., 183., 39., 10.),
+        (-221., 183., 29., 6.),
+        (-221., 104., 27., 5.),
+        (-126., 104., 22., 5.),
+        (-126., 0., 28., 5.),
     ]),
     land: Land::Flat,
     look: &NIGHT,
@@ -145,14 +152,19 @@ pub const BAKERY: TrackDef = TrackDef {
     movers: &[(4.5, 0.75, 1.1), (22.5, 0.75, 1.2)],
     machines: &[machine(12.32, 0., Act::Cross, 7., 0.), machine(12.68, 0., Act::Cross, 7., 0.45), machine(6.5, 0., Act::Vent, 4., 0.), machine(16.45, 0.45, Act::Flame, 3.6, 0.), machine(16.6, -0.45, Act::Flame, 3.6, 0.5)],
     zones: &[zone(10.1, 10.9, (0., 1.), Does::Belt(9.)), zone(10.1, 10.9, (-1., 0.), Does::Belt(-6.)), zone(16.1, 16.9, (-1., 1.), Does::Belt(6.))],
-    glides: &[(14.15, 14.95)],
+    glides: &[(13.76, 15.27)],
+    hoops: &[(14.329, 0.61, 0.0), (14.750, -0.55, 1.7)],
     arches: &[3.5, 9.5, 19.5],
     surf: &[(9.8, 11., 1), (15.9, 17., 1), (19.5, 21.5, 2)],
     paved: &[(0., 1.)],
+    shortcut: Some((1266., Route::Dash, Entry::Needle, "cupcake1")),
+    boxes: &[(169., Lineup::Left), (265., Lineup::Right), (437., Lineup::Split), (613., Lineup::Sweep), (848., Lineup::Right), (951., Lineup::Left), (1444., Lineup::Right)],
+    pads: &[(169., 0.55), (352., -0.55), (561., 0.49), (848., -0.48), (1108., 0.5), (1444., -0.5)],
     ..BASE
 };
 
 fn bakery(x: &mut Ctx) {
+    x.strings((5.2, 6.9), 16., &[0xFF84BA, 0xFFD768, 0x62E7DF], 3.);
     x.arches("arch", 0.92);
     x.landmarks(&["cake", "mug", "oven"], true, 2.2);
     x.landmarks(&["oven", "mug", "cake", "oven", "mug"], false, 3.4);
