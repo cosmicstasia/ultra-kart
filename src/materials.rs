@@ -241,6 +241,8 @@ pub struct Kit {
     pub haze: Handle<ModelMaterial>,
     /// See-through, for phantoms.
     pub ghost: Handle<ModelMaterial>,
+    /// The same for each ghost in a time trial, which fade by how near they are.
+    pub shades: [Handle<ModelMaterial>; crate::trial::SHADES],
 }
 pub fn setup(mut c: Commands, mut m: ResMut<Assets<ModelMaterial>>) {
     let base = StandardMaterial { reflectance: 0.45, ..default() };
@@ -250,6 +252,7 @@ pub fn setup(mut c: Commands, mut m: ResMut<Assets<ModelMaterial>>) {
         leafy: m.add(ModelMaterial { base: StandardMaterial { double_sided: true, cull_mode: None, reflectance: 0.25, ..default() }, extension: default() }),
         gust: m.add(ModelMaterial { base: StandardMaterial { double_sided: true, cull_mode: None, reflectance: 0.25, alpha_mode: AlphaMode::Mask(0.5), ..default() }, extension: default() }),
         haze: m.add(ModelMaterial { base: StandardMaterial { alpha_mode: AlphaMode::Add, double_sided: true, cull_mode: None, ..default() }, extension: default() }),
+        shades: std::array::from_fn(|_| m.add(ModelMaterial { base: StandardMaterial { base_color: Color::srgba(0.7, 0.9, 1., 0.4), alpha_mode: AlphaMode::Blend, ..base.clone() }, extension: default() })),
         ghost: m.add(ModelMaterial { base: StandardMaterial { base_color: Color::srgba(0.7, 0.9, 1., 0.38), alpha_mode: AlphaMode::Blend, ..base }, extension: default() }),
     });
 }

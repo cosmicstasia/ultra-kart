@@ -2,7 +2,7 @@
 //! thousands of these in small virtual machines and `scripts/tune.py` sums them up.
 //!
 //! Everything here is seeded, so the same races can be run again after a change and compared.
-use crate::{ai, audio::SfxQueue, fx::Particles, items, items::Item, kart::*, materials::*, pad::Controls, race::*, racers::*, track::*, util::*};
+use crate::{ai, audio::SfxQueue, fx::Particles, items, items::Item, kart::*, materials::*, pad::Controls, race::*, racers::*, track::*, trial::{Pick, Tape, Trial}, util::*};
 use bevy::prelude::*;
 
 const DT: f32 = 1. / 60.;
@@ -103,6 +103,7 @@ fn world(track: usize) -> World {
     w.init_resource::<Blows>();
     w.init_resource::<Hands>();
     w.init_resource::<Used>();
+    w.init_resource::<crate::trial::Trial>();
     w.run_system_once(crate::materials::setup).unwrap();
     w.run_system_once(items::setup_art).unwrap();
     w.insert_resource(Track::new(track));
@@ -373,4 +374,99 @@ fn tune() {
     for (_, h) in sweep(n(2) as u32, garage).iter().enumerate().filter(|h| h.0 % n(1) == n(0)) {
         print!("{}", heat(h));
     }
+}
+
+/// One time trial with the computer driving, exactly as the game would record it.
+fn solo(track: &Track, class: usize, racer: usize, build: Build, level: f32, seed: u32) -> Option<Tape> {
+    let mut w = World::new();
+    w.register_required_components::<Mesh3d, Visibility>();
+    w.init_resource::<Assets<Mesh>>();
+    w.init_resource::<Assets<StandardMaterial>>();
+    w.init_resource::<Assets<ModelMaterial>>();
+    w.init_resource::<Particles>();
+    w.init_resource::<SfxQueue>();
+    w.init_resource::<Time>();
+    w.init_resource::<Controls>();
+    use bevy::ecs::system::RunSystemOnce;
+    w.run_system_once(crate::materials::setup).unwrap();
+    w.run_system_once(items::setup_art).unwrap();
+    w.insert_resource(track.clone());
+    w.run_system_once(|mut c: Commands, art: Res<items::ItemArt>, kit: Res<Kit>, t: Res<Track>| items::spawn_coins(&mut c, &art, &kit, &t)).unwrap();
+    let mut k = Kart::new(racer, build, track, 0);
+    k.rush = CLASS[class].1;
+    crate::trial::stock(&mut k);
+    w.spawn((k, ai::Brain::new(seed, level), Transform::default(), Visibility::Inherited, Player(0)));
+    w.insert_resource(Settings { track: track.index, class, laps: 3, ..default() });
+    let mut trial = Trial::default();
+    (trial.on, trial.pick) = (true, Pick::Nobody);
+    trial.arm(track, class);
+    w.insert_resource(trial);
+    let mut race = Race::default();
+    (race.clock, race.autopilot) = (-1.3, true);
+    race.rng = Rng::new(seed);
+    w.insert_resource(race);
+    w.resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f32(DT));
+    let mut run = Schedule::default();
+    run.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
+    run.add_systems((simulate, crate::trial::run, items::fire, items::coins).chain());
+    for tick in 0..60 * 240 {
+        // The best of them know about the rocket start
+        if tick == 20 && level > 0.5 {
+            w.resource_mut::<Controls>().kart[0].gas = 1.;
+        }
+        run.run(&mut w);
+        w.resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f32(DT));
+        w.resource_mut::<Particles>().clear();
+        w.insert_resource(SfxQueue::default());
+        if let Some(t) = w.resource_mut::<Trial>().last.take() {
+            return Some(t);
+        }
+    }
+    None
+}
+
+/// Drive the ghosts that medals are won against, and pack them into `assets/ghosts/medals.bin`:
+///   CARGO_PROFILE_DEV_OPT_LEVEL=3 cargo test record_medals -- --ignored --nocapture
+/// Gold is the best of many strong runs in karts of all kinds, so what it drives suits the course. Silver and
+/// bronze are the runs closest to being a fair step slower. Takes about a minute, and needs doing again
+/// after a change to a track or to how karts drive.
+#[test]
+#[ignore]
+fn record_medals() {
+    const STRONG: usize = 96;
+    const LEVELS: [f32; 5] = [-1.2, -0.6, 0., 0.3, 0.7];
+    let mut out: Vec<u8> = vec![];
+    for track in 0..TRACKS.len() {
+        let t = Track::new(track);
+        for class in 0..CLASS.len() {
+            let mut runs: Vec<(usize, Tape)> = par(STRONG + 80, |i| {
+                let mut r = Rng::new((i * 77 + track * 1009 + class * 31 + 3) as u32);
+                let (racer, b) = (r.index(CAST), Build::random(&mut r));
+                let level = if i < STRONG { 1. } else { LEVELS[i % LEVELS.len()] };
+                solo(&t, class, racer, b, level, i as u32).map(|x| (i, x))
+            })
+            .into_iter()
+            .flatten()
+            .collect();
+            runs.sort_by(|a, b| a.1.time().total_cmp(&b.1.time()));
+            let gold = runs.iter().position(|r| r.0 < STRONG).unwrap();
+            let gold = runs[gold].1.clone();
+            // Different drivers, so that there is someone new to meet at each step
+            let mut met = vec![gold.racer];
+            let mut near = |k: f32| {
+                let want = gold.time() * k;
+                let r = runs.iter().filter(|r| !met.contains(&r.1.racer)).min_by(|a, b| (a.1.time() - want).abs().total_cmp(&(b.1.time() - want).abs())).unwrap();
+                met.push(r.1.racer);
+                r.1.clone()
+            };
+            let (silver, bronze) = (near(1.03), near(1.07));
+            println!("M {track} {class} {:.2} {:.4} {:.4} {}", gold.time(), silver.time() / gold.time(), bronze.time() / gold.time(), gold.kart());
+            for x in [bronze, silver, gold] {
+                let b = x.bytes();
+                out.extend((b.len() as u32).to_le_bytes());
+                out.extend(b);
+            }
+        }
+    }
+    std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/ghosts/medals.bin"), out).unwrap();
 }

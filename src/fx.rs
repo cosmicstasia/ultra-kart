@@ -139,7 +139,7 @@ pub fn reset(p: &mut Particles, m: &mut FxMeshes) {
 pub const TIER_COL: [[f32; 3]; 4] = [[1.4, 1.3, 1.1], [0.2, 3.8, 2.6], [5., 2.6, 0.3], [5., 0.5, 3.6]];
 
 /// Per-kart effects: dust, sparks, flames, skid marks.
-pub fn emit(time: Res<Time>, t: Res<Track>, mut fx: ResMut<Particles>, mut m: ResMut<FxMeshes>, q: Query<&Kart>) {
+pub fn emit(time: Res<Time>, t: Res<Track>, mut fx: ResMut<Particles>, mut m: ResMut<FxMeshes>, q: Query<&Kart, Without<crate::trial::Shade>>) {
     let dt = time.delta_secs();
     if dt <= 0. {
         return;

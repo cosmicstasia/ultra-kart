@@ -217,7 +217,7 @@ pub fn paint(kit: &Kit, mats: &mut Assets<ModelMaterial>, k: &Kart) {
     let b = &k.build;
     let v = |h: u32| Vec4::from_array(hex(h));
     let livery = Livery { paint: v(b.paint()), trim: v(b.trim()), rims: b.colour(RIMS).map_or(Vec4::new(0.85, 0.87, 0.9, 1.), |c| v(c).with_w(0.)), style: Vec4::new(b.0[PATTERN] as f32, b.0[FINISH] as f32, 0., 0.) };
-    for h in [&kit.kart, &kit.ghost] {
+    for h in [&kit.kart, &kit.ghost].into_iter().chain(&kit.shades) {
         if let Some(mut m) = mats.get_mut(h) {
             m.extension.liveries[k.slot] = livery;
         }
@@ -377,6 +377,7 @@ type Parts<'a> = (&'a mut Transform, &'a mut Visibility, Option<&'a mut Mesh3d>,
 
 #[allow(clippy::too_many_arguments)]
 pub fn animate(
+    mut c: Commands,
     time: Res<Time>,
     screen: Res<State<Screen>>,
     (set, sel, race): (Res<Settings>, Res<crate::ui::MenuSel>, Res<Race>),
@@ -385,7 +386,7 @@ pub fn animate(
     kit: Res<Kit>,
     mut mats: ResMut<Assets<StandardMaterial>>,
     cams: Query<&Transform, (With<Camera3d>, Without<KartVis>)>,
-    mut q: Query<(&Kart, &mut KartVis, &mut Transform)>,
+    mut q: Query<(&Kart, &mut KartVis, &mut Transform, Option<&crate::trial::Shade>)>,
     mut parts: Query<Parts, (Without<KartVis>, Without<Camera3d>)>,
 ) {
     let (dt, now) = (time.delta_secs().min(0.05), time.elapsed_secs());
@@ -396,7 +397,7 @@ pub fn animate(
     let everyone: Vec<Vec3> = q.iter().map(|k| k.0.pos).collect();
     let reach = [16., 24., 45., 45.][set.quality] * if eyes.len() > 1 { 0.6 } else { 1. };
     let mut any_aura = false;
-    for (k, mut v, mut root) in &mut q {
+    for (k, mut v, mut root, shade) in &mut q {
         let v = &mut *v;
         v.age += dt;
         let showing = |slot| *screen.get() == Screen::Menu && sel.shows(k.slot, slot);
@@ -436,7 +437,7 @@ pub fn animate(
             v.is_ghost = ghost;
             for p in &v.pieces {
                 if let Ok((.., Some(mut m))) = parts.get_mut(p.e) {
-                    m.0 = if ghost { kit.ghost.clone() } else { kit.kart.clone() };
+                    m.0 = if let Some(s) = shade { c.entity(p.e).insert(NotShadowCaster); kit.shades[s.0].clone() } else if ghost { kit.ghost.clone() } else { kit.kart.clone() };
                 }
             }
         }

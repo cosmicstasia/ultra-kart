@@ -184,7 +184,7 @@ pub fn coins(
     mut fx: ResMut<Particles>,
     cams: Query<&Transform, With<crate::view::Eye>>,
     mut q: Query<(Entity, &mut Coin, &mut Transform, &mut Visibility), Without<crate::view::Eye>>,
-    mut karts: Query<(&mut Kart, Has<Player>)>,
+    mut karts: Query<(&mut Kart, Has<Player>), Without<crate::trial::Shade>>,
 ) {
     let (dt, now) = (time.delta_secs(), time.elapsed_secs());
     for (k, _) in &karts {
@@ -275,6 +275,7 @@ pub fn tally(mut race: ResMut<Race>, mut karts: Query<(&mut Kart, Option<&Player
 }
 
 pub fn boxes(
+    trial: Res<crate::trial::Trial>,
     time: Res<Time>,
     t: Res<Track>,
     mut fx: ResMut<Particles>,
@@ -285,6 +286,10 @@ pub fn boxes(
     let (dt, now) = (time.delta_secs(), time.elapsed_secs());
     let eyes = Ears::new(karts.iter().filter(|k| k.1).map(|k| k.0.pos));
     for (mut b, mut tr, mut vis) in &mut q {
+        // None in a time trial
+        if trial.on {
+            b.off = 1.;
+        }
         if b.off > -1. {
             b.off -= dt;
         }

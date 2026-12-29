@@ -21,6 +21,7 @@ mod road;
 mod shots;
 mod track;
 mod tracks;
+mod trial;
 mod ui;
 #[cfg(test)]
 mod tune;
@@ -82,6 +83,7 @@ fn main() {
         .init_resource::<pad::Device>()
         .init_resource::<view::Rigs>()
         .init_resource::<race::Cup>()
+        .insert_resource(trial::Trial::load(trial::folder().filter(|_| shots.as_ref().is_none_or(|s| s.ghosts()))))
         .init_resource::<audio::SfxQueue>()
         .add_systems(
             Startup,
@@ -107,7 +109,7 @@ fn main() {
                 (ui::podium_update, race::confetti).run_if(in_state(Screen::Podium)),
                 ui::launch,
                 (race::load_track, race::spawn_karts).chain(),
-                (race::simulate, items::fire, items::powers, items::shots, items::tally, items::boxes, items::coins, (fx::emit, fx::machines).chain(), race::feedback)
+                (race::simulate, trial::run, items::fire, items::powers, items::shots, items::tally, items::boxes, items::coins, (fx::emit, fx::machines).chain(), race::feedback)
                     .chain()
                     .run_if(in_state(Screen::Race).or_else(in_state(Screen::Results)).and_then(not_paused)),
                 race::finish.run_if(in_state(Screen::Race)),
@@ -118,7 +120,7 @@ fn main() {
                 ((ui::hud_update, ui::tour).run_if(in_state(Screen::Race)), ui::scale, ui::hints, ui::overlay),
                 (audio::music, audio::loops, audio::airs, audio::play),
                 (world::animate, world::detail, world::tide),
-                fullscreen,
+                (fullscreen, trial::dropped),
             )
                 .chain()
                 .run_if(not(in_state(Screen::Boot))),
@@ -154,7 +156,7 @@ mod tests {
         let done = all![
             shots::drive, pad::connections, pad::read, ui::menu, ui::menu_show, ui::scroll, ui::pause, ui::results_update, ui::results, ui::hud,
             ui::hud_update, ui::tour, ui::launch, ui::podium, ui::podium_update, race::podium, race::confetti, ui::scale, ui::hints, ui::overlay, ui::enter_menu, race::begin, race::load_track, race::spawn_karts,
-            race::simulate, race::feedback, race::finish, items::fire, items::powers, items::shots, items::tally, items::boxes, items::coins, fx::emit, fx::machines, fx::weather, fx::draw,
+            race::simulate, trial::run, trial::dropped, race::feedback, race::finish, items::fire, items::powers, items::shots, items::tally, items::boxes, items::coins, fx::emit, fx::machines, fx::weather, fx::draw,
             visual::animate, view::camera, view::apply_look, view::indoors, view::resolution, world::animate, world::detail, audio::music,
             audio::loops, audio::airs, audio::play, fullscreen,
         ];

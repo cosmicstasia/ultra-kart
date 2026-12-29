@@ -1,5 +1,5 @@
 //! Race flow: settings, starting grid, ranking and finishing.
-use crate::{ai, audio::*, fx, items::*, kart::*, manner::*, materials::*, pad::*, racers::*, track::*, tracks::CUPS, util::*, view::Rigs, visual, world};
+use crate::{ai, audio::*, fx, items::*, kart::*, manner::*, materials::*, pad::*, racers::*, track::*, tracks::CUPS, trial::{self, Shade, Trial}, util::*, view::Rigs, visual, world};
 use bevy::{
     input::gamepad::{GamepadRumbleIntensity, GamepadRumbleRequest},
     prelude::*,
@@ -95,7 +95,7 @@ impl Settings {
     pub fn player_of(&self, racer: usize) -> Option<usize> {
         self.racers[..self.humans].iter().position(|r| *r == racer)
     }
-    fn path() -> Option<std::path::PathBuf> {
+    pub fn path() -> Option<std::path::PathBuf> {
         let base = std::env::var_os("XDG_DATA_HOME")
             .map(std::path::PathBuf::from)
             .or_else(|| Some(std::path::PathBuf::from(std::env::var_os("HOME")?).join(".local/share")))?;
@@ -384,7 +384,7 @@ pub fn spawn_karts(
     mut mats: ResMut<Assets<ModelMaterial>>,
     old: Query<Entity, Or<(With<Kart>, With<RacePart>)>>,
     mut mine: Query<(Entity, &Player, &mut Kart)>,
-    (cup, sel): (Res<Cup>, Res<crate::ui::MenuSel>),
+    (cup, sel, mut trial): (Res<Cup>, Res<crate::ui::MenuSel>, ResMut<Trial>),
     mut parts: ResMut<fx::Particles>,
     mut fxm: ResMut<fx::FxMeshes>,
     mut race: ResMut<Race>,
@@ -475,7 +475,7 @@ pub fn spawn_karts(
             order.insert(6 - humans.len().min(3), *r);
         }
     }
-    if !racing {
+    if !racing || trial.on {
         order = vec![who];
     }
     for (slot, r) in order.into_iter().enumerate() {
@@ -485,6 +485,9 @@ pub fn spawn_karts(
         let mut k = Kart::new(r, if me.is_some() { set.builds[r] } else { RACERS[r].build }, &track, slot);
         k.rush = if racing { CLASS[set.class].1 } else { 1. };
         k.assist = me.is_some() && set.assist;
+        if racing && trial.on {
+            trial::stock(&mut k);
+        }
         if !racing {
             k.s = track.len - 9.;
             k.lat = 0.;
@@ -496,6 +499,21 @@ pub fn spawn_karts(
         }
         visual::dress(&mut c, &art, &kit, &mut mats, &k, e);
         c.entity(e).insert(k);
+    }
+    if racing && trial.on {
+        // Ghosts start from the same spot, and are never part of the race
+        for (i, (racer, build, tint)) in trial.arm(&track, set.class).into_iter().enumerate() {
+            // Nothing solid about them, so no lights or shadow
+            let mut k = Kart::new(racer, build, &track, 0);
+            k.build.0[GLOW] = 0;
+            (k.slot, k.rank, k.rush, k.ghost_t) = (i + 1, i + 2, CLASS[set.class].1, 9.);
+            if let Some(mut m) = mats.get_mut(&kit.shades[i]) {
+                m.base.base_color = rgb(tint).with_alpha(0.4);
+            }
+            let e = c.spawn((Transform::from_translation(k.pos), Visibility::Inherited, Shade(i))).id();
+            visual::dress(&mut c, &art, &kit, &mut mats, &k, e);
+            c.entity(e).insert(k);
+        }
     }
 }
 
@@ -510,8 +528,10 @@ pub fn begin(mut race: ResMut<Race>, mut restart: ResMut<Restart>, mut cam: ResM
 }
 
 /// A new race opens with a look round the track; a restart does not.
-pub fn arrive(mut race: ResMut<Race>) {
-    race.clock = READY - TOUR;
+pub fn arrive(mut race: ResMut<Race>, mut trial: ResMut<Trial>) {
+    if !std::mem::take(&mut trial.again) {
+        race.clock = READY - TOUR;
+    }
 }
 
 /// Decide what every kart wants to do, then simulate.
@@ -525,7 +545,7 @@ pub fn simulate(
     mut sfx: ResMut<SfxQueue>,
     mut q: Query<(Entity, &mut Kart, &mut ai::Brain, Option<&Player>)>,
     goo: Query<&Trap>,
-    boxes: Query<&ItemBox>,
+    (boxes, trial): (Query<&ItemBox>, Res<Trial>),
     coins: Query<&Coin>,
 ) {
     let dt = time.delta_secs().min(0.05);
@@ -555,7 +575,7 @@ pub fn simulate(
     }
 
     let loose: Vec<_> = goo.iter().map(|g| (g.s, g.d)).collect();
-    let crystals: Vec<_> = boxes.iter().filter(|b| b.off <= 0.).map(|b| (b.s, b.d)).collect();
+    let crystals: Vec<_> = boxes.iter().filter(|b| b.off <= 0. && !trial.on).map(|b| (b.s, b.d)).collect();
     let coins: Vec<_> = coins.iter().filter(|c| c.off <= 0.).map(|c| (c.s, c.d)).collect();
     let pads: Vec<_> = t.pads.iter().map(|p| (p.0 + 2., p.1)).collect();
     let rivals: Vec<_> = q.iter().filter(|k| k.1.respawn_t <= 0. && k.1.ghost_t <= 0.).map(|k| ai::Rival { slot: k.1.slot, s: k.1.s, lat: k.1.lat, speed: k.1.speed }).collect();
@@ -698,9 +718,26 @@ pub fn finish(
     mut sfx: ResMut<SfxQueue>,
     mut next: ResMut<NextState<Screen>>,
     mut cup: ResMut<Cup>,
+    mut trial: ResMut<Trial>,
     q: Query<(&Kart, Has<Player>)>,
 ) {
     let Some(d) = race.done_t else { return };
+    if trial.on {
+        if d == 0. {
+            trial.judge(!race.autopilot);
+            let good = trial.outcome.as_ref().is_some_and(|o| o.record || o.fresh > 0);
+            sfx.play(if good { Sfx::Win } else { Sfx::Lap }, 0.9);
+            if good {
+                sfx.play(Sfx::Cheer, 0.9);
+            }
+        }
+        race.done_t = Some(d + time.delta_secs().max(1e-4));
+        if d > 2.4 {
+            next.set(Screen::Results);
+            race.done_t = None;
+        }
+        return;
+    }
     if d == 0. {
         let k = q.iter().filter(|k| k.1).map(|k| k.0).min_by_key(|k| k.rank);
         let won = k.is_some_and(|k| k.rank <= 3);
@@ -838,7 +875,7 @@ pub struct Talk {
 
 /// Sounds and rumble from kart events.
 pub fn feedback(
-    q: Query<(&Kart, Option<&Player>)>,
+    q: Query<(&Kart, Option<&Player>), Without<Shade>>,
     mut race: ResMut<Race>,
     mut sfx: ResMut<SfxQueue>,
     dev: Res<Device>,

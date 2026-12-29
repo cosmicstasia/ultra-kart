@@ -2,7 +2,7 @@
 //!
 //! `ultra-kart --shots OUT_DIR --at 0.5,6,12 [--menu] [--track N] [--racer N] [--build 0,0,0,0,0,0,0,0,0,0,0,0]
 //! [--quality N] [--class N] [--res N] [--laps N] [--labels N] [--give ITEM] [--rival-give ITEM] [--keys TIME:KEY,...] [--moments NAME,...]
-//! [--inputs TIME:PLAYER:BUTTON,...] [--players N] [--side] [--assist] [--short] [--live] [--watch] [--hz 20..60] [--clean] [--zoom N]`
+//! [--inputs TIME:PLAYER:BUTTON,...] [--players N] [--side] [--assist] [--short] [--live] [--watch] [--hz 20..60] [--clean] [--zoom N] [--trial MEDAL]`
 use crate::{kart::TIERS, race::*, racers::*, track::TRACKS};
 use bevy::{
     app::ScheduleRunnerPlugin,
@@ -50,11 +50,17 @@ pub struct Plan {
     gpu: (f64, u32),
     /// One lap a race, to get through a cup quickly.
     short: bool,
+    /// A time trial, against the ghost of this medal.
+    trial: Option<usize>,
     /// Draw this many times larger, to find what each pixel costs.
     zoom: u32,
 }
 
 impl Plan {
+    /// Whether saved ghosts are wanted. Set XDG_DATA_HOME to use some other than your own.
+    pub fn ghosts(&self) -> bool {
+        self.trial.is_some()
+    }
     pub fn from_args() -> Option<Self> {
         let a: Vec<String> = std::env::args().collect();
         let get = |k: &str| a.iter().position(|x| x == k).and_then(|i| a.get(i + 1)).cloned();
@@ -100,6 +106,7 @@ impl Plan {
             clean: a.iter().any(|x| x == "--clean"),
             gpu: (0., 0),
             short: a.iter().any(|x| x == "--short"),
+            trial: get("--trial").and_then(|v| v.parse().ok()),
             zoom: num("--zoom", 1).clamp(1, 6) as u32,
             keys: get("--keys")
                 .map(|k| {
@@ -194,7 +201,7 @@ pub fn drive(
     mut set: ResMut<Settings>,
     mut karts: Query<(&mut crate::kart::Kart, Has<Player>)>,
     mut roots: Query<&mut Visibility, With<crate::ui::ScreenRoot>>,
-    mut cup: ResMut<Cup>,
+    (mut cup, mut trial): (ResMut<Cup>, ResMut<crate::trial::Trial>),
     track: Option<Res<crate::track::Track>>,
 ) {
     race.autopilot = !p.live || p.watch;
@@ -214,6 +221,10 @@ pub fn drive(
         return;
     }
     if !p.menu && *screen.get() == Screen::Menu {
+        if let Some(m) = p.trial {
+            trial.on = true;
+            trial.pick = if m < 3 { crate::trial::Pick::Medal(m) } else { default() };
+        }
         next.set(Screen::Race);
         return;
     }

@@ -207,6 +207,19 @@ Pass a directory and selected track indices to film only those courses, for exam
 the screenshot harness to capture full wheel deployment and the first Flux Link.
 
 
+### Medal ghosts
+
+The ghosts that medals are won against are recordings of the computer driving. After changing a track, or how
+karts drive, record them again:
+
+    CARGO_PROFILE_DEV_OPT_LEVEL=3 cargo test record_medals -- --ignored --nocapture
+
+It takes about a minute. Gold is the best of 96 strong runs in random karts, and silver and bronze are runs about
+3% and 7% slower. A test fails if the ghosts no longer fit their tracks. Players' own ghosts are set aside if a
+track's length has changed.
+
+To see one, `--shots out --trial 2 --track 19 --at 20` races gold on Harvest Hollow (0 is bronze, 1 is silver).
+
 ### Course review
 
 All four driving suites passed. The 4,096 solo laps across four classes and 64 extra

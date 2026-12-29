@@ -10,11 +10,12 @@ kart, and you can take any of them apart in the garage.
 - **16 karts,** including a teapot, a bathtub, a steam engine and a flying saucer
 - **32 tracks in eight cups,** with 24 optional forks, a tidal route and a song for every course
 - **Four speed classes,** from 50cc to 200cc, with trophies to win in each
+- **Time trials,** with medals to win on every track and ghosts to race and share
 - **17 items,** most of which can be aimed, dodged or blocked
 - **Split screen for up to four,** on controllers or a shared keyboard
 - **One file to download,** with nothing to install and no account
 
-[Play it](#play-it) · [Controls](#controls) · [Garage](#garage) · [Items](#items) · [Work on it](#work-on-it) · [License](#license)
+[Play it](#play-it) · [Controls](#controls) · [Time trials](#time-trials) · [Garage](#garage) · [Items](#items) · [Work on it](#work-on-it) · [License](#license)
 
 ![All sixteen racers in the karts they start with](docs/karts.jpg)
 
@@ -116,6 +117,25 @@ Every racer has their own voice, celebration, sulk and way of taking a hit. **Ra
 
 In **Options**, two players can have their pictures stacked or side by side, and **Drift assist** helps newer
 players hold a slide.
+
+## Time trials
+
+![Chasing two ghosts along Coral Coast](docs/trial.jpg)
+
+Three laps alone, with three boosts and no item boxes, against the ghosts of earlier runs. The number under the
+clock is how far ahead or behind you are.
+
+Every track has a bronze, silver and gold ghost in each speed class, and you win a medal by matching its time. The
+track page shows what each ghost drives, which is a good hint about what suits the course. Afterwards, **Change
+kart** goes straight to your parts, then back to the same track.
+
+**Ghost** picks who to race. Unless you change it, that is your own best and the next medal you have yet to win.
+
+### Sharing ghosts
+
+Your best runs are in `~/.local/share/ultra-kart/ghosts`, one small file for each track and class, such as
+`coral-coast-150cc.ukg`. Send one to a friend, who can drop it on the game's window or put it in the `friends`
+folder beside their own. Rename the file to change the name it goes by.
 
 ## Garage
 
@@ -239,6 +259,7 @@ tracing, and a restart after choosing it.
 | `src/kart.rs` | Driving physics and handling constants |
 | `src/items.rs` | Items and the odds of getting them |
 | `src/ai.rs` | Computer drivers |
+| `src/trial.rs` | Time trials, and recording and replaying ghosts |
 | `src/world.rs` | Putting a world together, and what moves in it |
 | `src/rays.rs` | Ray traced reflections |
 | `src/visual.rs` | Putting karts together from parts, and driver animation |

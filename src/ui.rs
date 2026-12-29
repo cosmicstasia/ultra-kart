@@ -1,6 +1,6 @@
 //! Menus, HUD, pause sheet and results. Laid out for 1280x800 and scaled from there.
 mod setup;
-use crate::{audio::*, items::Item, kart::*, manner::Say, materials::texture, pad::*, race::*, racers::*, rays::Rays, track::*, tracks::{CUPS, slot}, util::*, view::{SCENES, STEPS, region}};
+use crate::{audio::*, items::Item, kart::*, manner::Say, materials::texture, pad::*, race::*, racers::*, rays::Rays, track::*, tracks::{CUPS, slot}, trial::{self, MEDALS, Trial}, util::*, view::{SCENES, STEPS, region}};
 use bevy::{
     asset::RenderAssetUsages,
     image::{CompressedImageFormats, ImageSampler, ImageType},
@@ -37,6 +37,9 @@ pub enum Txt {
     ItemN,
     Coins,
     Strike,
+    /// A lap of a time trial, a ghost's time, and how far behind the ghost this is.
+    Split(usize),
+    Gap,
     PauseHead,
     PauseRow(usize),
     // Menus
@@ -50,6 +53,9 @@ pub enum Txt {
     Seat(usize),
     Held(usize),
     Trophy(usize),
+    /// The time a medal takes, and what the ghost drives.
+    Goal(usize),
+    Ghost,
     /// The name of a race in the cup being looked at.
     Stop(usize),
     // Always there
@@ -67,6 +73,9 @@ pub struct Cell(usize);
 /// A picture of a race in the cup being looked at.
 #[derive(Component)]
 pub struct View(usize);
+/// The medal won on a track, on its picture.
+#[derive(Component)]
+pub struct Won(usize);
 #[derive(Component)]
 pub struct Swatch(usize);
 #[derive(Component)]
@@ -152,6 +161,8 @@ pub struct MenuSel {
     parts: [usize; MAX_PLAYERS],
     /// Choosing a cup rather than one race.
     grand_prix: bool,
+    /// Choosing where to race ghosts.
+    trial: bool,
     cup: usize,
     /// Which sheet of the results is up: this race, or the cup so far.
     sheet: usize,
@@ -171,13 +182,14 @@ const PANEL: Color = Color::srgba(0.055, 0.065, 0.12, 0.84);
 const HOT: Color = Color::srgb(1., 0.76, 0.1);
 const SOFT: Color = Color::srgb(0.72, 0.78, 0.9);
 const FAINT: Color = Color::srgba(1., 1., 1., 0.07);
-const TITLE: [&str; 6] = ["GRAND PRIX", "SINGLE RACE", "SPLIT SCREEN", "GARAGE", "OPTIONS", "QUIT"];
+const TITLE: [&str; 7] = ["GRAND PRIX", "SINGLE RACE", "TIME TRIAL", "SPLIT SCREEN", "GARAGE", "OPTIONS", "QUIT"];
 /// Player colours, as used on cards and name tags.
 const PLAYER: [u32; MAX_PLAYERS] = [0xFFC21A, 0x3FC1FF, 0xFF5FA2, 0x6BE36B];
 /// Racer cards per row.
 const COLS: usize = 4;
 const OPTIONS: [&str; 10] = ["GRAPHICS", "RESOLUTION", "MUSIC", "RACER VOICES", "BUTTON LABELS", "RUMBLE", "DRIFT ASSIST", "TWO-PLAYER SPLIT", "FRAME RATE", "CREDITS"];
 const RULES: [&str; 3] = ["CLASS", "RIVALS", "LAPS"];
+const TRIAL_RULES: [&str; 2] = ["CLASS", "GHOST"];
 const STATS: [&str; 5] = ["SPEED", "ACCEL", "HANDLING", "WEIGHT", "OFF-ROAD"];
 const MAP: f32 = 170.;
 
@@ -427,8 +439,8 @@ fn build_page(c: &mut Commands, a: &UiArt, sel: &MenuSel, set: &Settings, dev: &
                         p.spawn((
                             Row(i),
                             Node {
-                                height: px(58),
-                                margin: UiRect::bottom(px(8)),
+                                height: px(51),
+                                margin: UiRect::bottom(px(7)),
                                 padding: UiRect::horizontal(px(24)),
                                 align_items: AlignItems::Center,
                                 border_radius: BorderRadius::all(px(16)),
@@ -437,7 +449,7 @@ fn build_page(c: &mut Commands, a: &UiArt, sel: &MenuSel, set: &Settings, dev: &
                             BackgroundColor(FAINT),
                         ))
                         .with_children(|p| {
-                            p.spawn((txt(a, *n, 33., Color::WHITE), Node { flex_grow: 1., ..default() }));
+                            p.spawn((txt(a, *n, 31., Color::WHITE), Node { flex_grow: 1., ..default() }));
                             p.spawn((Txt::RowVal(i), txt(a, "", 24., HOT)));
                         });
                     }
@@ -552,7 +564,7 @@ fn build_page(c: &mut Commands, a: &UiArt, sel: &MenuSel, set: &Settings, dev: &
             }
             Page::Track => {
                 p.spawn((Node { width: percent(100), height: percent(100), ..abs() }, BackgroundColor(Color::srgba(0.04, 0.05, 0.11, 0.72))));
-                head(p, "PICK A TRACK");
+                head(p, if sel.trial { "TIME TRIAL" } else { "PICK A TRACK" });
                 // A column for each cup
                 p.spawn(Node { left: px(44), top: px(96), column_gap: px(8), ..abs() }).with_children(|p| {
                     for (n, cup) in CUPS.iter().enumerate() {
@@ -565,7 +577,12 @@ fn build_page(c: &mut Commands, a: &UiArt, sel: &MenuSel, set: &Settings, dev: &
                                     BackgroundColor(INK),
                                     BorderColor::all(Color::NONE),
                                 ))
-                                .with_child((ImageNode::new(a.views[t].clone()), Node { width: percent(100), height: percent(100), border_radius: BorderRadius::all(px(10)), ..default() }));
+                                .with_children(|p| {
+                                    p.spawn((ImageNode::new(a.views[t].clone()), Node { width: percent(100), height: percent(100), border_radius: BorderRadius::all(px(10)), ..default() }));
+                                    if sel.trial {
+                                        p.spawn((Won(t), Visibility::Hidden, Node { right: px(5), top: px(5), position_type: PositionType::Absolute, ..medal_node(24.) }, medal_look(0)));
+                                    }
+                                });
                             }
                         });
                     }
@@ -574,13 +591,26 @@ fn build_page(c: &mut Commands, a: &UiArt, sel: &MenuSel, set: &Settings, dev: &
                     p.spawn((Txt::Name, txt(a, "", 50., HOT)));
                     p.spawn((Txt::Blurb, txt(a, "", 23., Color::WHITE)));
                     p.spawn((Txt::Best, txt(a, "", 21., SOFT), Node { margin: UiRect::top(px(4)), ..default() }));
-                });
-                p.spawn(Node { left: px(748), ..column(553., 480.) }).with_children(|p| {
-                    for (i, n) in RULES.iter().enumerate() {
-                        row(p, a, i + 1, n, false);
+                    if sel.trial {
+                        p.spawn(Node { margin: UiRect::top(px(9)), column_gap: px(30), ..default() }).with_children(|p| {
+                            for i in 0..3 {
+                                p.spawn(Node { align_items: AlignItems::Center, column_gap: px(9), ..default() }).with_children(|p| {
+                                    p.spawn((medal_node(24.), medal_look(i)));
+                                    p.spawn((Txt::Goal(i), txt(a, "", 24., Color::WHITE)));
+                                });
+                            }
+                        });
                     }
                 });
-                hint_bar(p, vec![(Btn::Nav, "Choose"), (Btn::Ok, "Start race"), (Btn::Back, "Back")]);
+                p.spawn(Node { left: px(748), ..column(553., 480.) }).with_children(|p| {
+                    for (i, n) in if sel.trial { &TRIAL_RULES[..] } else { &RULES[..] }.iter().enumerate() {
+                        row(p, a, i + 1, n, false);
+                    }
+                    if sel.trial {
+                        p.spawn((Txt::Ghost, txt(a, "", 20., SOFT), Node { margin: UiRect::left(px(6)), ..default() }));
+                    }
+                });
+                hint_bar(p, vec![(Btn::Nav, "Choose"), (Btn::Ok, if sel.trial { "Start" } else { "Start race" }), (Btn::Back, "Back")]);
             }
             Page::Credits => {
                 p.spawn((Node { width: percent(100), height: percent(100), ..abs() }, BackgroundColor(Color::srgba(0.04, 0.05, 0.11, 0.88))));
@@ -630,11 +660,12 @@ fn loading(c: &mut Commands, a: &UiArt, track: usize, cup: &Cup) {
     });
 }
 
-pub fn enter_menu(mut sel: ResMut<MenuSel>) {
+pub fn enter_menu(mut sel: ResMut<MenuSel>, mut trial: ResMut<Trial>) {
+    trial.on = false;
     sel.built = None;
     sel.start = None;
     // Leaving a race leads back to choosing the next one
-    if !matches!(sel.page, Page::Track | Page::Cup) {
+    if !matches!(sel.page, Page::Track | Page::Cup | Page::Setup) {
         sel.page = Page::Title;
         sel.row = 0;
     }
@@ -679,6 +710,7 @@ pub fn menu(
     mut quit: MessageWriter<AppExit>,
     roots: Query<Entity, With<ScreenRoot>>,
     karts: Res<crate::visual::KartArt>,
+    mut trial: ResMut<Trial>,
 ) {
     if sel.start.is_some() {
         return;
@@ -693,21 +725,28 @@ pub fn menu(
             if ctl.ok {
                 sel.focus = 0;
                 match sel.row {
-                    n @ (0 | 1) => {
-                        sel.grand_prix = n == 0;
+                    n @ (0..=2) => {
+                        (sel.grand_prix, sel.trial) = (n == 0, n == 2);
+                        if sel.trial {
+                            // One at a time, with any controller
+                            set.humans = 1;
+                            dev.seats.clear();
+                            trial.find_friends();
+                        }
                         go = Some(Page::Racer);
                     }
-                    2 => {
+                    3 => {
+                        (sel.grand_prix, sel.trial) = (false, false);
                         // Whoever opened the page is in already
                         let first = dev.pressed_ok.first().copied();
                         dev.seats = first.into_iter().collect();
                         set.humans = 1;
                         go = Some(Page::Join);
                     }
-                    3 => {
+                    4 => {
                         go = Some(Page::Garage);
                     }
-                    4 => go = Some(Page::Options),
+                    5 => go = Some(Page::Options),
                     _ => {
                         set.save();
                         quit.write(AppExit::Success);
@@ -832,12 +871,13 @@ pub fn menu(
             if sel.row == 0 && (0..4).contains(&(round as i32 + y)) {
                 set.track = CUPS[id].tracks[(round as i32 + y) as usize];
             } else {
-                sel.row = cyc(sel.row, y, 1 + RULES.len());
+                sel.row = cyc(sel.row, y, 1 + if sel.trial { TRIAL_RULES.len() } else { RULES.len() });
             }
             if x != 0 {
                 match sel.row {
                     0 => set.track = CUPS[cyc(id, x, CUPS.len())].tracks[round],
                     1 => set.class = cyc(set.class, x, CLASS.len()),
+                    2 if sel.trial => trial.cycle(set.track, set.class, x),
                     2 => set.difficulty = cyc(set.difficulty, x, DIFFICULTY.len()),
                     _ => set.laps = (set.laps as i32 + x).clamp(1, 9) as usize,
                 }
@@ -846,6 +886,10 @@ pub fn menu(
             if ctl.ok {
                 sfx.play(Sfx::Select, 0.8);
                 *cup = Cup::default();
+                trial.on = sel.trial;
+                if trial.on {
+                    set.laps = trial::LAPS;
+                }
                 set.save();
                 sel.start = Some(0);
                 return;
@@ -889,9 +933,9 @@ pub fn menu(
         set.save();
         let was = std::mem::replace(&mut sel.page, p);
         sel.row = match (was, p) {
-            (Page::Racer, Page::Title) => !sel.grand_prix as usize,
-            (Page::Garage, Page::Title) => 3,
-            (Page::Options, Page::Title) => 4,
+            (Page::Racer, Page::Title) => if sel.trial { 2 } else { !sel.grand_prix as usize },
+            (Page::Garage, Page::Title) => 4,
+            (Page::Options, Page::Title) => 5,
             _ => 0,
         };
         if matches!(p, Page::Racer | Page::Setup) {
@@ -950,8 +994,17 @@ pub fn menu_show(
     mut stats_q: Query<(&Stat, &mut Node)>,
     mut shown: Query<(&View, &mut ImageNode)>,
     rays: Res<Rays>,
-    a: Res<UiArt>,
+    (a, trial): (Res<UiArt>, Res<Trial>),
+    mut won: Query<(&Won, &mut Visibility, &mut BackgroundColor, &mut BorderColor), (Without<Palette>, Without<Row>, Without<Chip>, Without<Cell>, Without<Swatch>)>,
 ) {
+    for (t, mut vis, mut bg, mut edge) in &mut won {
+        let n = trial.medals(t.0, set.class);
+        put(&mut vis, if n > 0 { Visibility::Inherited } else { Visibility::Hidden });
+        let look = medal_look(n.max(1) - 1);
+        put(&mut bg, look.0);
+        put(&mut edge, look.1);
+    }
+    let (at, class) = (set.track, set.class);
     for (v, mut im) in &mut shown {
         let want = &a.views[CUPS[sel.cup].tracks[v.0]];
         if im.image != *want {
@@ -1005,11 +1058,12 @@ pub fn menu_show(
         match (t, page) {
             (Txt::RowVal(i), _) => {
                 if page == Page::Title {
-                    set_text(&mut s, if *i == 2 && set.humans > 1 { format!("{} PLAYERS", set.humans) } else { String::new() });
+                    set_text(&mut s, if *i == 3 && set.humans > 1 { format!("{} PLAYERS", set.humans) } else { String::new() });
                     continue;
                 }
                 let v = match (page, i) {
                     (Page::Cup | Page::Track, 1) => CLASS[set.class].0.into(),
+                    (Page::Track, 2) if sel.trial => trial.describe(at, class).0,
                     (Page::Cup | Page::Track, 2) => DIFFICULTY[set.difficulty].0.into(),
                     (Page::Garage, i) => b.describe(*i).0,
                     (Page::Track, _) => set.laps.to_string(),
@@ -1070,6 +1124,9 @@ pub fn menu_show(
                 },
             ),
             (Txt::Blurb, _) => set_text(&mut s, r.blurb),
+            (Txt::Goal(m), _) => set_text(&mut s, trial::goal(at, class, *m).map_or(String::new(), clock)),
+            (Txt::Ghost, _) => set_text(&mut s, trial.describe(at, class).1),
+            (Txt::Best, Page::Track) if sel.trial => set_text(&mut s, trial.best(at, class).map_or("No time set yet".into(), |t| format!("Your best  {}   {} in {}", clock(t.time()), RACERS[t.racer].name, t.kart()))),
             (Txt::Best, Page::Garage) => set_text(&mut s, b.describe(row).1),
             (Txt::Best, _) => {
                 let b = set.best[set.track][set.class];
@@ -1171,7 +1228,7 @@ fn pill(k: f32, node: Node) -> impl Bundle {
 const LINE: f32 = 45.;
 
 /// One player's display, `k` times the full size.
-fn view_hud(p: &mut ChildSpawnerCommands, a: &UiArt, who: usize, k: f32, map: &Handle<Image>, alone: bool) {
+fn view_hud(p: &mut ChildSpawnerCommands, a: &UiArt, who: usize, k: f32, map: &Handle<Image>, alone: bool, trial: Option<&Trial>) {
     let z = |v: f32| px(v * k);
     let of = || Of(who);
     // Item in hand, with the next one tucked behind
@@ -1179,8 +1236,21 @@ fn view_hud(p: &mut ChildSpawnerCommands, a: &UiArt, who: usize, k: f32, map: &H
         item_slot(p, a, who, 1, Node { left: z(92.), top: z(48.), ..abs() }, 68. * k);
         item_slot(p, a, who, 0, default(), 116. * k);
     });
-    // The running order, where there is room for it
-    if alone {
+    if let Some(t) = trial {
+        // Whoever there is to beat, then the laps as they are done
+        p.spawn(Node { left: z(28.), top: z(156.), flex_direction: FlexDirection::Column, align_items: AlignItems::FlexStart, row_gap: z(7.), ..abs() }).with_children(|p| {
+            for (racer, who, time) in t.rivals() {
+                p.spawn(pill(k, Node { padding: UiRect::new(z(5.), z(16.), z(3.), z(3.)), ..default() })).with_children(|p| {
+                    p.spawn((ImageNode::new(a.faces[racer].clone()), Node { width: z(34.), height: z(34.), ..default() }));
+                    p.spawn(txt(a, format!("{}  {}", trial::title(who), clock(time)), 21. * k, rgb(trial::colour(who))));
+                });
+            }
+            for i in 0..trial::LAPS {
+                p.spawn((Txt::Split(i), of(), txt(a, "", 23. * k, Color::WHITE), Node { margin: UiRect::left(z(12.)), ..default() }));
+            }
+        });
+    } else if alone {
+        // The running order, where there is room for it
         p.spawn(Node { left: z(30.), top: z(206.), ..abs() }).with_children(|p| {
             for i in 0..FIELD {
                 p.spawn((ImageNode::new(a.places[i].clone()), Node { width: z(38.), height: z(28.), left: z(-15.), top: z(i as f32 * LINE + 6.), ..abs() }));
@@ -1222,11 +1292,13 @@ fn view_hud(p: &mut ChildSpawnerCommands, a: &UiArt, who: usize, k: f32, map: &H
     p.spawn(Node { width: percent(100), bottom: z(26.), justify_content: JustifyContent::Center, ..abs() }).with_children(|p| {
         item_slot(p, a, who, 2, default(), 84. * k);
     });
-    // One sprite keeps the numeral and suffix aligned during overtakes.
-    p.spawn((
-        Dial::Place, of(), ImageNode::new(a.places[FIELD - 1].clone()),
-        Node { right: z(22.), bottom: z(16.), width: z(190.), height: z(140.), ..abs() },
-    ));
+    if trial.is_none() {
+        // One sprite keeps the numeral and suffix aligned during overtakes.
+        p.spawn((
+            Dial::Place, of(), ImageNode::new(a.places[FIELD - 1].clone()),
+            Node { right: z(22.), bottom: z(16.), width: z(190.), height: z(140.), ..abs() },
+        ));
+    }
     // Clock, over the map
     p.spawn(Node { right: z(28.), top: z(24.), flex_direction: FlexDirection::Column, align_items: AlignItems::FlexEnd, row_gap: z(8.), ..abs() }).with_children(|p| {
         p.spawn(Node { column_gap: z(10.), align_items: AlignItems::Center, ..default() }).with_children(|p| {
@@ -1241,6 +1313,9 @@ fn view_hud(p: &mut ChildSpawnerCommands, a: &UiArt, who: usize, k: f32, map: &H
                 p.spawn((Txt::Time, of(), txt(a, "", 28. * k, Color::WHITE)));
             });
         });
+        if trial.is_some_and(|t| t.rivals().next().is_some()) {
+            p.spawn(pill(k, Node { width: z(136.), height: z(42.), justify_content: JustifyContent::Center, ..default() })).with_child((Txt::Gap, of(), txt(a, "", 27. * k, Color::WHITE)));
+        }
         p.spawn((ImageNode::new(map.clone()), Node { width: z(MAP), height: z(MAP), ..default() })).with_children(|p| {
             for slot in 0..FIELD {
                 p.spawn((
@@ -1271,7 +1346,7 @@ fn view_hud(p: &mut ChildSpawnerCommands, a: &UiArt, who: usize, k: f32, map: &H
     });
 }
 
-pub fn hud(mut c: Commands, a: Res<UiArt>, t: Res<Track>, set: Res<Settings>, cup: Res<Cup>, mut im: ResMut<Assets<Image>>) {
+pub fn hud(mut c: Commands, a: Res<UiArt>, mut trial: ResMut<Trial>, t: Res<Track>, set: Res<Settings>, cup: Res<Cup>, mut im: ResMut<Assets<Image>>) {
     let (mid, k) = map_view(&t);
     let n = 340usize;
     let pts: Vec<Vec2> = t.pos.iter().step_by(2).map(|p| ((p.xz() - mid) * k + MAP / 2.) * 2.).collect();
@@ -1301,11 +1376,16 @@ pub fn hud(mut c: Commands, a: Res<UiArt>, t: Res<Track>, set: Res<Settings>, cu
         [mix(0.05 + line * 0.9, 1., s), mix(0.06 + line * 0.9, 0.75, s), mix(0.12 + line * 0.86, 0.1, s), edge]
     }));
     let n = set.humans;
+    // The ghosts are about to line up, and the display wants to know who they are
+    if trial.on {
+        trial.arm(&t, set.class);
+    }
+    let trial = Some(&*trial).filter(|t| t.on);
     c.spawn((root(), DespawnOnExit(Screen::Race))).with_children(|p| {
         for who in 0..n {
             let [x, y, w, h] = region(who, n, set.stacked);
             let node = Node { left: percent(x * 100.), top: percent(y * 100.), width: percent(w * 100.), height: percent(h * 100.), overflow: Overflow::clip(), ..abs() };
-            p.spawn((node, RaceView(true))).with_children(|p| view_hud(p, &a, who, [1., 1., 0.7, 0.6, 0.6][n], &map, n == 1));
+            p.spawn((node, RaceView(true))).with_children(|p| view_hud(p, &a, who, [1., 1., 0.7, 0.6, 0.6][n], &map, n == 1, trial));
         }
         if n > 1 {
             // Lines between the pictures
@@ -1335,7 +1415,8 @@ pub fn hud(mut c: Commands, a: Res<UiArt>, t: Res<Track>, set: Res<Settings>, cu
                 let (id, round) = slot(t.index);
                 p.spawn((ImageNode::new(a.cups[id].clone()), Node { width: px(120), height: px(120), ..default() }));
                 p.spawn(Node { flex_direction: FlexDirection::Column, ..default() }).with_children(|p| {
-                    p.spawn(txt(&a, format!("{}   Race {}", CUPS[id].name, if cup.id.is_some() { cup.round } else { round } + 1), 26., SOFT));
+                    let line = if trial.is_some() { format!("Time Trial   {}", CLASS[set.class].0) } else { format!("{}   Race {}", CUPS[id].name, if cup.id.is_some() { cup.round } else { round } + 1) };
+                    p.spawn(txt(&a, line, 26., SOFT));
                     p.spawn(txt(&a, t.def().name, 66., HOT));
                     p.spawn(txt(&a, t.def().blurb, 25., Color::WHITE));
                 });
@@ -1471,7 +1552,7 @@ pub fn hud_update(
     race: Res<Race>,
     set: Res<Settings>,
     t: Res<Track>,
-    a: Res<UiArt>,
+    (a, trial): (Res<UiArt>, Res<Trial>),
     time: Res<Time>,
     karts: Query<(&Kart, Option<&Player>)>,
     mut texts: Query<(&Txt, &Of, &mut Text, &mut TextColor, &mut UiTransform), Without<Blip>>,
@@ -1517,6 +1598,11 @@ pub fn hud_update(
                     None => format!("{}:{:04.1}", (race.clock.max(0.) / 60.) as u32, race.clock.max(0.) % 60.),
                 };
                 set_text(&mut s, v);
+            }
+            Txt::Split(i) if slow => set_text(&mut s, trial.splits.get(*i).map_or(String::new(), |at| format!("{}   {}", i + 1, clock(at - if *i > 0 { trial.splits[i - 1] } else { 0. })))),
+            Txt::Gap if slow => {
+                set_text(&mut s, trial.gap.map_or("-".into(), |g| format!("{g:+.2}")));
+                put(&mut col, TextColor(trial.gap.map_or(SOFT, gap_col)));
             }
             Txt::Speed if slow => set_text(&mut s, format!("{:.0} km/h", k.speed.abs() * k.rush * 4.)),
             Txt::ItemN => set_text(&mut s, if k.item_n > 1 && !rolling { ["x2", "x3"][(k.item_n as usize - 2).min(1)] } else { "" }),
@@ -1688,7 +1774,12 @@ pub fn hud_update(
     }
     let (mid, sc) = map_view(&t);
     for (b, of, mut tr, mut bg, mut node, mut over, mut im) in &mut blips {
-        let Some((o, me)) = karts.iter().find(|k| k.0.slot == b.0) else { continue };
+        let Some((o, me)) = karts.iter().find(|k| k.0.slot == b.0) else {
+            if node.display != Display::None {
+                node.display = Display::None;
+            }
+            continue;
+        };
         let size = z.max(0.75) * if me.is_some_and(|p| p.0 == of.0) { 32. } else if me.is_some() { 27. } else { 21. };
         let face = &a.faces[o.racer];
         if im.image != *face {
@@ -1705,6 +1796,75 @@ pub fn hud_update(
         let p = p.round() / 2.;
         put(&mut tr, UiTransform::from_translation(Val2::px(p.x, p.y)));
     }
+}
+
+/// A round badge the colour of medal `m`.
+fn medal_node(size: f32) -> Node {
+    Node { width: px(size), height: px(size), border: UiRect::all(px(size * 0.13)), border_radius: BorderRadius::MAX, ..default() }
+}
+fn medal_look(m: usize) -> (BackgroundColor, BorderColor) {
+    let c = rgb(MEDALS[m].1);
+    (BackgroundColor(c), BorderColor::all(c.mix(&INK, 0.45)))
+}
+/// Green when ahead, red when behind.
+fn gap_col(g: f32) -> Color {
+    if g <= 0. { Color::srgb(0.45, 1., 0.5) } else { Color::srgb(1., 0.5, 0.42) }
+}
+
+/// How a time trial went, and what there is still to beat.
+fn trial_sheet(c: &mut Commands, a: &UiArt, trial: &Trial, set: &Settings, t: &Track) {
+    c.spawn((root(), DespawnOnExit(Screen::Results))).with_children(|p| {
+        p.spawn((
+            Node { left: px(60), top: px(48), width: px(590), padding: UiRect::all(px(28)), flex_direction: FlexDirection::Column, row_gap: px(8), border_radius: BorderRadius::all(px(26)), ..abs() },
+            BackgroundColor(PANEL),
+        ))
+        .with_children(|p| {
+            let o = trial.outcome.as_ref();
+            let head = match o {
+                Some(o) if o.fresh > 0 => (["BRONZE!", "SILVER!", "GOLD!"][o.medals - 1], rgb(MEDALS[o.medals - 1].1)),
+                Some(o) if o.record => ("NEW BEST!", HOT),
+                _ => ("FINISHED", Color::WHITE),
+            };
+            p.spawn(txt(a, head.0, 60., head.1));
+            p.spawn(txt(a, format!("{}   {}", t.def().name, CLASS[set.class].0), 24., SOFT));
+            let Some(o) = o else { return };
+            let total: f32 = o.laps.iter().sum();
+            let line = || Node { align_items: AlignItems::Center, column_gap: px(16), ..default() };
+            p.spawn(line()).with_children(|p| {
+                p.spawn(txt(a, clock(total), 76., Color::WHITE));
+                if let Some(b) = o.before {
+                    p.spawn(txt(a, format!("{:+.2}", total - b), 34., gap_col(total - b)));
+                }
+            });
+            let quick = o.laps.iter().copied().fold(f32::MAX, f32::min);
+            p.spawn(Node { column_gap: px(12), margin: UiRect::bottom(px(8)), ..default() }).with_children(|p| {
+                for (i, l) in o.laps.iter().enumerate() {
+                    p.spawn((Node { padding: UiRect::axes(px(16), px(8)), column_gap: px(12), border_radius: BorderRadius::all(px(12)), ..default() }, BackgroundColor(FAINT))).with_children(|p| {
+                        p.spawn(txt(a, format!("{}", i + 1), 24., SOFT));
+                        p.spawn(txt(a, clock(*l), 24., if *l == quick { HOT } else { Color::WHITE }));
+                    });
+                }
+            });
+            // What it is worth, and what the rest take
+            for m in (0..3).rev() {
+                let Some(g) = trial::goal(t.index, set.class, m) else { continue };
+                let got = o.medals.max(trial.medals(t.index, set.class)) > m;
+                p.spawn((Node { height: px(50), padding: UiRect::horizontal(px(16)), border_radius: BorderRadius::all(px(12)), ..line() }, BackgroundColor(if got { rgb(MEDALS[m].1).with_alpha(0.22) } else { FAINT }))).with_children(|p| {
+                    let (bg, edge) = medal_look(m);
+                    p.spawn((medal_node(30.), if got { bg } else { BackgroundColor(Color::NONE) }, edge));
+                    p.spawn((txt(a, MEDALS[m].0, 27., if got { Color::WHITE } else { SOFT }), Node { flex_grow: 1., ..default() }));
+                    p.spawn(txt(a, format!("{:+.2}", total - g), 24., gap_col(total - g)));
+                    p.spawn(txt(a, clock(g), 27., Color::WHITE));
+                });
+            }
+            let who = set.racers[0];
+            p.spawn(Node { margin: UiRect::top(px(8)), ..line() }).with_children(|p| {
+                p.spawn((ImageNode::new(a.faces[who].clone()), Node { width: px(50), height: px(50), ..default() }));
+                p.spawn(txt(a, trial::kart_name(&set.build(0)), 23., SOFT));
+            });
+        });
+        hint_bar(p, vec![(Btn::Ok, "Try again"), (Btn::Alt, "Change kart"), (Btn::Back, "Menu")]);
+    });
 }
 
 /// The finishing order, or how the cup stands.
@@ -1776,8 +1936,11 @@ fn sheet(c: &mut Commands, a: &UiArt, race: &Race, set: &Settings, t: &Track, cu
     });
 }
 
-pub fn results(mut c: Commands, a: Res<UiArt>, race: Res<Race>, set: Res<Settings>, t: Res<Track>, cup: Res<Cup>, mut sel: ResMut<MenuSel>, q: Query<(&Kart, Option<&Player>)>) {
+pub fn results(mut c: Commands, trial: Res<Trial>, a: Res<UiArt>, race: Res<Race>, set: Res<Settings>, t: Res<Track>, cup: Res<Cup>, mut sel: ResMut<MenuSel>, q: Query<(&Kart, Option<&Player>)>) {
     sel.sheet = 0;
+    if trial.on {
+        return trial_sheet(&mut c, &a, &trial, &set, &t);
+    }
     sheet(&mut c, &a, &race, &set, &t, &cup, 0, &q);
 }
 
@@ -1795,13 +1958,22 @@ pub fn results_update(
     mut sfx: ResMut<SfxQueue>,
     q: Query<(&Kart, Option<&Player>)>,
     roots: Query<Entity, With<ScreenRoot>>,
+    mut trial: ResMut<Trial>,
 ) {
     if sel.start.is_some() {
+        return;
+    }
+    if trial.on && ctl.alt {
+        // Straight to the workbench, and back to the same track after
+        sfx.play(Sfx::Select, 0.8);
+        (sel.page, sel.ready, sel.focus) = (Page::Setup, default(), 0);
+        next.set(Screen::Menu);
         return;
     }
     if ctl.ok {
         sfx.play(Sfx::Select, 0.8);
         if cup.id.is_none() {
+            trial.again = trial.on;
             next.set(Screen::Race);
         } else if sel.sheet == 0 {
             sel.sheet = 1;
