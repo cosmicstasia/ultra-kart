@@ -123,7 +123,7 @@ macro_rules! surfaces {
 surfaces!(
     SAND "sand", GRASS "grass", ROCK "rock", ASPHALT "asphalt", PLANKS "planks", STONE "stone", SNOW "snow", DIRT "dirt",
     METAL "metal", LAVA "lava", TILES "tiles", MOSS "moss", LEAVES "leaves", BRICK "brick", SLATE "slate", CONCRETE "concrete",
-    CIRCUIT "circuit", WAFER "wafer",
+    CIRCUIT "circuit", WAFER "wafer", PAVING "paving",
 );
 
 /// Stack the colour (0) or bump (1) pictures of some surfaces into one texture array.
@@ -237,8 +237,6 @@ pub struct Kit {
     pub leafy: Handle<ModelMaterial>,
     /// Two-sided, and dissolves close to the camera.
     pub gust: Handle<ModelMaterial>,
-    /// Adds to whatever is behind it, for light in the air.
-    pub haze: Handle<ModelMaterial>,
     /// See-through, for phantoms.
     pub ghost: Handle<ModelMaterial>,
     /// The same for each ghost in a time trial, which fade by how near they are.
@@ -251,7 +249,6 @@ pub fn setup(mut c: Commands, mut m: ResMut<Assets<ModelMaterial>>) {
         kart: m.add(ModelMaterial { base: StandardMaterial { alpha_mode: AlphaMode::Mask(0.5), ..base.clone() }, extension: default() }),
         leafy: m.add(ModelMaterial { base: StandardMaterial { double_sided: true, cull_mode: None, reflectance: 0.25, ..default() }, extension: default() }),
         gust: m.add(ModelMaterial { base: StandardMaterial { double_sided: true, cull_mode: None, reflectance: 0.25, alpha_mode: AlphaMode::Mask(0.5), ..default() }, extension: default() }),
-        haze: m.add(ModelMaterial { base: StandardMaterial { alpha_mode: AlphaMode::Add, double_sided: true, cull_mode: None, ..default() }, extension: default() }),
         shades: std::array::from_fn(|_| m.add(ModelMaterial { base: StandardMaterial { base_color: Color::srgba(0.7, 0.9, 1., 0.4), alpha_mode: AlphaMode::Blend, ..base.clone() }, extension: default() })),
         ghost: m.add(ModelMaterial { base: StandardMaterial { base_color: Color::srgba(0.7, 0.9, 1., 0.38), alpha_mode: AlphaMode::Blend, ..base }, extension: default() }),
     });
@@ -406,7 +403,11 @@ fn cubemap(n: usize, mips: usize, f: impl Fn(usize, Vec3) -> Vec3 + Sync) -> Ima
 
 /// Diffuse and specular environment maps matching the sky shader. Filtered once
 /// here because the engine's own generator repeats the work every frame.
-pub fn environment(s: &Sky) -> (Image, Image) {
+/// `fill`: a colour that light in the shade leans towards, as if bounced off walls and sand, and how far.
+pub fn environment(s: &Sky, fill: (u32, f32)) -> (Image, Image) {
+    let warm = Vec4::from_array(hex(fill.0)).xyz();
+    let luma = Vec3::new(0.2126, 0.7152, 0.0722);
+    let warm = warm / warm.dot(luma).max(1e-3);
     const N: usize = 12;
     let src: Vec<(Vec3, Vec3)> = (0..6 * N * N)
         .map(|i| {
@@ -429,7 +430,10 @@ pub fn environment(s: &Sky) -> (Image, Image) {
         }
         c / w.max(1e-6)
     };
-    let diffuse = cubemap(8, 1, |_, d| blur(d, 1.));
+    let diffuse = cubemap(8, 1, |_, d| {
+        let c = blur(d, 1.);
+        c.lerp(warm * c.dot(luma), fill.1)
+    });
     let specular = cubemap(64, 7, |m, d| match m {
         0 | 1 => sky_colour(s, d),
         _ => {

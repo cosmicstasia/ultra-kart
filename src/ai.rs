@@ -26,6 +26,11 @@ pub struct Brain {
     /// How long a slide has been kept up after its bend.
     late: f32,
     stuck: f32,
+    /// Seconds left of backing away from something, and of keeping clear of it afterwards.
+    back_t: f32,
+    shy_t: f32,
+    /// The furthest it has got, and how long ago that was.
+    far: (f32, f32),
 }
 
 impl Brain {
@@ -44,6 +49,9 @@ impl Brain {
             drifting: false,
             late: 0.,
             stuck: 0.,
+            back_t: 0.,
+            shy_t: 0.,
+            far: (0., 0.),
             rng,
         }
     }
@@ -100,7 +108,8 @@ pub fn hazards(t: &Track, k: &Kart, clock: f32, loose: &[(f32, f32)]) -> Vec<(f3
 /// How bad an idea it is to be at `c` across the road in `look` metres.
 #[allow(clippy::too_many_arguments)]
 fn cost(b: &Brain, k: &Kart, t: &Track, see: &Sight, look: f32, line: f32, span: (f32, f32), straight: bool, c: f32) -> f32 {
-    let home = (line + b.lane).clamp((span.0 + 0.8).min(span.1), (span.1 - 0.8).max(span.0));
+    let edge = 0.8f32.min((span.1 - span.0) / 2.);
+    let home = (line + b.lane).clamp(span.0 + edge, (span.1 - edge).max(span.0 + edge));
     // Leaving a little at the edges saves a brush with the rail
     let brink = smooth(1.6, 0., (c - span.0).min(span.1 - c));
     let mut sum = ((c - home) * 0.16).powi(2) + (c - b.want).abs() * 0.13 + 0.5 * brink;
@@ -159,33 +168,10 @@ pub fn drive(b: &mut Brain, k: &Kart, t: &Track, see: &Sight, dt: f32) -> Input 
     let mut span = (-room, room);
     let mut wet = false;
     for ahead in [look, 34., 56.] {
-        // Still time to leave a side that is under water
-        let lat = if t.wall(k.s).is_none() && t.flooded(k.s + ahead, see.tide) { 0. } else { k.lat };
-        let (a, z) = t.dry(k.s + ahead, lat, see.tide);
+        let (a, z) = t.dry(k.s + ahead, k.lat, see.tide);
         if a > -t.frame(k.s + ahead).hw || z < t.frame(k.s + ahead).hw {
             span = (span.0.max(a), span.1.min(z));
             wet = true;
-        }
-    }
-    let here = t.dry(k.s, k.lat, see.tide);
-    if t.wall(k.s).is_some() {
-        span = (here.0.max(-room), here.1.min(room));
-    }
-    // Choose a fork before the island, then respect the side actually entered.
-    if let Some(cut) = t.cut {
-        let ahead = cut.s - k.s;
-        if (-16. ..19. + look).contains(&ahead) {
-            let inside = if ahead <= 20. { k.lat * cut.side > 4.8 }
-                else {
-                    let ready = match cut.entry {
-                        Entry::Soft => k.boosting(),
-                        Entry::Gust => gust(k.clock + 1.) < 0.62,
-                        Entry::Needle => b.level > 0.45,
-                    };
-                    ready && b.bold + b.level > 1.1 && k.lat * cut.side > -2.
-                };
-            let (lo, hi) = if inside { (8.2, 9.8) } else { (-room, 2.2) };
-            span = if cut.side > 0. { (lo, hi) } else { (-hi, -lo) };
         }
     }
     if span.0 > span.1 {
@@ -202,6 +188,11 @@ pub fn drive(b: &mut Brain, k: &Kart, t: &Track, see: &Sight, dt: f32) -> Input 
         }
     }
     b.want = damp(b.want, best.1, 14., dt);
+    // Having just backed away from something, go round it by the middle of the road
+    b.shy_t = (b.shy_t - dt).max(0.);
+    if b.shy_t > 0. {
+        b.want = f.line.clamp(-room * 0.3, room * 0.3).clamp(span.0, span.1);
+    }
     // Whatever stands in the way has to be cleared by the time it is reached, not some way beyond it
     let block = if k.glide { None } else {
         see.hazards.iter().map(|h| (t.delta(k.s, h.0), h.1, h.2 + 1.7)).filter(|h| (-1. ..46.).contains(&h.0) && (k.lat - h.1).abs() < h.2).min_by(|a, c| a.0.total_cmp(&c.0))
@@ -271,15 +262,25 @@ pub fn drive(b: &mut Brain, k: &Kart, t: &Track, see: &Sight, dt: f32) -> Input 
         i.brake = 0.55;
     }
     b.stuck = if k.speed.abs() < 2. && k.spin_t <= 0. && k.respawn_t <= 0. { b.stuck + dt } else { (b.stuck - dt).max(0.) };
-    if b.stuck > 1.5 && k.progress > 5. {
+    if b.stuck > 1. && k.progress > 5. {
+        (b.stuck, b.back_t, b.shy_t) = (0., 1.1, 2.6);
+    }
+    b.back_t -= dt;
+    if b.back_t > 0. {
         i.gas = 0.;
         i.brake = 1.;
         i.steer = -i.steer;
-        if b.stuck > 2.6 {
-            b.stuck = 0.;
-        }
     }
     i
+}
+
+/// Whether a driver has got nowhere for so long that only a lift will help.
+pub fn lost(b: &mut Brain, k: &Kart, dt: f32) -> bool {
+    b.far.1 += dt;
+    if k.progress > b.far.0 + 3. || k.progress < 5. || k.respawn_t > 0. {
+        b.far = (k.progress, 0.);
+    }
+    b.far.1 > 7.
 }
 
 /// Whether the item button goes down, and whether it stays down.

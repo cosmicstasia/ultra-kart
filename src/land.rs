@@ -1,40 +1,7 @@
-//! The ground beside the road, whatever fills its hollows, and small plants.
+//! The ground round an arena, whatever fills its hollows, and small plants.
 use crate::{ctx::*, geom::*, look::*, materials::*, track::*, util::*, world::*};
 use bevy::{light::NotShadowCaster, prelude::*};
 use std::f32::consts::TAU;
-
-/// Cross-section point: lateral offset, height above the road plane.
-pub type Prof = (f32, f32);
-
-/// Sweep a cross-section along samples a..=b. Colour gets (s, column).
-pub fn sweep(t: &Track, a: usize, b: usize, prof: impl Fn(&Frame, usize) -> Prof, cols: usize, uv: impl Fn(f32, usize, Prof, &Frame) -> [f32; 2], col: impl Fn(f32, usize) -> Col) -> Mb {
-    let mut m = Mb::new();
-    for i in a..=b {
-        let s = i as f32 * t.ds;
-        let f = t.frame(s);
-        for j in 0..cols {
-            let q = prof(&f, j);
-            let edge = f.hw + t.shoulder;
-            let on = q.0.clamp(-edge, edge);
-            let y = on * f.bank - t.low(s, on) + q.1;
-            let p = f.pos + f.right * q.0 + Vec3::Y * y;
-            m.vert(p, Vec3::Y, uv(s, j, q, &f), col(s, j));
-        }
-    }
-    for i in 0..(b - a) as u32 {
-        // Leave out missing road
-        if t.gap[a + i as usize] {
-            continue;
-        }
-        for j in 0..cols as u32 - 1 {
-            let k = i * cols as u32 + j;
-            let n = k + cols as u32;
-            m.idx.extend([k, k + 1, n, k + 1, n + 1, n]);
-        }
-    }
-    m.smooth_normals(0);
-    m
-}
 
 const CHUNK: usize = 60;
 pub fn chunks(n: usize) -> impl Iterator<Item = (usize, usize)> {
@@ -48,59 +15,7 @@ pub fn area(t: &Track) -> (Vec2, f32) {
     ((lo + hi) / 2. - size / 2., size)
 }
 
-/// Verge strips plus the heightfield beyond them, with vertex colours that choose between the
-/// look's four surfaces: soil, growth, rock, paving.
-pub fn land(x: &mut Ctx) {
-    let t = x.t;
-    if t.def().land == Land::Void && t.shoulder == 0. {
-        return;
-    }
-    let look = x.look;
-    // Heights count from low water
-    let level = if look.liquid.is_some() { t.def().tide.0 } else { -1000. };
-    let (g0, g1, cover) = look.grow;
-    let patch = move |v: f32| if cover >= 1. { 1. } else { smooth(1. - cover - 0.15, 1. - cover + 0.15, smooth(0.28, 0.72, v)) };
-    let verge = move |s: f32, off: f32| {
-        let n = fbm(s * 0.09, off * 0.3, 3, 0);
-        let f = t.frame(s);
-        let paved = t.paved(s);
-        let low = t.low(s, off.signum() * f.hw) > 0.4;
-        let high = if low { 0. } else { smooth(g0 + 1.2, g1 + 1.4, f.pos.y - level).max((g0 < 0.) as i32 as f32) };
-        let grass = high * smooth(0.28, 0.5, n + 0.05 * off.abs()) * patch(fbm(s * 0.05, off * 0.1, 3, 0)).max(0.15 * cover);
-        [(1. - grass) * (1. - paved), grass * (1. - paved), 0., paved]
-    };
-    let skin = x.land.clone();
-    let sh = t.shoulder;
-    for side in [-1f32, 1.] {
-        for (a, b) in chunks(t.n) {
-            let off = [-0.2, sh * 0.35, sh * 0.7, sh, sh + 1.4, sh + 3.8];
-            let y = [-0.02, 0.02, 0.0, 0.0, -0.25, -1.9];
-            let hang = t.def().land == Land::Void;
-            let m = sweep(
-                t,
-                a,
-                b,
-                |f, j| {
-                    let k = if side > 0. { j } else { 5 - j };
-                    if (f.bridge > 0. || hang) && k > 3 {
-                        // No embankment on a bridge
-                        return (side * (f.hw + sh + 0.3), -0.05);
-                    }
-                    (side * (f.hw + off[k]), y[k])
-                },
-                6,
-                |s, _, q, _| [q.0, s],
-                |s, j| verge(s, side * off[if side > 0. { j } else { 5 - j }]),
-            );
-            x.pave(m, &skin);
-        }
-    }
-    if t.def().land != Land::Void {
-        field(x);
-    }
-}
-
-/// The heightfield beyond the road, with vertex colours that choose between the look's surfaces.
+/// The heightfield round an arena, with vertex colours that choose between the look's surfaces.
 pub fn field(x: &mut Ctx) {
     let t = x.t;
     let look = x.look;
@@ -113,11 +28,8 @@ pub fn field(x: &mut Ctx) {
         let h = p.y - level;
         let rock = smooth(0.87, 0.72, n.y).max(smooth(-2., -6., h) * 0.4 * v);
         let grass = smooth(g0, g1, h + (v - 0.5) * 2.6) * patch(fbm(p.x * 0.045 + 7., p.z * 0.045, 4, 0));
-        let (d, i) = t.nearest(p.x, p.z);
-        // Paving runs up between the houses
-        let paved = t.paved(i as f32 * t.ds) * smooth(34., 24., d + 8. * (v - 0.5));
-        let soft = (1. - rock) * (1. - paved);
-        [(1. - grass) * soft, grass * soft, rock, (1. - rock) * paved]
+        let soft = 1. - rock;
+        [(1. - grass) * soft, grass * soft, rock, 0.]
     };
     let skin = x.land.clone();
     let (lo, hi) = t.bounds();
@@ -163,16 +75,7 @@ pub fn survey(x: &Ctx) -> Image {
     let step = size / N as f32;
     let mut v = par(N * N, |i| {
         let p = corner + (Vec2::new((i % N) as f32, (i / N) as f32) + 0.5) * step;
-        let (d, k) = t.nearest(p.x, p.y);
-        let y = if d < t.hw[k] + t.shoulder && !t.gap[k] && t.bridge[k] == 0. && t.def().land != Land::Void {
-            let (s, lat) = t.locate(Vec3::new(p.x, 0., p.y), k as f32 * t.ds);
-            // Water comes right up to the sea wall, whose foot is finer than this map
-            let foot = WALL_AT + WALL + 2. * step;
-            t.point(s, if t.wall(s).is_some() && lat > -2. * step { lat.max(foot) } else { lat }).y
-        } else {
-            t.terrain(p.x, p.y)
-        };
-        [y, 1.]
+        t.course.as_ref().map_or_else(|| [t.terrain(p.x, p.y), 1.], |c| c.land(p.x, p.y).unwrap_or([-8., 1.]))
     });
     for &(at, r, k) in &x.shade {
         let c = (at.xz() - corner) / step - 0.5;
@@ -230,7 +133,7 @@ pub fn tufts(x: &mut Ctx, per_chunk: usize, reach: f32, min_y: f32, make: impl F
             let s = x.rng.range(a as f32, b as f32) * t.ds;
             let f = t.frame(s);
             let side = if x.rng.f() < 0.5 { -1. } else { 1. };
-            if f.bridge > 0. || t.paved(s) > 0.5 || t.indoors(s, 3.) {
+            if f.bridge > 0. || t.indoors(s) {
                 continue;
             }
             let past = x.rng.f() < 0.6;

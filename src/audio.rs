@@ -1132,7 +1132,7 @@ pub fn airs(
         }
     }
     // Loudest passing the stands, and all through the prize giving. The moon draws no crowd.
-    let stands = t.def().land != crate::track::Land::Void;
+    let stands = t.def().crowd;
     let loud = match screen.get() {
         Screen::Podium => 0.9,
         Screen::Race if stands => karts.iter().map(|k| (1. - t.delta(10., k.s).abs() / 110.).clamp(0., 1.)).fold(0., f32::max),

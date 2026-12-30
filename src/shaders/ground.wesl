@@ -77,7 +77,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let pdy = dpy.xz;
     // Broad patches, so nothing repeats at a glance
     // (leaning with height, or cliffs would show the same streak from top to bottom)
-    let lean = vec2(0.72, -0.66) * select(1.0, 0.0, road);
+    let lean = vec2(0.72, -0.66) * select(1.0, smoothstep(0.6, 0.4, abs(N.y)), road);
     let q0 = p.xz + p.y * lean;
     let qdx = pdx + dpx.y * lean;
     let qdy = pdy + dpy.y * lean;

@@ -16,9 +16,9 @@ film_course() (
     dir=$(mktemp -d "$out/frames.XXXXXXXX")
     trap 'rm -rf "$dir"' EXIT
     target/debug/ultra-kart --shots "$dir" --track "$track" --laps 1 --hz 20 \
-        --at "$(seq -s, 4 0.1 72)" --moments cut,glide,fell,lock,hover,surge > "$out/$track.log" 2>&1
+        --at "$(seq -s, 4 0.1 72)" --moments glide,fell,lock,hover,surge > "$out/$track.log" 2>&1
     grep -q 'screen=Results' "$out/$track.log" || { echo "Unfinished lap on $track" >&2; exit 1; }
-    for moment in cut glide fell lock hover surge; do
+    for moment in glide fell lock hover surge; do
         rm -f "$out/$track-$moment.png"
         if [[ -f "$dir/$moment.png" ]]; then mv "$dir/$moment.png" "$out/$track-$moment.png"; fi
     done

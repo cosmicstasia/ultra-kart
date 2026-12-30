@@ -180,6 +180,11 @@ impl Tape {
         let small = std::fs::metadata(p).ok().filter(|m| m.is_file() && m.len() < 1 << 20).is_some();
         small.then(|| std::fs::read(p).ok()).flatten().and_then(|b| Self::parse(&b))
     }
+    /// Whether it ends within a car's length of where the track's three laps do.
+    #[cfg(test)]
+    pub fn whole(&self, t: &Track) -> bool {
+        self.fits(t) && (along(self, t).last().unwrap() - LAPS as f32 * t.len).abs() < 6.
+    }
     fn fits(&self, t: &Track) -> bool {
         self.track == t.index && (self.len - t.len).abs() < 0.5
     }
@@ -202,6 +207,14 @@ fn medals() -> &'static HashMap<(usize, usize, usize), (&'static [u8], f32)> {
         }
         all
     })
+}
+/// How long a lap of a track is, going by the runs that come with the game.
+pub fn road(track: usize) -> f32 {
+    medals().get(&(track, 0, 0)).and_then(|m| Tape::head(&mut Reader(m.0))).map_or(0., |t| t.0.len)
+}
+/// Whether something recorded when a lap was `len` long still counts.
+pub fn same_road(track: usize, len: f32) -> bool {
+    (road(track) - len).abs() < 0.5
 }
 pub fn goal(track: usize, class: usize, medal: usize) -> Option<f32> {
     // A mirror changes nothing about how fast a track is
@@ -288,7 +301,7 @@ impl Trial {
         for track in 0..TRACKS.len() {
             for class in 0..BOOKS {
                 let tape = Tape::read(&dir.join(stem(track, class) + ".ukg"));
-                if let Some(tape) = tape.filter(|x| (x.track, x.class) == (track, class)) {
+                if let Some(tape) = tape.filter(|x| (x.track, x.class) == (track, class) && same_road(track, x.len)) {
                     t.mine.insert((track, class), tape);
                 }
             }
@@ -307,6 +320,10 @@ impl Trial {
                 warn!("{} is not a ghost", p.display());
                 continue;
             };
+            if !same_road(tape.track, tape.len) {
+                warn!("{} was driven before the track was rebuilt", p.display());
+                continue;
+            }
             let file = p.file_stem().unwrap_or_default().to_string_lossy();
             // Named after the file, unless that only says what the track is
             let own = file.replace(&stem(tape.track, tape.class), "");
@@ -414,6 +431,9 @@ impl Trial {
     /// Take a copy of a ghost someone sent. Returns what to tell the player.
     fn adopt(&mut self, from: &Path) -> String {
         let Some(tape) = Tape::read(from) else { return "That is not an Ultra Kart ghost".into() };
+        if !same_road(tape.track, tape.len) {
+            return format!("{} has changed since that ghost was driven", TRACKS[tape.track].name);
+        }
         let Some(dir) = self.dir.as_ref().map(|d| d.join("friends")) else { return "There is nowhere to save it".into() };
         let name = from.file_stem().unwrap_or_default().to_string_lossy().to_string();
         let to = (1..).map(|n| dir.join(if n > 1 { format!("{name}-{n}.ukg") } else { format!("{name}.ukg") })).find(|p| !p.exists());
@@ -661,10 +681,8 @@ mod tests {
                 }
                 for m in 0..3 {
                     let tape = medal_tape(i, class, m).unwrap();
-                    let far = *along(&tape, &t).last().unwrap() / t.len;
-                    // Within a car's length of where the track's three laps end
-                    if !tape.fits(&t) || (far - LAPS as f32).abs() * t.len > 6. {
-                        bad.push(format!("{} {class} {m}: went {far:.2} laps", t.def().name));
+                    if !tape.whole(&t) {
+                        bad.push(format!("{} {class} {m}: went {:.3} laps", t.def().name, along(&tape, &t).last().unwrap() / t.len));
                     }
                 }
             }
@@ -720,6 +738,14 @@ mod tests {
         for p in [&mine, &mine, &named] {
             assert!(t.adopt(p).starts_with("New ghost"));
         }
+        // Runs from before a track was rebuilt earn nothing and are turned away
+        let old = Tape { len: 900., ..medal_tape(27, 1, 2).unwrap() };
+        std::fs::write(&named, old.bytes()).unwrap();
+        assert!(t.adopt(&named).contains("has changed"));
+        let past = dir.join("past");
+        assert!(keep(&past.join(stem(27, 1) + ".ukg"), &old.bytes()) && keep(&past.join("friends/Old.ukg"), &old.bytes()));
+        let p = Trial::load(Some(past));
+        assert!(p.best(27, 1).is_none() && p.haul() == (0, 0) && p.friends.is_empty());
         std::fs::write(&named, b"not a ghost at all").unwrap();
         assert!(t.adopt(&named).starts_with("That is not"));
         let mut names: Vec<_> = t.friends.iter().map(|f| f.0.clone()).collect();

@@ -212,6 +212,8 @@ pub struct CamRig {
     /// How far back walls let the camera hang, 0 to 1, and the slope underfoot in an arena.
     room: f32,
     slope: f32,
+    /// How far the camera has risen to see over a crest.
+    over: f32,
     /// Leaning into a slide: sideways shift and tilt.
     lean: f32,
     /// How settled the view is into flight, 0 to 1.
@@ -222,7 +224,7 @@ pub struct CamRig {
 }
 impl Default for CamRig {
     fn default() -> Self {
-        Self { snap: true, yaw: 0., pos: Vec3::ZERO, look_y: 0., fov: 1.1, t: 0., room: 1., slope: 0., lean: 0., air: 0., turn: 2.6, frame: Vec4::new(5.4, 1.5, 1.45, 0.12) }
+        Self { snap: true, yaw: 0., pos: Vec3::ZERO, look_y: 0., fov: 1.1, t: 0., room: 1., slope: 0., over: 0., lean: 0., air: 0., turn: 2.6, frame: Vec4::new(5.4, 1.5, 1.45, 0.12) }
     }
 }
 
@@ -248,7 +250,7 @@ fn tour(t: &Track, u: f32, shift: usize) -> (Vec3, Vec3) {
     let hw = |s: f32| t.frame(s).hw;
     match scene {
         0 => {
-            let s = t.def().arches.first().map_or(t.len * 0.12, |a| t.frac(*a) * t.len) - 62.;
+            let s = t.len * 0.12 - 62.;
             let w = hw(s) * 0.7;
             sweep(s, Vec3::new(0., -w, 7.5), Vec3::new(34., w * 0.6, 4.), 46., 5.)
         }
@@ -401,6 +403,18 @@ pub fn camera(
             if let Some(g) = t.floor(eye, s, d) {
                 eye.y = eye.y.max(g + 1.1);
             }
+            // Rise to keep the kart in sight as it drops away over a crest
+            if t.course.is_some() {
+                let low = k.pos.y + 0.6;
+                let need = [0.25, 0.45, 0.65, 0.82].map(|u| {
+                    let p = eye.lerp(k.pos, u).with_y(eye.y.max(k.pos.y) + 0.5);
+                    let (s, d) = t.locate(p, k.s);
+                    t.floor(p, s, d).map_or(0., |g| (g + 0.3 - low * u) / (1. - u) - eye.y)
+                });
+                let need = need.into_iter().fold(0., f32::max).min(6.);
+                rig.over = damp(rig.over, need, if need > rig.over { 14. } else { 3. }, dt);
+                eye.y += rig.over;
+            }
             let across = f.cross(Vec3::Y);
             eye -= across * wide * back;
             let mut target = rig.pos + f * 5. + across * wide * 1.5 * back + up * 0.95 + Vec3::Y * grade * 4.;
@@ -512,7 +526,7 @@ pub fn apply_look(
 /// Eyes adjust on the way in and out of a hall, where little of the sky is seen.
 pub fn indoors(mood: Option<Res<world::Mood>>, t: Res<Track>, mut cams: Query<(&Transform, &mut bevy::light::EnvironmentMapLight), With<Eye>>) {
     let Some(m) = mood else { return };
-    if t.def().halls.is_empty() {
+    if t.course.is_none() {
         return;
     }
     for (tr, mut env) in &mut cams {

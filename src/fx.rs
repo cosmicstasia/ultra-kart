@@ -463,7 +463,7 @@ pub fn weather(time: Res<Time>, t: Res<Track>, mut fx: ResMut<Particles>, cams: 
         }
         // Nothing falls through a roof. Things that rise or glow may drift in anywhere
         let near = t.nearest(cam.translation.x, cam.translation.z).1 as f32 * t.ds;
-        if w.vel.y < 0. && t.indoors(near, -4.) {
+        if w.vel.y < 0. && t.indoors(near) {
             continue;
         }
         *due += w.rate * dt / (cams.iter().len() as f32).sqrt();

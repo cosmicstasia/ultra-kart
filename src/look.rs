@@ -36,26 +36,6 @@ pub enum Paint {
     Lanes(u32, f32),
 }
 #[derive(Clone, Copy, PartialEq)]
-pub enum Kerb {
-    None,
-    Stripes(u32, u32),
-    /// Lit strips, left and right.
-    Glow([f32; 3], [f32; 3]),
-}
-#[derive(Clone, Copy, PartialEq)]
-pub enum Rail {
-    /// Two planks: colours in turn, posts, and what lies on top.
-    Boards(u32, u32, u32, u32),
-    /// A low wall, and its top.
-    Wall(u32, u32, u32),
-    /// Lit tubes, left and right, on posts.
-    Tubes([f32; 3], [f32; 3], u32),
-    /// Fat round bars in two colours, on posts.
-    Pipes(u32, u32, u32),
-    /// Posts with sagging rope.
-    Rope(u32, u32),
-}
-#[derive(Clone, Copy, PartialEq)]
 pub enum Fluid {
     Water,
     Lava,
@@ -126,6 +106,8 @@ pub struct Look {
     pub fog_sun: (u32, f32),
     pub fog_far: f32,
     pub env: f32,
+    /// Colour that shaded sides lean towards, and how far.
+    pub fill: (u32, f32),
     pub saturation: f32,
     pub exposure: f32,
     pub bloom: f32,
@@ -141,10 +123,6 @@ pub struct Look {
     /// Shine of the road: share of its roughness, and metal.
     pub gloss: (f32, f32),
     pub paint: Paint,
-    pub kerb: Kerb,
-    pub rail: Rail,
-    /// Raised decks.
-    pub deck: u32,
     pub liquid: Option<Liquid>,
     pub weather: Weather,
     /// Background sounds, and how loud.
@@ -172,6 +150,7 @@ pub const BASE: Look = Look {
     fog_sun: (0xFFF8E6, 0.35),
     fog_far: 1100.,
     env: 1100.,
+    fill: (0xFFFFFF, 0.),
     saturation: 1.12,
     exposure: 0.15,
     bloom: 0.1,
@@ -182,9 +161,6 @@ pub const BASE: Look = Look {
     blow: 0.6,
     gloss: (1., 0.),
     paint: Paint::Lines(0xEFEDE6, 0xF9D35E),
-    kerb: Kerb::Stripes(0xE23B2E, 0xF7F4EC),
-    rail: Rail::Boards(0xF5F2E8, 0x1E9BC4, 0xE9E4D6, 0xF5F2E8),
-    deck: 0x7E7B66,
     liquid: None,
     weather: CALM,
     air: &[(Air::Birds, 0.5)],

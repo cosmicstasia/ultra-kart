@@ -27,61 +27,30 @@ pub const LOOK: Look = Look {
     blow: 0.9,
     gloss: (0.6, 0.35),
     paint: Paint::Lanes(0x9FE8FF, 1.),
-    kerb: Kerb::Glow([0.2, 2.6, 4.5], [4.5, 1.6, 0.3]),
-    rail: Rail::Pipes(0xF2F4F8, 0xFF7A2A, 0x8E97A6),
-    deck: 0x8E97A6,
     dust: [0.7, 0.7, 0.74],
     roll: Roll::Roam,
     ..look::BASE
 };
 
+const LUNA: Look = Look {
+    env: 2300., fog: 0x20243C, top: (0x04061A, 1.), horizon: (0x18204A, 0.9), light: (12500., 0xFFF4E2), land: [skin(SAND, 0xC2BEC6, 0xA6A2AC, 7.), skin(DIRT, 0xB4B0BA, 0xCAC6CE, 8.), skin(ROCK, 0xA4A2B0, 0x827F8E, 12.), skin(GRASS, 0x74C850, 0x4CA848, 4.)], sun: Vec3::new(0.12, 0.5, 0.7), way: [skin(CONCRETE, 0x767C8E, 0x686E80, 4.), skin(CONCRETE, 0xD4D8E0, 0xC0C4CE, 4.4), skin(METAL, 0xA8B0BE, 0x949CAC, 4.), skin(SAND, 0xA8A4AE, 0x94909C, 6.)],
+    paint: Paint::None,
+    ..LOOK
+};
+
 pub const MOON: TrackDef = TrackDef {
     name: "Tranquility Base",
     blurb: "One small jump for a kart: low gravity and long hang time",
-    widths: &[(2., 4., 11.), (5.6, 7.4, 8.2), (11.1, 13., 11.)],
-    path: Path::Corners(0.96, &[
-        (-191., 0., 88., 8.),
-        (-316., 144., 51., 12.),
-        (-139., 292., 66., 20.),
-        (-2., 102., 39., 27.),
-        (137., 328., 52., 23.),
-        (279., 120., 61., 12.),
-        (169., 0., 66., 8.),
-    ]),
-    land: Land::Craters(60.),
-    look: &LOOK,
+    course: "tranquility",
+    look: &LUNA,
     place: moon,
     tune: Tune { bpm: 124., root: 64., chords: [0., 7., 9., 4., 5., 0., 5., 7.], seed: 199, kick: &[0, 8], bass: &[0, 3, 6, 8, 11, 14], lead: Lead::Bells, mode: LYDIAN, hook: &[(0, 2), (8, 6), (12, 7), (16, 4), (24, 3)], comp: Comp::Arp, beat: Drums::Half, low: Bassist::Sub, solo: Lead::Bells, busy: true, ..BASE_TUNE },
-    width: 9.5,
     gravity: 0.5,
-    ramps: &[jump(2.5), kicker(6.4, -0.4), kicker(6.6, 0.4), jump(8.6), kicker(12.5, 0.4)],
-    blocks: &[(8.2, 0.)],
-    movers: &[(4.4, 0.8, 0.9), (4.7, 0.8, 1.1), (12.23, 0.75, 1.), (14.35, 0.8, 1.), (14.55, 0.8, 1.2)],
-    machines: &[machine(0.4, -0.4, Act::Vent, 3.6, 0.), machine(0.6, 0.4, Act::Vent, 3.6, 0.5)],
-    glides: &[(10.02, 11.15)],
-    hoops: &[(10.310, -0.5, 0.8), (10.602, 0.21, 2.3), (10.894, 0.67, 0.5)],
-    arches: &[1.5, 5.5, 9.4, 12.2],
-    surf: &[(13.4, 0.8, 1), (5.6, 7.4, 2)],
-    paved: &[(12.8, 1.)],
-    boxes: &[(169., Lineup::Split), (376., Lineup::Left), (557., Lineup::Sweep), (735., Lineup::Right), (1045., Lineup::Left), (1327., Lineup::Split)],
-    pads: &[(222., -0.21), (376., 0.45), (596., -0.46), (735., -0.5), (957., 0.21), (1148., 0.52), (1327., 0.)],
     ..BASE
 };
 
 fn moon(x: &mut Ctx) {
-    conduit(x, 6.05, 6, [0xFF9022, 0xBDDEFF]);
-    x.arches("arch", 1.);
     x.horizon("planet", -2.1, 900., 330., 3.6);
-    x.landmarks(&["dome", "rocket", "dish"], true, 2.);
-    x.landmarks(&["rocket", "dome", "dome", "dish", "rocket"], false, 2.4);
-    x.row(&["dome", "dish", "lander"], (12.6, 1.), 24., 0., 4., 1.);
-    x.row(&["solar"], (3.6, 4.4), 9., 0., 3., 1.1);
-    x.row(&["solar"], (7.5, 8.4), 9., 0., 3., 1.1);
-    x.row(&["flag"], (0.1, 13.9), 60., 0., 1.6, 1.);
-    x.prop("lander", 8.5, 1., 4., 1.5, 0.);
-    x.wild(&["rock0", "rock1", "rock2"], 260, (1.8, 80.), (0.4, 3.));
-    x.wild(&["lander", "dish"], 14, (10., 60.), (0.9, 1.4));
-    x.hang(&["satellite"], 8, (10., 60.), (24., 50.), (1.2, 2.));
 }
 
 const ORBIT: Look = Look {
@@ -100,59 +69,22 @@ const ORBIT: Look = Look {
     way: [skin(METAL, 0xC0C8D4, 0xA0A8B8, 4.), skin(WAFER, 0x4A5AA0, 0x8EA8F0, 6.), skin(METAL, 0xE8883E, 0xC86A2A, 3.4), skin(METAL, 0xC0C8D4, 0xA0A8B8, 4.)],
     blow: 0.,
     gloss: (0.4, 0.55),
-    rail: Rail::Tubes([0.2, 1.8, 3.], [3., 1., 0.2], 0xC0C8D4),
     ..LOOK
+};
+
+const STARDOCK: Look = Look {
+    fog_far: 9000., env: 4300., stars: 2.2, sun: Vec3::new(0.5, 0.6, -0.5), light: (11500., 0xFFF6EA), horizon: (0x2A1E6A, 1.), cloud: (0x7A3AA8, 0.6), way: [skin(METAL, 0x9AA2B4, 0x848CA0, 4.), skin(WAFER, 0x3A52B0, 0x7E9CF0, 6.), skin(METAL, 0x5E6C90, 0x4E5A7C, 4.), skin(SNOW, 0xB4E0F8, 0x96CCEE, 7.)],
+    paint: Paint::None,
+    ..ORBIT
 };
 
 pub const STATION: TrackDef = TrackDef {
     name: "Orbit Station",
-    hover: &[(136., 616., -0.96)],
-    blurb: "Slingshot past the satellites and jump an unguarded gap",
-    widths: &[(4., 5., 7.8), (8.85, 10., 10.7), (12.8, 14., 10.6)],
-    path: Path::Corners(1.08, &[
-        (223., 0., 51., 17.),
-        (322., 148., 62., 26.),
-        (207., 278., 55., 31.),
-        (54., 171., 44., 39.),
-        (-149., 298., 49., 49.),
-        (-292., 194., 46., 40.),
-        (-114., 105., 34., 30.),
-        (-201., 0., 37., 17.),
-    ]),
-    land: Land::Void,
-    look: &ORBIT,
-    place: station,
+    blurb: "Through the turning wheels, past the telescope and out to a comet",
+    course: "orbit",
+    crowd: false,
+    look: &STARDOCK,
     tune: Tune { bpm: 148., root: 56., minor: true, chords: [0., 8., 3., 10., 5., 8., 3., 10.], seed: 211, kick: FOUR, bass: OFFBEAT, busy: true, lead: Lead::Saws, perc: Perc::Shaker, mode: LYDIAN, hook: &[(0, 4), (2, 6), (4, 7), (10, 6), (12, 8), (16, 7), (18, 4), (20, 6), (26, 3)], comp: Comp::Stab, beat: Drums::Clap, low: Bassist::Sub, solo: Lead::Pulse, ..BASE_TUNE },
-    width: 9.,
-    shoulder: 0.,
-    steep: 9.,
     gravity: 0.7,
-    open: &[(4.2, 4.8), (12.3, 12.8)],
-    ramps: &[kicker(14.5, 0.4)],
-    blocks: &[(10.5, 0.)],
-    movers: &[(2.5, 0.75, 1.1), (12.91, 0.7, 1.2)],
-    machines: &[machine(6.3, -0.45, Act::Spring, 1., 0.), machine(6.55, 0.45, Act::Spring, 1., 0.)],
-    zones: &[zone(4.15, 4.85, (-1., 1.), Does::Belt(9.)), zone(16.2, 16.6, (-1., -0.1), Does::Belt(9.))],
-    gaps: &[(12.35, 14.)],
-    glides: &[(8.13, 8.84)],
-    hoops: &[(8.306, 0.55, 1.6), (8.444, -0.3, 1.1), (8.607, -0.78, 0.0), (8.740, -0.36, -0.6)],
-    arches: &[1.5, 5.5, 11.5, 15.4],
-    surf: &[(4., 5., 1), (10., 11., 1)],
-    shortcut: Some((1462., Route::Dash, Entry::Gust, "dish")),
-    boxes: &[(142., Lineup::Sweep), (261., Lineup::Right), (539., Lineup::Left), (751., Lineup::Split), (905., Lineup::Right), (1190., Lineup::Left)],
-    pads: &[(200., 0.51), (414., -0.46), (539., 0.49), (785., 0.), (1030., -0.51), (1238., 0.1), (1531., 0.45)],
     ..BASE
 };
-
-fn station(x: &mut Ctx) {
-    conduit(x, 3.8, 9, [0x31C3FF, 0xBB7AFF]);
-    x.arches("arch", 1.);
-    x.horizon("planet", 1.4, 700., -330., 9.);
-    x.horizon("station", 3.4, 330., 60., 3.2);
-    let mid = x.t.pos.iter().sum::<Vec3>() / x.t.n as f32;
-    x.moving("station", at(mid), Motion::Bob { base: mid + Vec3::new(-60., -6., 60.), amp: 1., rate: 0.2, spin: 0.05 });
-    x.tunnel(&["arch"], (10.15, 10.85), 9., 0.95, Some([0.4, 0.8, 1.]));
-    x.hang(&["asteroid0", "asteroid1"], 150, (5., 90.), (-34., 30.), (0.7, 4.));
-    x.hang(&["satellite"], 14, (8., 50.), (-10., 24.), (1., 2.));
-    x.traffic("satellite", 4, 9., 22., 14., 1.5);
-}

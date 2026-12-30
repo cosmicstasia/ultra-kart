@@ -8,7 +8,7 @@ kart, and you can take any of them apart in the garage.
 
 - **16 racers,** from Ferris, Tux and the Go gopher to a triceratops
 - **18 karts,** including a teapot, a bathtub, a steam engine and a flying saucer
-- **32 tracks in eight cups,** with 24 optional forks, a tidal route and a song for every course, and all of it again in a mirror
+- **32 tracks in eight cups,** each a whole place of its own with its own song, and all of it again in a mirror
 - **Four speed classes,** from 50cc to 200cc, with trophies to win in each
 - **Time trials,** with medals to win on every track and ghosts to race and share
 - **Battle mode,** popping balloons in a castle courtyard
@@ -64,7 +64,7 @@ If the prompts show A and B, set **Options > Button labels** to PlayStation.
 
 ### Driving well
 
-![Gliding over the lagoon](docs/glide.jpg)
+![Gliding over the lake at Wraithmoor](docs/glide.jpg)
 
 - **Drift boost:** hold drift while turning. Steer into the bend to tighten the slide and charge it
   faster, or out of it to widen. Sparks go teal, gold, then magenta. Release for a boost.
@@ -81,23 +81,22 @@ If the prompts show A and B, set **Options > Button labels** to PlayStation.
 - **Rocket start:** press the accelerator just before GO, during the last second.
 - **Guard:** hold the item button to drag a Bolt Disc, Seeker, Goo Trap or Decoy Crystal behind you.
   It blocks one attack from the rear and spins anyone who drives into it. Let go to use it.
-- **Mind the tide:** on Coral Coast the sea rises as the race goes on. The low roads are quick on lap
-  one and under water by lap three.
+- **Mind the tide:** on Coral Coast the sea rises as the race goes on. The sand is open for two laps
+  and under water on lap three.
 - **Aim:** hold the stick forward or back as you let go of an item. Bolt Discs can be fired behind
   you, and Goo Traps and Decoy Crystals can be lobbed ahead. On a keyboard, hold look back instead.
 - **Orbit Blades:** press the item button with empty hands to fling them one at a time, either way.
 
 ### Magnetic hover sections
 
-![A side-by-side Flux Link and a banked section on Orbit Station](docs/hover.jpg)
+![A side-by-side Flux Link on Orbit Station, and hovering down the canal on Lantern Night](docs/hover.jpg)
 
 Cyan gates lift your kart and fold the wheels flat. Drifts charge **18% faster**.
 Brush a rival side by side at speed for **Flux Link**. Both drivers get a 0.65 second
 boost, then the coils need 1.5 seconds to recharge. Amber gates put you back on tires.
 
-Try Neon Skyway for an early chance to link in a crowd, or Orbit Station for a long
-bank above open space. Gearspire, Abyss Trench, Motherboard, Thunderhead and
-Mainframe each have a magnetic stretch too.
+Three tracks have a stretch of it: the boulevard on Neon Skyway, the solar sails on Orbit Station
+and the canal on Lantern Night.
 
 ## Race together
 
@@ -126,7 +125,7 @@ players hold a slide.
 
 ## Time trials
 
-![Chasing two ghosts along Coral Coast](docs/trial.jpg)
+![Chasing the gold ghost along Coral Coast](docs/trial.jpg)
 
 Three laps alone, with three boosts and no item boxes, against the ghosts of earlier runs. The number under the
 clock is how far ahead or behind you are.
@@ -172,11 +171,11 @@ No racer or part is better than another. Each gives up something for what it doe
 
 | Stat | What it does | Good on |
 |---|---|---|
-| Speed | Higher top speed | Long straights: Thunderhead, Neon Skyway, Cloudtop Citadel |
-| Accel | Back up to pace sooner, and longer boosts from drifts | Courses full of bends: Sunken City, Mainframe |
-| Handling | Tighter turns, and drifts that charge faster | Tight corners: Oasis Bazaar, Midnight Bakery |
-| Weight | Shoves others, shrugs off hits, wind and walls, and carries a boost for longer | Rough company: Motherboard, Midnight Metro |
-| Off-road | Speed on sand, snow, dirt and moss, through mud and water, and grip on ice | Harvest Hollow, Penguin Floe, Firefly Swamp, Prospector's Gulch |
+| Speed | Higher top speed | Long straights: Thunderhead, Coral Coast, Pharaoh's Dunes |
+| Accel | Back up to pace sooner, and longer boosts from drifts | Courses that keep slowing you down: Firefly Swamp, Harvest Hollow |
+| Handling | Tighter turns, and drifts that charge faster | Tight corners and ice: Penguin Floe, Harvest Hollow, Midnight Metro |
+| Weight | Shoves others, shrugs off hits, wind and walls, and carries a boost for longer | Rough company: Motherboard, Neon Skyway, Sugar Rush Valley |
+| Off-road | Speed on sand, snow, dirt and moss, through mud and water, and grip on ice | Firefly Swamp, Tanglewood Temple, Prospector's Gulch, Penguin Floe |
 
 | Slot | Choices |
 |---|---|
@@ -238,31 +237,24 @@ face pops up on your screen.
 | EMP Pulse | Slows everyone ahead |
 | Overdrive | Fast and untouchable for a few seconds |
 
-![Crown Comet, Bass Blast and two shortcut approaches](docs/shortcuts-and-items.jpg)
+![A Crown Comet closing in, and a Bass Blast](docs/items.jpg)
 
 ### Countering a Crown Comet
 
-Only the back half of the field can draw a Comet. It follows the lead until **COMET LOCK** appears.
-Once it circles you, giving up first place won't shake it. Get clear of the pack if you're about
+Only the back half of the field can draw a Comet. A warning at the bottom of the screen
+means it has picked you. Once it circles you, giving up first place won't shake it. Get clear of the pack if you're about
 to be caught in someone else's blast.
 
-If you have Bass Blast ready, hit the item button when **BLAST NOW!** appears. The wave
+If you have Bass Blast ready, hit the item button as it dives. The wave
 grows to ten meters, so you can also protect another racer in split screen or clear a row of traps.
 A Bubble Shield can absorb the hit, but trailing an item behind your kart won't help.
 
 ## Tracks
 
-See the [race guide](docs/courses.md) for all 32 layouts, hazards, racing lines and measured lap times.
+Each track is modelled as one place, from the road to the horizon, and no two are alike. You drive through a birthday
+cake, down the coils of a neon dragon, and round the platter of a spinning hard disk.
 
-On a marked fork, the minimap diamond shows the reward. Enter before the island widens
-and stay on your side until the lanes rejoin. Watch the windsock on exposed turns.
-Six unmarked trails cross soft ground. Save a Turbo Cell or a drift boost for those.
-
-| Gate | What's inside | Try it on |
-|---|---|---|
-| Gold coin | A string of seven coins | Windmill Meadows |
-| Cyan bolt | A boost near the exit | Neon Skyway |
-| Pink arrow | A jump for a trick and landing boost | Frostfall Peak |
+See the [race guide](docs/courses.md) for where all 32 go, their hazards and measured lap times.
 
 ![All 32 tracks](docs/tracks.jpg)
 
@@ -271,8 +263,8 @@ Six unmarked trails cross soft ground. Save a Turbo Cell or a drift boost for th
 | ![Ember Canyon](docs/canyon.jpg) | ![Neon Skyway](docs/neon.jpg) |
 | **Frostfall Peak** | **Tanglewood Temple** |
 | ![Frostfall Peak](docs/frost.jpg) | ![Tanglewood Temple](docs/jungle.jpg) |
-| **Coral Coast at high tide** | **Coral Coast's sea caves** |
-| ![High tide](docs/coast-tide.jpg) | ![Sea caves](docs/coast-caves.jpg) |
+| **Coral Coast at high tide** | **Coral Coast's crystal cave** |
+| ![High tide](docs/coast-tide.jpg) | ![Crystal cave](docs/coast-caves.jpg) |
 
 Every track has its own song, and the menus have the main theme. The game plays them from notes written in the
 code, so there are no recordings to download.
@@ -289,9 +281,12 @@ tracing, and a restart after choosing it.
 
 | File | What lives there |
 |---|---|
-| `src/places/` | The tracks, one file for each kind of place. [docs/tracks.md](docs/tracks.md) shows how to add one |
+| `art/coral.py` and the other 31 | The tracks, one file for each. [docs/tracks.md](docs/tracks.md) shows how to add one |
+| `art/course.py`, `art/place.py` | Tools for making tracks |
+| `src/places/` | How each kind of place looks and sounds |
 | `src/tracks.rs` | The order of the tracks, and the cups |
-| `src/track.rs`, `src/road.rs`, `src/land.rs` | Turning a track's data into road and land |
+| `src/course.rs` | Reading tracks, and driving on them |
+| `src/track.rs`, `src/road.rs`, `src/land.rs` | The racing line and hazards, what is drawn on the road, and water |
 | `src/ctx.rs`, `src/look.rs` | Helpers for scenery, and how a place looks |
 | `src/racers.rs` | Characters, kart parts, colors and stats |
 | `src/kart.rs` | Driving physics and handling constants |

@@ -106,7 +106,7 @@ def report(d):
 def spots(d, n=14):
     count = collections.Counter(d['S'])
     print('\nworst spots (track, metres round, times)')
-    for kind, what in (('f', 'falls'), ('b', 'hard bumps'), ('h', 'hits')):
+    for kind, what in (('f', 'falls'), ('b', 'hard bumps'), ('h', 'hits'), ('w', 'going nowhere')):
         v = sorted((-x, TRACKS[t], s) for (t, k, s), x in count.items() if k == kind)
         print(f'  {what}: ' + ', '.join(f'{t} {s} ({-x})' for x, t, s in v[:n]))
 

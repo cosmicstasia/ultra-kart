@@ -1,9 +1,8 @@
-//! The tools that track builders use. Places along the lap (`at`) are written as in the track's
-//! definition, sides are -1 for left and 1 for right, and `off` is metres past the barrier.
-//! Whatever is placed keeps clear of the road, of flights and of what already stands there.
+//! The tools that track builders use. Places along the lap (`at`) are 0 to 1, sides are -1 for left
+//! and 1 for right, and `off` is metres past the barrier.
 use crate::{geom::*, look::*, materials::*, models::*, track::*, util::*, world::*};
 use bevy::{light::NotShadowCaster, platform::collections::HashMap, prelude::*};
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::TAU;
 
 pub struct Shape {
     pub near: Handle<Mesh>,
@@ -12,7 +11,6 @@ pub struct Shape {
     /// How wide it stands on the ground, and how far it overhangs.
     pub foot: f32,
     pub crown: f32,
-    pub high: f32,
     pub leafy: bool,
     pub rocky: bool,
 }
@@ -31,8 +29,6 @@ pub struct Ctx<'a, 'w, 's> {
     pub way: Handle<GroundMaterial>,
     /// Where things keep daylight off the ground: place, radius, strength.
     pub shade: Vec<(Vec3, f32, f32)>,
-    /// Taken ground: place and radius.
-    pub keep: Vec<(Vec3, f32)>,
 }
 
 pub fn at(p: Vec3) -> Transform {
@@ -71,15 +67,6 @@ impl Ctx<'_, '_, '_> {
         m.uv.fill([1. / 12., GLOW]);
         let h = self.meshes.add(m.packed());
         self.c.spawn((WorldPart, Mesh3d(h), MeshMaterial3d(self.kit.solid.clone()), Transform::IDENTITY, NotShadowCaster))
-    }
-    /// Shafts and pools of light, which add to what is behind. Alpha is strength.
-    pub fn beam(&mut self, mut m: Mb) {
-        m.uv.fill([1., HAZE]);
-        for c in &mut m.col {
-            *c = [c[0] * c[3], c[1] * c[3], c[2] * c[3], 1.];
-        }
-        let h = self.meshes.add(m.packed());
-        self.c.spawn((WorldPart, Mesh3d(h), MeshMaterial3d(self.kit.haze.clone()), Transform::IDENTITY, NotShadowCaster));
     }
     /// Falling water and foam.
     pub fn veil(&mut self, mut m: Mb) {
@@ -129,155 +116,16 @@ impl Ctx<'_, '_, '_> {
 /// Finding room.
 impl Ctx<'_, '_, '_> {
     pub fn s(&self, at: f32) -> f32 {
-        self.t.frac(at) * self.t.len
+        at * self.t.len
     }
     /// High water, or far below everything if there is none.
     pub fn level(&self) -> f32 {
         if self.look.liquid.is_some() { self.t.def().tide.1 } else { -1e4 }
     }
-    pub fn free(&self, p: Vec3, r: f32) -> bool {
-        self.keep.iter().all(|k| (k.0 - p).with_y(0.).length() > k.1 + r)
-    }
-    /// Whether something this wide and high fits here without touching the road or a flight.
-    pub fn fits(&self, p: Vec3, r: f32, high: f32) -> bool {
-        let (d, k) = self.t.nearest(p.x, p.z);
-        // Rafts and rooftops far under a deck may pass beneath it
-        let under = p.y + high < self.t.pos[k].y - 7.;
-        (under || d > self.t.hw[k] + self.t.shoulder + r + 0.2) && self.t.aloft(p.x, p.z).is_none_or(|a| a.0 > r || p.y + high < a.1 - 4.) && self.free(p, r * 0.8)
-    }
-    /// Turn a model's front (-Z) towards the nearest bit of road.
-    pub fn facing(&self, p: Vec3) -> Quat {
-        let i = self.t.nearest(p.x, p.z).1;
-        turned(yaw_of(self.t.pos[i] - p))
-    }
-    /// A spot beside the road, facing it.
-    pub fn beside(&self, at: f32, side: f32, off: f32) -> Transform {
-        let f = self.t.frame(self.s(at));
-        let p = f.pos + f.right * side * (f.hw + self.t.shoulder + off);
-        let q = Vec3::new(p.x, self.t.terrain(p.x, p.z), p.z);
-        Transform::from_translation(q).with_rotation(turned(yaw_of(f.right * -side)))
-    }
-    /// Open ground away from the road, roomiest first: centre and free radius.
-    pub fn clearings(&self, n: usize, inside: bool) -> Vec<(Vec3, f32)> {
-        let (lo, hi) = self.t.bounds();
-        let pad = if inside { 0. } else { 90. };
-        let (nx, nz) = (((hi.x - lo.x + 2. * pad) / 9.) as usize, ((hi.y - lo.y + 2. * pad) / 9.) as usize);
-        let mut all: Vec<(Vec3, f32)> = par(nx * nz, |i| {
-            let (x, z) = (lo.x - pad + (i % nx) as f32 * 9., lo.y - pad + (i / nx) as f32 * 9.);
-            let (d, k) = self.t.nearest(x, z);
-            let mut free = d - self.t.hw[k] - self.t.shoulder - 3.;
-            if let Some(a) = self.t.aloft(x, z) {
-                free = free.min(a.0);
-            }
-            let p = Vec3::new(x, 0., z);
-            for k in &self.keep {
-                free = free.min(p.distance(k.0.with_y(0.)) - k.1);
-            }
-            (p, if self.t.inside(x, z) == inside && free < 75. { free } else { -1. })
-        });
-        all.retain(|c| c.1 > 9.);
-        all.sort_by(|a, b| b.1.total_cmp(&a.1));
-        let mut out: Vec<(Vec3, f32)> = vec![];
-        for (c, r) in all {
-            if out.len() < n && out.iter().all(|o| o.0.with_y(0.).distance(c) > o.1 + r * 0.5) {
-                out.push((c.with_y(self.t.terrain(c.x, c.z)), r));
-            }
-        }
-        out
-    }
-    /// Random spots beside the road, `near..far` metres past the barrier.
-    pub fn spots(&mut self, n: usize, near: f32, far: f32, ok: impl Fn(Vec3) -> bool) -> Vec<Vec3> {
-        let mut out: Vec<Vec3> = vec![];
-        for _ in 0..n * 6 {
-            if out.len() >= n {
-                break;
-            }
-            let i = self.rng.index(self.t.n);
-            let side = if self.rng.f() < 0.5 { -1. } else { 1. };
-            let off = near + (far - near) * self.rng.f().powf(1.5);
-            let f = self.t.frame(i as f32 * self.t.ds);
-            let p = f.pos + f.right * side * (f.hw + self.t.shoulder + off);
-            let (d, k) = self.t.nearest(p.x, p.z);
-            if d < self.t.hw[k] + self.t.shoulder + near * 0.9 {
-                continue;
-            }
-            let q = Vec3::new(p.x, self.t.terrain(p.x, p.z), p.z);
-            // Nothing tall where karts fly
-            if self.t.aloft(p.x, p.z).is_some_and(|a| a.0 < 3. && q.y > a.1 - 12.) {
-                continue;
-            }
-            if ok(q) {
-                out.push(q);
-            }
-        }
-        out
-    }
 }
 
 /// Arranging things.
 impl Ctx<'_, '_, '_> {
-    /// One thing beside the road, if there is room for it. Turned by `yaw` from facing the road.
-    pub fn prop(&mut self, name: &str, at: f32, side: f32, off: f32, scale: f32, yaw: f32) -> Option<Entity> {
-        let s = self.shapes.get(name).unwrap_or_else(|| panic!("no scenery called {name}"));
-        let (r, high) = (s.foot * scale, s.high * scale);
-        let mut tr = self.beside(at, side, off + r);
-        let road = self.t.frame(self.s(at)).pos.y;
-        if tr.translation.y < self.level() + 0.2 || tr.translation.y < road - 9. || !self.fits(tr.translation, r, high) {
-            return None;
-        }
-        tr.scale = Vec3::splat(scale);
-        tr.translation.y -= 0.06 * r.min(5.);
-        tr.rotation *= turned(yaw);
-        self.keep.push((tr.translation, r));
-        Some(self.place(name, tr))
-    }
-    /// Things in turn along a stretch, on one side or (0) both, every `step` metres.
-    pub fn row(&mut self, names: &[&str], (a, b): (f32, f32), step: f32, side: f32, off: f32, scale: f32) {
-        let a = self.s(a);
-        let len = (self.s(b) - a).rem_euclid(self.t.len);
-        let n = (len / step).max(1.) as usize;
-        let mut k = 0;
-        for i in 0..=n {
-            let at = self.t.to_at((a + len * i as f32 / n as f32) / self.t.len);
-            for s in if side == 0. { vec![-1., 1.] } else { vec![side] } {
-                let size = scale * self.rng.range(0.95, 1.08);
-                self.prop(names[k % names.len()], at, s, off, size, 0.);
-                k += 1;
-            }
-        }
-    }
-    /// Lamps along both sides, and light from every other pair.
-    pub fn street(&mut self, name: &str, (a, b): (f32, f32), step: f32, light: Option<([f32; 3], f32)>) {
-        let a = self.s(a);
-        let len = (self.s(b) - a).rem_euclid(self.t.len);
-        let n = (len / step).max(1.) as usize;
-        for i in 0..n {
-            let s = a + len * (i as f32 + 0.5) / n as f32;
-            if self.t.flight(s).is_some() {
-                continue;
-            }
-            let f = self.t.frame(s);
-            for side in [-1f32, 1.] {
-                let p = self.t.point(s, side * (f.hw + self.t.shoulder + 1.1));
-                // On a deck they stand on its edge
-                self.place(name, at(p - Vec3::Y * 0.1).with_rotation(turned(yaw_of(f.right * -side))));
-            }
-            if let Some((c, lumens)) = light
-                && i % 2 == 0
-            {
-                self.lamp(f.pos + Vec3::Y * 6., c, lumens, 34.);
-            }
-        }
-    }
-    /// Buildings in rows along both sides of a stretch, nearest first.
-    pub fn town(&mut self, names: &[&str], stretch: (f32, f32), rows: usize, off: f32, scale: f32) {
-        let wide = names.iter().map(|n| self.shapes[*n].foot).fold(0., f32::max) * scale;
-        for r in 0..rows {
-            let k = r * 2 % names.len();
-            let turn: Vec<&str> = names[k..].iter().chain(&names[..k]).copied().collect();
-            self.row(&turn, stretch, wide * 1.75, 0., off + r as f32 * wide * 2.3, scale);
-        }
-    }
     /// A model with a part called `NAME.rotor` that turns about `hub`.
     pub fn turning(&mut self, name: &str, tr: Transform, hub: Vec3, rate: f32) {
         self.place(name, tr);
@@ -290,133 +138,6 @@ impl Ctx<'_, '_, '_> {
         let p = Vec3::new(mid.x + toward.cos() * far, y, mid.y + toward.sin() * far);
         self.place(name, at(p).with_rotation(turned(yaw_of(Vec3::new(mid.x - p.x, 0., mid.y - p.z)))).with_scale(Vec3::splat(scale)));
     }
-    /// Something that spans the road, stretched to its width. Models are built for a half-width of 13.
-    pub fn over(&mut self, name: &str, at_: f32, tall: f32) {
-        let s = self.s(at_);
-        if self.t.indoors(s, 7.) {
-            return;
-        }
-        let f = self.t.frame(s);
-        let w = (f.hw + self.t.shoulder + 0.7) / 13.;
-        // The span is measured on the deck. Roll about local Z, then
-        // compensate for foreshortening so both feet still meet the rails.
-        let bank = if self.t.hover(s) > 0. { f.bank } else { 0. };
-        let q = turned(yaw_of(f.tan)) * Quat::from_rotation_z(bank.atan());
-        self.place(name, at(f.pos).with_rotation(q).with_scale(Vec3::new(w * bank.hypot(1.), tall, w.max(1.))));
-        self.keep.push((f.pos + f.right * 14. * w, 3.));
-        self.keep.push((f.pos - f.right * 14. * w, 3.));
-    }
-    /// The same at every place in the track's list of arches.
-    pub fn arches(&mut self, name: &str, tall: f32) {
-        for a in self.t.def().arches {
-            self.over(name, *a, tall);
-        }
-    }
-    /// A run of pieces close together, every `step` metres, with lamps inside.
-    pub fn tunnel(&mut self, names: &[&str], (a, b): (f32, f32), step: f32, tall: f32, light: Option<[f32; 3]>) {
-        let a = self.s(a);
-        let len = (self.s(b) - a).rem_euclid(self.t.len);
-        let n = ((len / step) as usize).max(1);
-        for k in 0..=n {
-            let s = a + len * k as f32 / n as f32;
-            self.over(names[k % names.len()], self.t.to_at(s / self.t.len), tall * (1. + 0.06 * (k as f32 * 2.4).sin()));
-            let p = self.t.frame(s).pos;
-            self.shade.push((p, 15., 0.3));
-        }
-        if let Some(c) = light {
-            let m = (len / 34.).max(1.) as usize;
-            for k in 0..m {
-                let s = a + len * (k as f32 + 0.5) / m as f32;
-                if self.t.indoors(s, 7.) {
-                    continue;
-                }
-                let p = self.t.frame(s).pos;
-                self.lamp(p + Vec3::Y * 5.4, c, 3_200_000., 34.);
-            }
-        }
-    }
-    /// The biggest open spaces, filled with landmarks scaled to fit up to `most`.
-    pub fn landmarks(&mut self, names: &[&str], inside: bool, most: f32) -> Vec<(Vec3, f32)> {
-        let mut out = vec![];
-        for name in names {
-            let Some(&(p, r)) = self.clearings(1, inside).first() else { continue };
-            let foot = self.shapes[*name].foot;
-            let k = (r / foot).min(most);
-            if k < 0.45 {
-                continue;
-            }
-            let p = p.with_y(p.y.max(self.level() - 0.6) - 0.3);
-            let q = self.facing(p);
-            self.place(name, at(p).with_rotation(q).with_scale(Vec3::splat(k)));
-            self.keep.push((p, foot * k + 1.));
-            out.push((p, k));
-        }
-        out
-    }
-    /// `n` copies picked from `names`, scattered beside the road on dry ground.
-    pub fn scatter(&mut self, names: &[&str], n: usize, (near, far): (f32, f32), (s0, s1): (f32, f32), ok: impl Fn(Vec3) -> bool) {
-        for p in self.spots(n, near, far, ok) {
-            let k = self.rng.index(names.len());
-            let (yaw, s) = (self.rng.range(0., TAU), self.rng.range(s0, s1));
-            self.place(names[k], at(p).with_rotation(turned(yaw)).with_scale(Vec3::splat(s)));
-        }
-    }
-    pub fn wild(&mut self, names: &[&str], n: usize, reach: (f32, f32), size: (f32, f32)) {
-        let (keep, level) = (self.keep.clone(), self.level() + 0.5);
-        self.scatter(names, n, reach, size, |p| p.y > level && keep.iter().all(|k| (k.0 - p).with_y(0.).length() > k.1));
-    }
-    /// Far-off things on the skyline, all round the lap.
-    pub fn skyline(&mut self, names: &[&str], n: usize, (near, far): (f32, f32), (s0, s1): (f32, f32), sink: f32) {
-        let (lo, hi) = self.t.bounds();
-        let (mid, half) = ((lo + hi) / 2., (hi - lo) / 2.);
-        for k in 0..n {
-            let a = (k as f32 + self.rng.range(-0.3, 0.3)) / n as f32 * TAU;
-            let r = self.rng.range(near, far);
-            let p = mid + Vec2::new(a.cos(), a.sin()) * (half + r);
-            let s = self.rng.range(s0, s1);
-            let y = if self.t.def().land == Land::Void { self.t.pos[0].y } else { self.t.terrain(p.x, p.y).max(self.level()) };
-            let p = Vec3::new(p.x, y - sink * s, p.y);
-            let q = turned(yaw_of(Vec3::new(mid.x, 0., mid.y) - p.with_y(0.)));
-            self.place(names[k % names.len()], at(p).with_rotation(q).with_scale(Vec3::splat(s)));
-        }
-    }
-    /// Things hanging in the air around the road, `low..high` metres from its height.
-    pub fn hang(&mut self, names: &[&str], n: usize, (near, far): (f32, f32), (low, high): (f32, f32), (s0, s1): (f32, f32)) {
-        for k in 0..n {
-            let s = self.rng.range(0., self.t.len);
-            let f = self.t.frame(s);
-            let side = if self.rng.f() < 0.5 { -1. } else { 1. };
-            let size = self.rng.range(s0, s1);
-            let name = names[k % names.len()];
-            let r = self.shapes[name].crown * size;
-            let p = f.pos + f.right * side * (f.hw + self.t.shoulder + r + self.rng.range(near, far)) + Vec3::Y * self.rng.range(low, high);
-            let (d, i) = self.t.nearest(p.x, p.z);
-            if d < self.t.hw[i] + self.t.shoulder + r + near * 0.7 || self.t.aloft(p.x, p.z).is_some_and(|a| a.0 < r + 2.) || !self.free(p, r) || p.y < self.t.terrain(p.x, p.z) + 1. {
-                continue;
-            }
-            self.keep.push((p, r));
-            let e = self.moving(name, at(p).with_scale(Vec3::splat(size)), Motion::Bob { base: p, amp: 0.4 + 0.25 * r.min(4.), rate: 0.3 + 0.3 / (1. + r), spin: if r < 3. { 0.4 } else { 0.03 } });
-            if r < 1.5 {
-                self.c.entity(e).insert(NotShadowCaster);
-            }
-        }
-    }
-    /// Things that bob on the water beside the road.
-    pub fn afloat(&mut self, names: &[&str], n: usize, (near, far): (f32, f32), (s0, s1): (f32, f32)) {
-        let low = self.t.def().tide.0;
-        let keep = self.keep.clone();
-        let spots = self.spots(n, near, far, |p| p.y < low - 0.8 && keep.iter().all(|k| (k.0 - p).with_y(0.).length() > k.1));
-        for (k, p) in spots.into_iter().enumerate() {
-            let (size, yaw) = (self.rng.range(s0, s1), self.rng.range(0., TAU));
-            let name = names[k % names.len()];
-            let foot = self.shapes[name].crown * size;
-            if !self.fits(p, foot, 1.) {
-                continue;
-            }
-            self.keep.push((p, foot));
-            self.moving(name, at(p).with_scale(Vec3::splat(size)), Motion::Float { base: p.with_y(0.), yaw, rate: 0.9 });
-        }
-    }
     /// Birds and the like, wheeling over a place.
     pub fn flock(&mut self, name: &str, n: usize, centre: Vec3, spread: f32, (r0, r1): (f32, f32), scale: f32) {
         for _ in 0..n {
@@ -424,12 +145,6 @@ impl Ctx<'_, '_, '_> {
             let (r, phase, rate) = (self.rng.range(r0, r1), self.rng.range(0., TAU), self.rng.range(4., 7.));
             let e = self.moving(name, at(c).with_scale(Vec3::splat(scale)), Motion::Circle { c, r, phase, rate: rate / r });
             self.c.entity(e).insert(NotShadowCaster);
-        }
-    }
-    /// Traffic that follows the road overhead.
-    pub fn traffic(&mut self, name: &str, n: usize, rate: f32, lat: f32, y: f32, scale: f32) {
-        for k in 0..n {
-            self.moving(name, Transform::from_scale(Vec3::splat(scale)), Motion::Fly { s: k as f32 * self.t.len / n as f32, rate, lat, y });
         }
     }
     /// Fish out of water: they jump beside the road at `at_`.
@@ -440,52 +155,6 @@ impl Ctx<'_, '_, '_> {
             let from = f.pos + f.right * side * (f.hw + self.t.shoulder + off) + Vec3::new(a.cos() * 8., 0., a.sin() * 8.);
             let e = self.moving(name, at(from).with_scale(Vec3::splat(scale)), Motion::Leap { from, to: from + f.tan * 11., high: 3.6 * scale, every: 5.5, phase: k as f32 * 0.35 });
             self.c.entity(e).insert(NotShadowCaster);
-        }
-    }
-    /// Lines strung across the road, with flags or (lit) lanterns.
-    pub fn strings(&mut self, (a, b): (f32, f32), step: f32, cols: &[u32], lit: f32) {
-        let a = self.s(a);
-        let len = (self.s(b) - a).rem_euclid(self.t.len);
-        for k in 0..=(len / step) as usize {
-            self.string(a + k as f32 * step, cols, lit);
-        }
-    }
-    fn string(&mut self, s: f32, cols: &[u32], lit: f32) {
-        let t = self.t;
-        if t.flight(s).is_some() || t.indoors(s, 5.) {
-            return;
-        }
-        let f = t.frame(s);
-        let w = f.hw + t.shoulder + 0.4;
-        let (a, b) = (t.point(s, -w) + Vec3::Y * 6.6, t.point(s, w) + Vec3::Y * 6.6);
-        let p = |u: f32| a.lerp(b, u) - Vec3::Y * 1.5 * (1. - (u * 2. - 1.).powi(2));
-        let mut m = Mb::new();
-        m.tube(&(0..=16).map(|i| p(i as f32 / 16.)).collect::<Vec<_>>(), &[0.025], hex(0xF6F1E4), 4);
-        if lit > 0. {
-            let mut g = Mb::new();
-            for i in 0..11 {
-                let c = scale_col(hex(cols[i % cols.len()]), lit);
-                let q = p((i as f32 + 0.5) / 11.) - Vec3::Y * 0.32;
-                g.sq(q, Vec3::new(0.24, 0.30, 0.24), (1., 1.), Quat::IDENTITY, c, 10);
-                m.cyl(q + Vec3::Y * 0.27, q + Vec3::Y * 0.36, 0.1, hex(0x2A2020), 6);
-            }
-            self.glow(g);
-        } else {
-            for i in 0..26 {
-                let u = (i as f32 + 0.5) / 26.;
-                let (l, r) = (p(u - 0.013), p(u + 0.013));
-                let tip = (l + r) / 2. - Vec3::Y * 0.62;
-                let mut c = hex(cols[i % cols.len()]);
-                let k = m.vert(l, f.tan, [0.; 2], c);
-                m.vert(r, f.tan, [0.; 2], c);
-                c[3] = 0.9;
-                m.vert(tip, f.tan, [0.; 2], c);
-                m.idx.extend([k, k + 1, k + 2]);
-            }
-        }
-        self.cloth(m);
-        for (p, side) in [(a, -1.), (b, 1.)] {
-            self.place("mast", at(p - Vec3::Y * 6.9).with_rotation(turned(if side > 0. { 0. } else { PI })));
         }
     }
     /// Hot-air balloons high over the lap.

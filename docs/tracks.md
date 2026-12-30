@@ -1,174 +1,162 @@
 # Making a track
 
-For the individual courses and driving tips, see the [race guide](courses.md).
+For the tracks themselves and how to drive them, see the [race guide](courses.md).
 
-A track is data plus one function that decorates it. Tracks live in `src/places`, one file for each
-kind of place, and the shared code turns them into road, land, scenery, a minimap and a racing line.
-
-![Neon Skyway, Windmill Meadows, Ember Canyon and Oasis Bazaar](course-gallery.jpg)
+A track is one modelled place. A Python script in `art/` runs in Blender, lays the road, shapes the land round it, builds
+what stands there, and writes one file to `assets/courses`. Karts drive on that model.
 
 ## The shortest track that works
 
-```rust
-pub const PADDOCK: TrackDef = TrackDef {
-    name: "Paddock Loop",
-    blurb: "One line shown under the name",
-    path: Path::Corners(1., &[
-        // x, z, how wide the bend is, height
-        (160., 0., 60., 6.),
-        (150., 200., 50., 10.),
-        (-150., 200., 50., 10.),
-        (-160., 0., 60., 6.),
-    ]),
-    land: Land::Hills(10., 40.),
-    look: &LOOK,
-    place: paddock,
-    pads: &[(95., 0.), (320., -0.4), (520., 0.5), (770., 0.)],
-    boxes: &[(95., Lineup::Split), (320., Lineup::Right), (520., Lineup::Left), (810., Lineup::Sweep)],
-    ..BASE
-};
+Save this as `art/paddock.py`:
 
-fn paddock(x: &mut Ctx) {
-    x.wild(&["appletree", "tree"], 170, (7., 90.), (0.9, 1.6));
-}
+```python
+"""Paddock Loop: once round a field."""
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from place import *
+
+P = Place('paddock', [
+    #  x     z    y  half  left  right  section
+    (-80,    0,   4, 8.5,  10.,  10., 'start'),
+    (80,     0,   4, 8.5,  10.,  10.),
+    (190,   60,   7, 8.5,  10.,  10., 'hill'),
+    (190,  180,  12, 8.5,  10.,  10.),
+    (60,   240,   8, 8.5,  10.,  10.),
+    (-80,  220,   5, 8.5,  10.,  10., 'home'),
+    (-190, 170,   4, 8.5,  10.,  10.),
+    (-200,  60,   4, 8.5,  10.,  10.),
+], ['coast', 'meadow'])
+S, on = P.S, P.on
+height = P.settle(lambda x, z: 3 + 9 * fbm(x, 0, z, 0.011, 4, 5), 46, 6)          # low hills, eased up to the road
+P.land((-280, -8, -90), (280, 40, 320), height)
+P.roads(slope=0.6)                                                                  # seat the road, clear the air above
+P.skin(lambda p, n, shade: P.wild(p, n, shade, (0.3, 1.2)), 0.05)                   # soil, grass, rock, paving
+P.lay((2, on('hill', 10, -10), 14), soft=2)                                         # dirt up the hill
+P.walls()
+P.fence((0, P.len), 0, [(0.4, 0.6, 0.1, 0xFFF8EA), (0.9, 1.1, 0.1, 0xFFF8EA)], (3, 1.2, 0.12, 0xFFF8EA))
+P.keep()                                                                            # nothing may stand on the road from here on
+P.scatter(['appletree', 'tree'], 170, (-270, -80, 270, 310), size=(0.9, 1.6))
+P.boxes(S['hill'][0] + 20, -4, 0, 4)
+P.boxes(S['home'][0] + 60, -4, 0, 4)
+P.pads((100, 0), (S['hill'][0] + 120, 4), (S['home'][0] + 20, -4), (S['home'][0] + 150, 0))
+P.kick(S['hill'][0] + 180)
+P.save()
 ```
 
-Then add it to `TRACKS` in `src/tracks.rs` and to a cup in `CUPS`. A new track also needs a picture
-for the menus: `assets/tracks/N.png`, 440 by 280, where N is its place in `TRACKS`.
+Then build it, which takes a few seconds:
 
-## Saying where
+    art/courses.sh paddock
 
-For `Path::Points`, positions are fractions of a lap. For `Path::Corners`, they count
-segments from zero, alternating straights and bends. For example, `0.5` is halfway
-through the first segment and `6.5` is halfway through segment 6.
+To put it in the game:
 
-Sideways positions run from -1 at the left edge to 1 at the right edge. Belts and bogs
-follow the local width. On corner tracks, `widths: &[(2.1, 2.9, 8.5)]` makes a 17 m
-wide stretch in segment 2. The edges ease in and out and return to the base width
-at jumps and flights. Point tracks set their half-width directly at each control point.
+1. Add `"paddock"` to `FILES` in `src/course.rs`.
+2. Give it a `TrackDef` in one of the files in `src/places`. That holds its name, look, song and gravity:
 
-**Pads, box formations and shortcut apexes use meters from the start** on both path types.
-A pad occupies the next five meters. A box formation uses the local width at each pickup.
-Pair a left or right half-row with a pad on the opposite side, or put a center pad in a
-split. Leave a sweep clear for six meters either side. Each slot is shared by rendering,
-pickup collisions and AI steering. Check these distances after a path edit.
+   ```rust
+   pub const PADDOCK: TrackDef = TrackDef {
+       name: "Paddock Loop",
+       blurb: "One line shown under the name",
+       course: "paddock",
+       look: &SUMMER,
+       ..BASE
+   };
+   ```
+3. Add it to `TRACKS` in `src/tracks.rs`, and to a cup in `CUPS`.
+4. Add a picture for the menus: `assets/tracks/N.png`, 440 by 280, where N is its place in `TRACKS`.
+5. [Record its medal ghosts](#medal-ghosts).
 
-## Banking a hover section
+While a development build is running, building the track again swaps the new one in under the karts.
 
-On Orbit Station, `hover: &[(136., 616., -0.96)]` starts the field 136 meters from
-the grid, ends it at 616 meters and drops the right edge 0.96 meters per horizontal
-meter. Use a positive slope for left bends. Keep the field clear of ramps, tidal roads,
-forks and gaps. Allow 68 meters at either end for the deck to roll. The suspension
-folds over the first 16 meters and retracts over the last 16.
+`art/courses.sh` on its own builds every track, in about two minutes.
 
-Road geometry and collision use the same crossfall. The kart follows that surface,
-with a visual suspension lift of 52 cm. Items and pickups still use the contact point.
-The camera follows two thirds of the roll. A link needs two grounded racers on the
-road, travelling together above 14 m/s, with charged coils and closing side contact.
+## Start with the place
 
-## Designing a shortcut
+What makes a track worth driving is that it could not be anywhere else. Before drawing a road, decide what the place is, and
+what you would tell someone about it afterwards: the one where you drive through a cake. If a track could be swapped for
+another without anybody noticing, start again.
 
-The first value in `shortcut: Some((651., Route::Cache, Entry::Needle, "sunflower"))` is the distance
-in meters from the start to the apex. Choose a continuous bend with space for the road to
-widen over the preceding 55 meters and narrow again over the next 55. Keep the middle
-38 meters clear of other hazards and junctions. The last value names a model from
-the track's packs for the central island.
+- **Go through things,** not past them. A tower with a road through the middle beats ten beside it.
+- **Show the next thing early.** From the start of Tanglewood Temple you can see the stone face you are about to enter.
+- **Vary the height.** A climb, a drop and a road that crosses over itself do more than another bend.
+- **Give every stretch its own floor, light and sound of space.** Out of a dark tunnel into the open is worth building twice.
+- **Only add what fits.** Not every track needs a tunnel, a flight or a hazard.
 
-Choose `Cache` for coins, `Dash` for a boost or `Vault` for a trick ramp.
-`Entry::Needle` widens the island at its midpoint. `Entry::Soft` hides the map marker
-and crosses a 24 m bog. `Entry::Gust` adds wind confined to the side lane.
-Omit `shortcut` entirely for a course with a different challenge. Run
-`cargo test inside_routes -- --nocapture` to compare path lengths, then check the
-approach with `--moments cut` in the screenshot harness.
+## Laying the road
 
-## Pacing a lap
+Each control point is `(x, z, height, half-width, left wall, right wall)`, in meters, and the ones with a name after them start a
+section. Where the walls stand well back, the ground between is verge, which slows karts. Half-widths of 8 to 10 leave room for
+eight karts.
 
-Build up, peak, then let the driver breathe before the next event. `cargo test laps_are_paced -- --nocapture`
-prints every event on every lap in order, and fails if:
+`S['hill']` is where a section starts and ends, in meters along the lap, and `on('hill', 10, -10)` is the same with the ends moved.
+Sideways, minus is left. The build prints every section, and says `TIGHT` where a bend is too sharp to drive.
 
-- the last 150 meters before the line hold nothing to decide
-- a hazard stands where the karts line up on the grid
-- a block, mover, press or flame waits right behind a bend of more than 50 degrees
-
-Keep the first straight calm so eight karts can spread out. Save something for the finish.
-
-## Going inside
-
-Twelve tracks run through somewhere: under a lake, into a castle, down a hollow log. Give a track a `Hall` only where its place calls for one, and never the same kind twice. The other twenty stay open.
-
-![The twelve interiors](interiors.jpg)
-
-```rust
-halls: &[Hall {
-    from: 578., to: 716.,          // metres from the start line
-    shape: Room::Gothic,           // Vault, Gothic, Flat, Cave or Corbel
-    skin: Lining::Blocks(2.4, 1.2),
-    hull: Hull::Castle,            // what it looks like from outside
-    high: 17., grow: [8., 8.],     // crown at the gates, then extra width and height within
-    dim: 0.4,                      // daylight left inside
-    cols: [0xE4D9C2, 0xF7EFDD, 0xDDD6CC], // walls, ribs, outside
-    light: [1., 0.72, 0.4],
-    trims: &[Trim::Windows(0x3F6FE8)],
-}],
-```
-
-The walls stand back by up to `grow` metres, less where another road or a flight is in the way. The ground is levelled beneath, and flying traffic climbs over the roof.
-
-What makes the place its own belongs in the track's file. Take `Shell::new(x.t, 0)` and hang things in it: `by` finds a spot behind the barrier, `p` a spot across the room, `stand` places a model if there is room, and `shaft` and `pool` make light. `nave` in `sky.rs` and `station` in `neon.rs` are good ones to read. The test `halls_fit` checks that walls keep off the road and that the lining leaves room for karts and the camera.
-
-## What a track can have
-
-| Field | What it does |
+| Call | What it does |
 |---|---|
-| `width`, `widths` | Half-width of the road, and stretches that differ |
-| `ramps` | `kicker` for tricks, `jump` over a gap, `launch` into a flight |
-| `gaps`, `glides`, `hoops` | Missing road, flights, and boost hoops along them |
-| `pads`, `boxes` | Authored pads and staggered item formations, at least four of each |
-| `blocks`, `movers` | Solid ornaments, and hazards that go back and forth |
-| `machines` | Things that act on a beat: `Stomp`, `Vent`, `Flame`, `Bolt`, `Spring`, `Cross` |
-| `zones` | Belts, wind and bogs |
-| `ice`, `surf`, `paved` | Slippery stretches, other road surfaces, and town streets |
-| `bridges`, `open`, `arches` | Raised decks, stretches with no rail, and arches |
-| `tidal`, `tide` | Low roads that flood as the race goes on |
-| `tune` | The song: key, tempo, chords, instruments and the melody. `Tune` in `src/audio.rs` explains each part |
-| `gravity`, `steep` | Share of normal gravity, and how hard bends are banked |
+| `flat`, `hump`, `waves`, `camber` | Shape the road itself |
+| `deck` | A bridge, with nothing holding it up unless you build it |
+| `tunnel`, `indoor` | A bore through the land, or a stretch under a roof you build |
+| `jump`, `flight` | A gap, and a glider flight with hoops |
+| `settle`, `land`, `add`, `crag` | Heights that ease up to the road, the block of ground, and shapes joined to it or cut out |
+| `roads`, `skin`, `hills` | Seat the road, turn the block into ground, and carry on to the horizon |
+| `lay` | Which of the look's four road surfaces goes where |
+| `walls` | What karts bump into |
+
+Road surfaces come from `way` in the look. Sand, snow, dirt and grass kick up dust, and suit karts with a good off-road stat.
+
+## Building on it
+
+| Call | For |
+|---|---|
+| `fence`, `curb`, `line`, `sides` | The edges of the road and its paint |
+| `shell`, `hollow`, `portal`, `arcs` | Rooms, pipes and arches that follow the road |
+| `arches`, `trestle`, `truss` | What holds bridges up |
+| `beam`, `tube`, `lathe`, `block`, `sculpt` | Building by hand |
+| `put`, `row`, `scatter`, `verge` | Models from the packs in `art/blend`, one at a time or many |
+| `part` | Anything that spins, swings or bobs |
+| `keep` | Reserve the road, so that nothing placed later stands on it |
+
+`L.frame(s)` and `P.edge(s, side)` say where things are. The other tracks are the best reference: `clockwork.py` for machines,
+`cinder.py` for rock, `lantern.py` for a town.
+
+## What there is to do
+
+| Call | What it does |
+|---|---|
+| `boxes(s, *across)` | A row of item boxes |
+| `pads((s, across), ...)` | Boost pads |
+| `kick(s, across)` | A small ramp for tricks |
+| `machine(kind, s, across, every, phase, half)` | `stomp`, `vent`, `flame`, `bolt`, `spring` or `cross`, on a beat |
+| `zone(kind, span, (left, right), strength)` | `belt`, `wind` or `bog`, over part of the width |
+| `island`, `split` | Something to steer round |
+| `c.mark('mover', s, reach, rate)` | Something that goes back and forth across the road |
+| `c.mark('ice', start, 0, end)`, `c.mark('hover', start, 0, end)` | A slippery stretch, and a magnetic one |
+
+Keep the first straight calm so that eight karts can spread out. After something hard, let the driver breathe before the next one, and
+save something for the finish. Put a pad on the opposite side from a half row of boxes and there is a choice to make.
 
 ## Looks
 
-A `Look` in `src/look.rs` holds the sky, light, fog, surfaces, rails, kerbs, liquid and weather. Start
-from `look::BASE`, or from another look in the same file, and change what differs.
-
-`packs` names the Blender models to load. Every `x.place("name", ...)` needs its model in one of them.
-
-## Decorating
-
-`Ctx` in `src/ctx.rs` does the fitting. Its helpers keep clear of the road, of flights and of each other.
-
-| Helper | For |
-|---|---|
-| `prop`, `row`, `street`, `town` | One thing, a line, lamps, and rows of houses beside the road |
-| `wild`, `scatter`, `grass` | Trees, rocks and undergrowth |
-| `landmarks`, `clearings` | Big pieces in the widest open ground |
-| `over`, `arches`, `tunnel` | Things the road goes through |
-| `skyline`, `horizon`, `hang`, `afloat` | Far away, in the sky, and on the water |
-| `moving`, `turning`, `traffic`, `flock`, `leapers` | Things that move |
+A `Look` in `src/look.rs` holds the sky, light, fog, surfaces, liquid and weather. Start from `look::BASE`, or from another look in
+the same file, and change what differs. `packs` names the Blender models to load. The function given as `place` can add grass,
+balloons, birds and other things that the game makes itself, with the helpers in `src/ctx.rs`.
 
 ## Checking it
 
-`cargo test` has every racer lap every track, flies each flight with every input, checks that bends are not
-too tight and that nothing solid stands in the way, sets off each machine, and builds each world.
+`cargo test` has every racer lap every track, flies each flight with every input, and sets off each machine. It also drives a slow kart
+at every gap, and fails if any ground or scenery pokes up through a road.
 
 To look at it without opening a window:
 
     cargo run --release -- --shots out --track N --at 5,20,35 --clean
     cargo run --release -- --shots out --track N --tour --at 2,5,8
+    cargo run --release -- --shots out --track N --clean --at 6,7 --eyes "0,20,0,30,5,0;0,20,0,-30,5,0"
 
-`--moments m0,m1` takes a picture on the way up to the first and second machine.
+`--eyes` stands the camera somewhere and points it: from x, y, z, to x, y, z, one after another. `--moments m0,m1` takes a picture
+on the way up to the first and second machine.
 
 ### Driving and replay checks
 
 Run `cargo test --offline ai_laps_every_track -- --nocapture` to see the median times.
-A cup fails the check if the slowest course median is 13% or more above the fastest.
 The other driving tests exercise 50cc, 100cc, 200cc, high water and extreme glide inputs.
 
 On x86-64 Linux, `scripts/course-vms.sh` runs four isolated QEMU microVMs under KVM.
@@ -219,17 +207,6 @@ It takes about a minute. Gold is the best of 96 strong runs in random karts, and
 track's length has changed.
 
 To see one, `--shots out --trial 2 --track 19 --at 20` races gold on Harvest Hollow (0 is bronze, 1 is silver).
-
-### Course review
-
-All four driving suites passed. The 4,096 solo laps across four classes and 64 extra
-tidal laps recorded no falls. The 150cc medians ranged from 43.10 to 50.47 seconds.
-The widest gap within a cup was 4.70 seconds in Root Cup.
-
-The separate GPU capture reached the results screen on all 32 courses. One racer
-fell in the eight-kart Moonlit Marina race. Four follow-up races, one per class,
-finished without a fall. These runs sampled the chase camera on a desktop GPU.
-They do not measure Steam Deck performance.
 
 ### Kart setup checks
 

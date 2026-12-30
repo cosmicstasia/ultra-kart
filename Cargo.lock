@@ -4977,6 +4977,7 @@ dependencies = [
  "bevy",
  "bytemuck",
  "miniz_oxide 0.8.9",
+ "ruzstd",
  "winit",
 ]
 

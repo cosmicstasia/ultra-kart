@@ -311,7 +311,6 @@ pub fn drive(
             "glide" => k.glide && k.air > 1.5,
             "hover" => k.hover > 0.99,
             "surge" => k.ev.surge,
-            "cut" => track.as_ref().and_then(|t| t.cut).is_some_and(|c| (36. ..41.).contains(&(c.s - k.s))),
             "lock" => k.lock_on.is_some_and(|left| left < 0.72),
             "wade" => k.wade > 0.18 && k.grounded,
             "float" => k.wade > 0.9,

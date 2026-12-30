@@ -175,6 +175,8 @@ pub fn heat(h: &Heat) -> String {
     let mut ranks: Vec<[u8; FIELD]> = vec![];
     let (mut leader, mut leads, mut late_leads, mut passes) = (FIELD, 0, 0, 0);
     let mut last_ranks = [0usize; FIELD];
+    // How long each kart has been going nowhere for no good reason
+    let mut stuck = [0f32; FIELD];
     let mut spots: Vec<(char, i32)> = vec![];
     let mut landed = [0u32; Item::ALL.len()];
     let mut front = 0.;
@@ -206,7 +208,11 @@ pub fn heat(h: &Heat) -> String {
             t.lost += (k.spin_t > 0. || k.squash_t > 0. || k.respawn_t > 0. || k.slow_t > 0.) as u8 as f32 * DT;
             t.slow += (k.offroad && k.grounded) as u8 as f32 * DT;
             t.air += (!k.grounded) as u8 as f32 * DT;
-            for (on, c) in [(e.hit, 'h'), (e.fell, 'f'), (e.bump > 12., 'b')] {
+            let still = k.speed.abs() < 4. && k.spin_t <= 0. && k.squash_t <= 0. && k.respawn_t <= 0. && clock > 2.;
+            let was = stuck[k.slot];
+            stuck[k.slot] = if still { was + DT } else { 0. };
+            let wedged = was < 1. && stuck[k.slot] >= 1.;
+            for (on, c) in [(e.hit, 'h'), (e.fell, 'f'), (e.bump > 12., 'b'), (wedged, 'w')] {
                 if on {
                     spots.push((c, k.s as i32 / 10 * 10));
                 }
@@ -509,6 +515,7 @@ fn solo(track: &Track, class: usize, racer: usize, build: Build, level: f32, see
     w.init_resource::<SfxQueue>();
     w.init_resource::<Time>();
     w.init_resource::<Controls>();
+    w.init_resource::<crate::battle::Battle>();
     use bevy::ecs::system::RunSystemOnce;
     w.run_system_once(crate::materials::setup).unwrap();
     w.run_system_once(items::setup_art).unwrap();
@@ -557,15 +564,31 @@ fn solo(track: &Track, class: usize, racer: usize, build: Build, level: f32, see
 fn record_medals() {
     const STRONG: usize = 96;
     const LEVELS: [f32; 5] = [-1.2, -0.6, 0., 0.3, 0.7];
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/ghosts/medals.bin");
+    // ONLY=0,4 records just those tracks and keeps the rest
+    let only: Option<Vec<usize>> = std::env::var("ONLY").ok().map(|v| v.split(',').map(|n| n.parse().unwrap()).collect());
+    let old = std::fs::read(path).unwrap_or_default();
+    let mut left = &old[..];
     let mut out: Vec<u8> = vec![];
     for track in 0..TRACKS.len() {
+        let from = left;
+        for _ in 0..3 * CLASS.len() {
+            if left.len() >= 4 {
+                let n = u32::from_le_bytes(left[..4].try_into().unwrap()) as usize;
+                left = &left[4 + n..];
+            }
+        }
+        if only.as_ref().is_some_and(|o| !o.contains(&track)) {
+            out.extend(&from[..from.len() - left.len()]);
+            continue;
+        }
         let t = Track::new(track);
         for class in 0..CLASS.len() {
             let mut runs: Vec<(usize, Tape)> = par(STRONG + 80, |i| {
                 let mut r = Rng::new((i * 77 + track * 1009 + class * 31 + 3) as u32);
                 let (racer, b) = (r.index(CAST), Build::random(&mut r));
                 let level = if i < STRONG { 1. } else { LEVELS[i % LEVELS.len()] };
-                solo(&t, class, racer, b, level, i as u32).map(|x| (i, x))
+                solo(&t, class, racer, b, level, i as u32).filter(|x| x.whole(&t)).map(|x| (i, x))
             })
             .into_iter()
             .flatten()
@@ -590,5 +613,5 @@ fn record_medals() {
             }
         }
     }
-    std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/ghosts/medals.bin"), out).unwrap();
+    std::fs::write(path, out).unwrap();
 }

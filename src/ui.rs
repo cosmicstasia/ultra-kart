@@ -1580,28 +1580,12 @@ pub fn hud(mut c: Commands, a: Res<UiArt>, (mut trial, battle): (ResMut<Trial>, 
     let n = 340usize;
     let pts: Vec<Vec2> = t.pos.iter().step_by(2).map(|p| ((p.xz() - mid) * k + MAP / 2.) * 2.).collect();
     let start = pts[0];
-    let gate = t.cut.filter(|c| c.entry != crate::track::Entry::Soft).map(|c| {
-        let p = t.point(c.s - 15., c.center());
-        let color = match c.route {
-            crate::track::Route::Dash => [0.05, 0.96, 0.92],
-            crate::track::Route::Cache => [1., 0.76, 0.06],
-            crate::track::Route::Vault => [1., 0.27, 0.58],
-        };
-        (((p.xz() - mid) * k + MAP / 2.) * 2., color)
-    });
     let turn = set.mirror && !battle.on;
     let map = im.add(texture(n, n, true, |x, y| {
         let x = if turn { n - 1 - x } else { x };
         let p = Vec2::new(x as f32, y as f32);
         if let Some(a) = &t.arena {
             return plan(a, (p / 2. - MAP / 2.) / k + mid, 1. / (2. * k));
-        }
-        if let Some((at, col)) = gate {
-            let v = (p - at).abs();
-            let r = v.x + v.y;
-            if r < 14. {
-                return if (3. ..10.5).contains(&r) { [col[0], col[1], col[2], 1.] } else { [0.05, 0.06, 0.12, 1.] };
-            }
         }
         let d = pts.iter().map(|q| q.distance_squared(p)).fold(f32::MAX, f32::min).sqrt();
         let line = smooth(6.5, 5., d);

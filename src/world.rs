@@ -25,12 +25,8 @@ pub enum Motion {
     Circle { c: Vec3, r: f32, phase: f32, rate: f32 },
     /// Along the road overhead, at `lat` and `y` from the centreline.
     Fly { s: f32, rate: f32, lat: f32, y: f32 },
-    /// To and fro beside the road between two places, `off` metres past the barrier, slowing at either end.
-    Shuttle { from: f32, to: f32, side: f32, off: f32, y: f32, phase: f32, rate: f32 },
     /// Chevrons on a moving belt.
     Along { from: f32, len: f32, lat: f32, phase: f32, rate: f32 },
-    /// To and fro on a cable.
-    Cable { a: Vec3, b: Vec3, phase: f32, rate: f32 },
     /// The track's rolling hazard number `i`.
     Hazard { i: usize, kind: Roll },
     /// The moving part of machine `i`, and the ring that warns of it.
@@ -84,6 +80,55 @@ pub struct Mood {
     pub bloom: f32,
 }
 
+/// Everything that a course modelled in Blender brings with it.
+fn modelled(x: &mut Ctx, c: &crate::course::Course) {
+    let paint = x.std(StandardMaterial { perceptual_roughness: 0.75, reflectance: 0.3, alpha_mode: AlphaMode::Blend, depth_bias: 25., ..default() });
+    // Kinds from 16 up are parts that move, each about its own middle
+    let mut parts = vec![];
+    for (kind, m) in &c.meshes {
+        let h = x.meshes.add(m.clone().packed());
+        if *kind >= 16 {
+            parts.push((*kind - 16, h));
+            continue;
+        }
+        let mut e = x.c.spawn((WorldPart, Mesh3d(h), Transform::IDENTITY));
+        match kind {
+            0 => e.insert(MeshMaterial3d(x.land.clone())),
+            1 => e.insert(MeshMaterial3d(x.way.clone())),
+            3 => e.insert((MeshMaterial3d(paint.clone()), NotShadowCaster)),
+            _ => e.insert(MeshMaterial3d(x.kit.solid.clone())),
+        };
+    }
+    for p in &c.props {
+        if p.name == "@lamp" {
+            x.lamp(p.at.translation, p.at.scale.to_array(), p.args[0], p.args[1]);
+            continue;
+        }
+        let e = if let Some(k) = p.name.strip_prefix("@part") {
+            let k: u32 = k.parse().expect("a part has a number");
+            let h = parts.iter().find(|q| q.0 == k).expect("no such part").1.clone();
+            x.c.spawn((WorldPart, Mesh3d(h), MeshMaterial3d(x.kit.solid.clone()), p.at)).id()
+        } else {
+            x.place(&p.name, p.at)
+        };
+        let base = p.at.translation;
+        let yaw = p.at.rotation.to_euler(EulerRot::YXZ).0;
+        let [a, b, k, d] = p.args;
+        match p.motion {
+            1 => x.c.entity(e).insert(Motion::Float { base, yaw, rate: a }),
+            2 => x.c.entity(e).insert(Motion::Spin { axis: Vec3::Z, rate: a }),
+            5 => x.c.entity(e).insert(Motion::Spin { axis: Vec3::Y, rate: a }),
+            6 => x.c.entity(e).insert(Motion::Spin { axis: Vec3::X, rate: a }),
+            7 => x.c.entity(e).insert(Motion::Swing { rest: p.at.rotation, axis: Vec3::Z, reach: a, rate: b, phase: k }),
+            8 => x.c.entity(e).insert(Motion::Swing { rest: p.at.rotation, axis: Vec3::Y, reach: a, rate: b, phase: k }),
+            9 => x.c.entity(e).insert(Motion::Bob { base, amp: a, rate: b, spin: 0. }),
+            3 => x.c.entity(e).insert((Motion::Circle { c: base, r: a, phase: b, rate: k }, NotShadowCaster)),
+            4 => x.c.entity(e).insert((Motion::Leap { from: base, to: base + Vec3::new(a, 0., b), high: k, every: 5.5, phase: d }, NotShadowCaster)),
+            _ => continue,
+        };
+    }
+}
+
 /// Models with leaves or cloth are drawn from both sides. So is anything that sways.
 const LEAFY: [&str; 6] = ["palm", "tree", "banana", "lotus", "pine", "deadtree"];
 
@@ -107,7 +152,7 @@ pub fn build(
     let layers = look.stack();
     let packs: Vec<&str> = ["common", "rocks", "machines"].iter().chain(look.packs).copied().collect();
     let ((env, colours), (bumps, pack)) = std::thread::scope(|s| {
-        let env = s.spawn(|| environment(&sky));
+        let env = s.spawn(|| environment(&sky, look.fill));
         let colours = s.spawn(|| stack(0, &layers));
         let bumps = s.spawn(|| stack(1, &layers));
         let pack = Pack::load(&packs);
@@ -150,8 +195,7 @@ pub fn build(
             let far = format!("{n}.far");
             let far = if pack.has(&far) { mesh(&pack.get(&far).0) } else { near.clone() };
             let wide = |low: f32| m.pos.iter().filter(|p| p[1] < low).map(|p| p[0].hypot(p[2])).fold(0., f32::max);
-            let high = m.pos.iter().map(|p| p[1]).fold(0., f32::max);
-            (n.clone(), Shape { near, far, radius, foot: wide(1.), crown: wide(1e9), high, leafy, rocky })
+            (n.clone(), Shape { near, far, radius, foot: wide(1.), crown: wide(1e9), leafy, rocky })
         })
         .collect();
     items::spawn_boxes(c, art, kit, track);
@@ -166,16 +210,15 @@ pub fn build(
         grounds.add(GroundMaterial { base, extension: Ground { colours: colours.clone(), bumps: bumps.clone(), area: map.clone(), look: look.ground(road, place) } })
     };
     let (soil, way) = (skin(false), skin(true));
-    let mut x = Ctx { c, meshes, mats, images, kit, shapes, t: track, look, rng: Rng::new(track.index as u32 + 11), land: soil.clone(), way: way.clone(), shade: vec![], keep: vec![] };
+    let mut x = Ctx { c, meshes, mats, images, kit, shapes, t: track, look, rng: Rng::new(track.index as u32 + 11), land: soil.clone(), way: way.clone(), shade: vec![] };
     if track.arena.is_some() {
         road::pads(&mut x);
         road::springs(&mut x);
         land::field(&mut x);
-    } else {
-        road::road(&mut x);
+    } else if let Some(c) = &track.course {
         road::features(&mut x);
         road::furniture(&mut x);
-        land::land(&mut x);
+        modelled(&mut x, c);
     }
     match &look.liquid {
         Some(l) => {
@@ -184,8 +227,6 @@ pub fn build(
         }
         None => x.c.remove_resource::<Shoreline>(),
     }
-    // Before the scenery, which then keeps clear
-    crate::halls::build(&mut x);
     (def.place)(&mut x);
     let picture = land::survey(&x);
     let _ = x.images.insert(&map, picture);
@@ -213,7 +254,7 @@ pub fn animate(time: Res<Time>, t: Res<Track>, race: Res<Race>, mut q: Query<(&M
         }
         match *m {
             Motion::Bob { base, amp, rate, spin } => {
-                tr.translation = base + Vec3::Y * (now * rate + base.x).sin() * amp;
+                tr.translation = base + Vec3::Y * (now * rate + base.x + base.z).sin() * amp;
                 if spin != 0. {
                     tr.rotation = Quat::from_rotation_y(now * spin + base.z);
                 }
@@ -268,20 +309,9 @@ pub fn animate(time: Res<Time>, t: Res<Track>, race: Res<Race>, mut q: Query<(&M
             }
             Motion::Fly { s, rate, lat, y } => {
                 let f = t.frame(s + now * rate);
-                tr.translation = f.pos + f.right * lat + Vec3::Y * (y + 2.2 * t.cruise(s + now * rate) + t.over_roofs(s + now * rate) + (now * 0.8 + s).sin() * 0.8);
+                tr.translation = f.pos + f.right * lat + Vec3::Y * (y + 2.2 * t.cruise(s + now * rate) + (now * 0.8 + s).sin() * 0.8);
                 let to = f.tan * rate.signum() + Vec3::Y * f.grade * rate.signum();
                 tr.rotation = Transform::IDENTITY.looking_to(to, Vec3::Y).rotation * Quat::from_rotation_z(-f.curv * 14. * rate.signum());
-            }
-            Motion::Shuttle { from, to, side, off, y, phase, rate } => {
-                let a = now * rate + phase;
-                let s = mix(from, to, 0.5 - 0.5 * a.cos());
-                let f = t.frame(s);
-                tr.translation = f.pos + f.right * side * (f.hw + t.shoulder + off) + Vec3::Y * (y + side * f.hw * f.bank);
-                tr.rotation = Transform::IDENTITY.looking_to(f.tan, Vec3::Y).rotation;
-            }
-            Motion::Cable { a, b, phase, rate } => {
-                tr.translation = a.lerp(b, (now * rate + phase).fract());
-                tr.rotation = Quat::from_rotation_y(yaw_of(b - a)) * Quat::from_rotation_z((now * 0.9 + phase * 9.).sin() * 0.05);
             }
             Motion::Hazard { i, kind } => {
                 let (s, d) = t.mover(i, race.clock);

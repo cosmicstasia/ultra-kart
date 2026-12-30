@@ -201,7 +201,7 @@ fn masonry(x: &mut Ctx, a: &Arena) {
                         let (l, r) = (v(at(0.02), y(at(0.02))), v(at(0.98), y(at(0.98))));
                         let turn = Quat::from_rotation_arc(Vec3::X, (r - l).normalize());
                         let k = 0.86 + 0.2 * hash2((mid.x * 3.) as i32, (mid.y * 3.) as i32);
-                        trim.cube((l + r) / 2. - out * 0.12 - Vec3::Y * 0.06, Vec3::new(l.distance(r) / 2., 0.2, 0.34), turn, shade(coping, k));
+                        trim.cube((l + r) / 2. - out * 0.12 - Vec3::Y * 0.06, Vec3::new(l.distance(r) / 2., 0.2, 0.34), turn, scale_col(coping, k));
                     }
                 }
                 if s.stuff == Stuff::Deck {
@@ -233,7 +233,7 @@ fn masonry(x: &mut Ctx, a: &Arena) {
                 for k in 0..14 {
                     let a = (k as f32 + 0.5) / 14. * TAU;
                     let p = Vec3::new(cx + a.cos() * (r + 0.4), top + 1.3, cz + a.sin() * (r + 0.4));
-                    trim.cube(p, Vec3::new(0.95, 0.75, 0.42), turned(-a + PI / 2.), shade(coping, 0.92));
+                    trim.cube(p, Vec3::new(0.95, 0.75, 0.42), turned(-a + PI / 2.), scale_col(coping, 0.92));
                 }
             }
             (arena::Shape::Box([w, n, e, z]), Stuff::Hedge) => {
@@ -250,7 +250,7 @@ fn masonry(x: &mut Ctx, a: &Arena) {
                     let b = n.cross(t);
                     let q = c + p * h;
                     let k = x.rng.range(0.75, 1.2) * mix(0.6, 1.1, (q.y / 2.3).clamp(0., 1.));
-                    let col = shade(hex(if x.rng.f() < 0.5 { 0x4F9A3C } else { 0x6DB545 }), k);
+                    let col = scale_col(hex(if x.rng.f() < 0.5 { 0x4F9A3C } else { 0x6DB545 }), k);
                     leaf.quad([q - t * r, q - b * r * 0.6, q + t * r, q + b * r * 0.6], [[0.; 2]; 4], col);
                 }
                 x.cloth(leaf);
@@ -331,7 +331,7 @@ fn vault(m: &mut Mb, a: Vec3, b: Vec3, top: f32, rise: f32, deep: f32) {
         let hang = top - y(u);
         let wide = half * PI / N as f32 * u.sin().max(0.3) * 0.62;
         for side in [-1., 1.] {
-            m.cube(p.with_y(top - hang / 2.) + across * side * (deep / 2. - 0.25), Vec3::new(wide, hang / 2. + 0.12, 0.25), turn, shade(hex(0xDDBE8E), 0.8 + 0.28 * r));
+            m.cube(p.with_y(top - hang / 2.) + across * side * (deep / 2. - 0.25), Vec3::new(wide, hang / 2. + 0.12, 0.25), turn, scale_col(hex(0xDDBE8E), 0.8 + 0.28 * r));
         }
     }
 }
@@ -388,7 +388,7 @@ fn spire(x: &mut Ctx, base: Vec3, r: f32, high: f32, col: u32) {
             let dir = |k: f32| Vec3::new((k / 28. * TAU).cos(), 0., (k / 28. * TAU).sin());
             let k = k as f32 + (j % 2) as f32 * 0.5;
             let p = |k: f32, r: f32, y: f32| Vec3::new(base.x, y, base.z) + dir(k) * r;
-            let c = shade(hex(col), 0.75 + 0.45 * hash2(k as i32 * 3, j as i32 + col as i32 % 97));
+            let c = scale_col(hex(col), 0.75 + 0.45 * hash2(k as i32 * 3, j as i32 + col as i32 % 97));
             m.quad([p(k + 1., r0 + 0.14, y0 - 0.1), p(k, r0 + 0.14, y0 - 0.1), p(k, r1, y1), p(k + 1., r1, y1)], [[0.; 2]; 4], c);
         }
     }
@@ -426,10 +426,10 @@ fn courtyard(x: &mut Ctx) {
         for i in 0..34 {
             let d = (i as f32 - 16.5) * 2.9;
             let r = 0.86 + 0.2 * hash2(i, k);
-            m.cube(q * Vec3::new(d, HI + 1.75, -HALF - 0.55), Vec3::new(0.95, 0.68, 0.45), q, shade(stone, r));
-            m.cube(q * Vec3::new(d, HI + 2.5, -HALF - 0.55), Vec3::new(1.05, 0.1, 0.55), q, shade(stone, r * 1.06));
+            m.cube(q * Vec3::new(d, HI + 1.75, -HALF - 0.55), Vec3::new(0.95, 0.68, 0.45), q, scale_col(stone, r));
+            m.cube(q * Vec3::new(d, HI + 2.5, -HALF - 0.55), Vec3::new(1.05, 0.1, 0.55), q, scale_col(stone, r * 1.06));
         }
-        m.cube(q * Vec3::new(0., HI + 1.05, -HALF - 0.5), Vec3::new(HALF - 5., 0.12, 0.6), q, shade(stone, 0.95));
+        m.cube(q * Vec3::new(0., HI + 1.05, -HALF - 0.5), Vec3::new(HALF - 5., 0.12, 0.6), q, scale_col(stone, 0.95));
     }
     // Round arches: along the arcades, and at each mouth of the crossroads
     for side in [-1f32, 1.] {
@@ -443,7 +443,7 @@ fn courtyard(x: &mut Ctx) {
         // Posts that carry the bridges
         for z in [24.7, 35.] {
             for e in [-3.6, 3.6] {
-                m.cube(Vec3::new(e, 4.72, side * z), Vec3::new(0.55, 0.2, 1.4), Quat::IDENTITY, shade(stone, 0.8));
+                m.cube(Vec3::new(e, 4.72, side * z), Vec3::new(0.55, 0.2, 1.4), Quat::IDENTITY, scale_col(stone, 0.8));
             }
         }
     }
@@ -472,7 +472,7 @@ fn courtyard(x: &mut Ctx) {
     for (px, pz) in [(-1.25, -1.25), (1.25, -1.25), (1.25, 1.25), (-1.25, 1.25)] {
         m.cyl(Vec3::new(px, HI, pz), Vec3::new(px, 9.6, pz), 0.24, stone, 12);
     }
-    m.cyl(Vec3::Y * (HI - 0.05), Vec3::Y * (HI + 0.42), 2.1, shade(stone, 0.95), 28);
+    m.cyl(Vec3::Y * (HI - 0.05), Vec3::Y * (HI + 0.42), 2.1, scale_col(stone, 0.95), 28);
     m.cyl(Vec3::Y * 9.5, Vec3::Y * 9.9, 2.05, stone, 28);
     m.cyl(Vec3::new(-1.3, 9.2, 0.), Vec3::new(1.3, 9.2, 0.), 0.1, hex(0x6A4630), 8);
     m.cyl(Vec3::Y * 7.55, Vec3::Y * 7.72, 0.86, hex(GOLD), 24);
@@ -575,8 +575,8 @@ fn fountain(x: &mut Ctx) {
     let mut m = Mb::new();
     let (mut water, mut spray) = (Mb::new(), Mb::new());
     m.torus(c + Vec3::Y * 0.5, Quat::IDENTITY, 4.35, Vec2::new(0.3, 0.55), 1., stone, (48, 12));
-    m.torus(c + Vec3::Y * 0.98, Quat::IDENTITY, 4.35, Vec2::new(0.42, 0.13), 1., shade(stone, 1.06), (48, 8));
-    m.cyl(c, c + Vec3::Y * 2.3, 0.62, shade(stone, 0.95), 18);
+    m.torus(c + Vec3::Y * 0.98, Quat::IDENTITY, 4.35, Vec2::new(0.42, 0.13), 1., scale_col(stone, 1.06), (48, 8));
+    m.cyl(c, c + Vec3::Y * 2.3, 0.62, scale_col(stone, 0.95), 18);
     m.torus(c + Vec3::Y * 2.35, Quat::IDENTITY, 1.35, Vec2::new(0.3, 0.22), 1., stone, (32, 10));
     m.cyl(c + Vec3::Y * 2.1, c + Vec3::Y * 2.3, 1.4, stone, 28);
     m.cyl(c + Vec3::Y * 2.2, c + Vec3::Y * 3.6, 0.3, stone, 14);

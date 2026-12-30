@@ -13,7 +13,7 @@ pub struct Stats {
 }
 /// What a point of each stat is worth, in percent of a race, averaged over every course. Measured by racing
 /// karts with stats at random: `KARTS=loose scripts/tune-vms.sh NAME`. Measure again after changing what a stat does.
-const RATE: Stats = Stats { speed: 45., accel: 4.4, handling: 8.1, weight: 1., offroad: 2.2 };
+const RATE: Stats = Stats { speed: 45., accel: 4., handling: 6.5, weight: 1.3, offroad: 2.2 };
 /// A part, by what it adds and takes away. Top speed pays for the rest, so no part is better than another:
 /// each has courses and drivers it suits.
 const fn trade(accel: f32, handling: f32, weight: f32, offroad: f32) -> Stats {

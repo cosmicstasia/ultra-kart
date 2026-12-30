@@ -31,7 +31,7 @@ SURFACES = {
     'concrete': ('concrete_floor_worn_001', 1.0, 0.1),
 }
 # Drawn rather than photographed: height and brightness for each point of a 1024 grid
-DRAWN = ('circuit', 'wafer')
+DRAWN = ('circuit', 'wafer', 'paving')
 
 
 def get(url, path=None):
@@ -57,7 +57,38 @@ def drawn(name):
     rng = np.random.default_rng(5)
     y, x = np.mgrid[0:n, 0:n].astype(float)
     grain = sum(np.kron(rng.random((n // k, n // k)), np.ones((k, k))) for k in (1, 2, 4)) / 3 - 0.5
-    if name == 'wafer':
+    if name == 'paving':
+        # Hand-cut flags in courses, with soft worn edges and a tone each
+        rows, h, tone, slope = 8, np.zeros((n, n)), np.zeros((n, n)), np.zeros((n, n))
+        wob = lambda a, b, k: 3.0 * np.sin(2 * np.pi * (a * 3 / n) + k) + 1.8 * np.sin(2 * np.pi * (b * 5 / n) + 2.1 * k)
+        for r in range(rows):
+            count = int(rng.integers(4, 7))
+            cut = np.cumsum(rng.uniform(0.75, 1.3, count))
+            cut = cut / cut[-1] * n
+            shift = rng.uniform(0, n)
+            y0, y1 = r * n / rows, (r + 1) * n / rows
+            for k in range(count):
+                a, b = (cut[k - 1] if k else 0), cut[k]
+                u = (x - shift + wob(y, x, r * 3 + k)) % n
+                v = (y - y0 + wob(x, y, k + r * 5) + n / 2) % n - n / 2
+                w_, h_ = (b - a) / 2, (y1 - y0) / 2
+                du = np.abs((u - (a + b) / 2 + n / 2) % n - n / 2) - w_ + 26
+                dv = np.abs(v - h_) - h_ + 26
+                d = 26 - (np.hypot(np.maximum(du, 0), np.maximum(dv, 0)) + np.minimum(np.maximum(du, dv), 0))
+                e = np.clip((d - 5) / 15, 0, 1)
+                e = e * e * (3 - 2 * e)
+                m = e > h
+                h = np.where(m, e, h)
+                tone = np.where(m, rng.uniform(-1, 1), tone)
+                slope = np.where(m, rng.normal(0, 0.012) * (u - (a + b) / 2) + rng.normal(0, 0.02) * (v - h_), slope)
+        soft = np.zeros((n, n))
+        for f, amp in ((4, 1), (9, 0.6), (21, 0.4)):
+            for _ in range(5):
+                p, q = rng.integers(-f, f + 1, 2)
+                soft += amp * np.sin(2 * np.pi * (p * x + q * y) / n + rng.uniform(0, 6.28)) / 5
+        c = 0.13 + h * (0.35 + 0.075 * tone + 0.03 * soft) + 0.03 * grain
+        bump, rough = h * 9 + slope * h + soft * 0.8 + grain * 0.5, 0.85 - 0.2 * h + 0.05 * grain
+    elif name == 'wafer':
         # A waffle: deep squares between rounded ridges
         d = np.minimum(np.abs((x / 128) % 1 - 0.5), np.abs((y / 128) % 1 - 0.5)) * 2
         d = np.minimum(1 - np.abs((x / 128) % 1 * 2 - 1), 1 - np.abs((y / 128) % 1 * 2 - 1))
@@ -108,8 +139,6 @@ def drawn(name):
         subprocess.run(['magick', '-size', f'{n}x{n}', '-depth', '8', 'rgb:-', '-set', 'colorspace', 'sRGB', '-quality', '92', '-sampling-factor', '4:4:4', f'{OUT}/{name}_{part}.jpg'], input=a.tobytes(), check=True)
 
 
-for name in DRAWN:
-    drawn(name)
 def pack(name, src, gain, hue):
     f = {k: f'{CACHE}/{src}_{k}.jpg' for k in ('Diffuse', 'nor_gl', 'Rough')}
     if not all(os.path.exists(p) for p in f.values()):
@@ -129,6 +158,9 @@ def pack(name, src, gain, hue):
 
 
 args = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
-wanted = args or SURFACES
+for name in DRAWN:
+    if not args or name in args:
+        drawn(name)
+wanted = [a for a in args if a in SURFACES] if args else SURFACES
 with ThreadPoolExecutor(6) as pool:
     list(pool.map(lambda n: pack(n, *SURFACES[n]), wanted))

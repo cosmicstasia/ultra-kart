@@ -133,6 +133,8 @@ impl Settings {
     }
     fn parse(txt: &str) -> Self {
         let mut s = Self::default();
+        // How long each track was when its records were set
+        let mut roads = [0.; TRACKS.len()];
         for l in txt.lines() {
             let Some((k, v)) = l.split_once('=') else { continue };
             if let Some(id) = k.strip_prefix("build.") {
@@ -179,9 +181,9 @@ impl Settings {
                 }
                 continue;
             }
-            if let Some(t) = k.strip_prefix("best").and_then(|t| t.parse::<usize>().ok()) {
-                if let Some(b) = s.best.get_mut(t) {
-                    b[OLD_CLASS] = n;
+            if let Some(t) = k.strip_prefix("road").and_then(|t| t.parse::<usize>().ok()) {
+                if let Some(r) = roads.get_mut(t) {
+                    *r = n;
                 }
                 continue;
             }
@@ -204,6 +206,12 @@ impl Settings {
                 _ => {}
             }
         }
+        // A record set before the track was rebuilt means nothing on the new road
+        for (i, b) in s.best.iter_mut().enumerate() {
+            if !trial::same_road(i, roads[i]) {
+                *b = default();
+            }
+        }
         s.tidy();
         s
     }
@@ -213,6 +221,7 @@ impl Settings {
             RACERS[self.racers[0]].id, RACERS[self.racers[1]].id, RACERS[self.racers[2]].id, RACERS[self.racers[3]].id, self.assist as u8, self.stacked as u8, self.track, self.difficulty, self.class, self.mirror as u8, self.laps, self.minutes, self.quality, self.res, self.music, self.labels, self.rumble as u8, self.voices as u8, self.fps as u8
         );
         for (i, b) in self.best.iter().enumerate() {
+            o += &format!("road{i}={}\n", trial::road(i));
             for (c, b) in b.iter().enumerate() {
                 o += &format!("lap{i}.{c}={b}\n");
             }
@@ -439,7 +448,18 @@ pub fn load_track(
     art: Res<ItemArt>,
     kit: Res<Kit>,
     (mut grounds, mut seas): (ResMut<Assets<GroundMaterial>>, ResMut<Assets<SeaMaterial>>),
+    mut seen: Local<(u32, u64)>,
 ) {
+    // While developing, a course saved from Blender replaces the one being driven
+    if cfg!(debug_assertions) {
+        seen.0 += 1;
+        if seen.0 % 30 == 0 || loaded.now != Some(loaded.want) {
+            let now = crate::course::stamp(crate::tracks::def(loaded.want).course);
+            if now != seen.1 {
+                (seen.1, loaded.now) = (now, None);
+            }
+        }
+    }
     if loaded.now == Some(loaded.want) {
         return;
     }
@@ -689,6 +709,9 @@ pub fn simulate(
             }
             let see = ai::Sight { hazards, goodies: &goodies, rivals: &rivals, tide: race.tide };
             k.input = ai::drive(&mut b, k, &t, &see, dt * rush);
+            if race.clock > 0. && ai::lost(&mut b, k, dt) {
+                k.rescue(1.1);
+            }
             if k.finish.is_none() {
                 (k.input.item, k.input.item_held) = ai::use_item(&mut b, k, &t, gap(k.rank.saturating_sub(1), k.progress), gap(k.rank + 1, k.progress), k.progress > (set.laps as f32 - 1.) * t.len, dt);
                 k.input.aim = b.aim;
@@ -700,7 +723,6 @@ pub fn simulate(
         }
         k.clock = before.max(0.);
         k.wade = if !t.tides() { 0. } else { (race.tide - k.pos.y).max(0.) };
-        let before_step = k.s;
         let n = (dt / (1. / 120.)).ceil() as u32;
         for _ in 0..n {
             k.step(&t, dt * rush / n as f32);
@@ -715,12 +737,6 @@ pub fn simulate(
             if !m.hovered && k.hover > 0.1 {
                 m.hovered = true;
                 sfx.pitched(Sfx::Wind, 0.45, 1.35);
-            }
-            if let Some(cut) = t.cut
-                && before_step < cut.s && k.s >= cut.s && k.s < cut.s + 10.
-                && k.lat * cut.side > cut.divider().abs()
-            {
-                sfx.pitched(Sfx::Tier, 0.55, 1.2);
             }
             if lap(k.progress) > lap(old) && lap(k.progress) >= 1. && k.speed > 0. && now - m.lap_start > 10. {
                 m.last_lap = now - m.lap_start;
@@ -1108,7 +1124,7 @@ mod tests {
         assert_eq!(r.text(), s.text());
         // Files from version 0.1, and damaged ones
         let r = Settings::parse("racer=99\ntrack=2\nbest1=40.5\nbest77=1\nbuild.fennick=9,9\nbuild.nobody=1\ndifficulty=3\ncup1.0=0\ncup1.1=3\ncup1.2=2\nclass=9\nlaps=NaN\nres=80\n=\n");
-        assert_eq!((r.racers[0], r.track, r.best[1][OLD_CLASS], r.laps), (0, 2, 40.5, 1));
+        assert_eq!((r.racers[0], r.track, r.laps), (0, 2, 1));
         assert_eq!((r.trophies[1], r.class), ([0, 0, 2, 0, 0, 0, 0, 0], CLASS.len() - 1));
         assert_eq!(r.builds[10], RACERS[10].build);
         assert!(r.difficulty < DIFFICULTY.len());
@@ -1120,6 +1136,13 @@ mod tests {
         }
         let r = Settings::parse(&s.text());
         assert_eq!((r.best, r.trophies), (s.best, s.trophies));
+        // Records go when their track has changed, or was never written down, and nothing else does
+        let old: String = s.text().lines().filter(|l| !l.starts_with("road3=")).map(|l| if l.starts_with("road5=") { "road5=900\n".into() } else { format!("{l}\n") }).collect();
+        let r = Settings::parse(&old);
+        for i in 0..TRACKS.len() {
+            assert_eq!(r.best[i], if i == 3 || i == 5 { default() } else { s.best[i] });
+        }
+        assert_eq!(r.trophies, s.trophies);
     }
     #[test]
     fn every_track_is_in_one_cup() {

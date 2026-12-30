@@ -16,6 +16,8 @@ bevy = { version = "0.20.1", default-features = false, features = [
 ] }
 bytemuck = "1"
 miniz_oxide = "0.8"
+# Unpacks the modelled courses. Bevy already uses it
+ruzstd = "0.9"
 # Only for the window icon. Bevy already uses it
 winit = { version = "0.30", default-features = false }
 
