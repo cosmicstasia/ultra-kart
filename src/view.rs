@@ -1,11 +1,11 @@
 //! Cameras, graphics quality, and keeping the frame rate up.
 use crate::{kart::*, pad::*, race::*, rays::Rays, track::*, ui::MenuSel, ui::Page, util::*, world};
 use bevy::{
-    anti_alias::{fxaa::Fxaa, smaa::Smaa},
+    anti_alias::{contrast_adaptive_sharpening::ContrastAdaptiveSharpening, fxaa::Fxaa, smaa::Smaa},
     camera::{ClearColorConfig, RenderTarget, visibility::RenderLayers},
     core_pipeline::tonemapping::Tonemapping,
     light::DirectionalLightShadowMap,
-    post_process::bloom::Bloom,
+    post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter},
     prelude::*,
     render::{render_resource::{TextureFormat, TextureUsages}, view::ColorGrading},
 };
@@ -149,7 +149,7 @@ pub fn resolution(
         gov.tick(time.delta_secs());
     }
     let k = if set.res == 0 { STEPS[gov.step] } else { STEPS[set.res - 1] };
-    let full = windows.iter().next().map_or(UVec2::new(1280, 800), |w| w.physical_size());
+    let full = headless.as_ref().map(|p| p.pixels()).or_else(|| windows.iter().next().map(|w| w.physical_size())).unwrap_or(UVec2::new(1280, 800));
     let n = views(screen.get(), &set, &sel);
     let stacked = set.stacked || (*screen.get() == Screen::Menu && sel.configuring());
     // A mirrored race is drawn as ever, and the picture turned over
@@ -209,11 +209,12 @@ pub struct CamRig {
     look_y: f32,
     fov: f32,
     t: f32,
-    /// How far back walls let the camera hang, 0 to 1, and the slope underfoot in an arena.
+    /// How far back walls let the camera hang, 0 to 1.
     room: f32,
-    slope: f32,
-    /// How far the camera has risen to see over a crest.
-    over: f32,
+    /// The slope the view leans with.
+    slope: Spring,
+    /// How far the camera has risen to clear the ground and see over a crest.
+    over: Spring,
     /// Leaning into a slide: sideways shift and tilt.
     lean: f32,
     /// How settled the view is into flight, 0 to 1.
@@ -224,7 +225,117 @@ pub struct CamRig {
 }
 impl Default for CamRig {
     fn default() -> Self {
-        Self { snap: true, yaw: 0., pos: Vec3::ZERO, look_y: 0., fov: 1.1, t: 0., room: 1., slope: 0., over: 0., lean: 0., air: 0., turn: 2.6, frame: Vec4::new(5.4, 1.5, 1.45, 0.12) }
+        Self { snap: true, yaw: 0., pos: Vec3::ZERO, look_y: 0., fov: 1.1, t: 0., room: 1., slope: default(), over: default(), lean: 0., air: 0., turn: 2.6, frame: Vec4::new(5.4, 1.5, 1.45, 0.12) }
+    }
+}
+
+/// A value that eases towards a goal without ever changing speed abruptly.
+#[derive(Default, Clone, Copy)]
+struct Spring {
+    at: f32,
+    v: f32,
+}
+impl Spring {
+    fn to(&mut self, goal: f32, rate: f32, dt: f32) -> f32 {
+        let a = self.at - goal;
+        let b = self.v + rate * a;
+        let e = (-rate * dt).exp();
+        (self.at, self.v) = (goal + (a + b * dt) * e, (self.v - rate * b * dt) * e);
+        self.at
+    }
+}
+
+/// One frame of the view from behind a kart.
+struct Chase {
+    eye: Vec3,
+    target: Vec3,
+    fov: f32,
+    tilt: f32,
+}
+
+impl CamRig {
+    /// Follow a kart from behind.
+    fn chase(&mut self, k: &Kart, t: &Track, clock: f32, dt: f32) -> Chase {
+        let fresh = std::mem::take(&mut self.snap);
+        if fresh {
+            self.yaw = k.yaw;
+            self.pos = k.pos;
+            self.look_y = k.pos.y;
+            self.over = default();
+        }
+        // In a slide, look where the kart is going rather than where it points
+        let sliding = k.drift_dir != 0.;
+        let want = k.yaw + wrap_angle(k.travel - k.yaw) * if sliding { 0.62 } else { 0.45 };
+        let want = if k.spin_t > 0. { self.yaw } else { want };
+        self.yaw += wrap_angle(want - self.yaw) * (1. - (-7.5 * dt).exp());
+        // Ease vertical movement so kerbs and hops do not jolt the view
+        self.look_y = damp(self.look_y, k.pos.y + k.hover * 0.52, if k.grounded { 12. } else { 7. }, dt);
+        self.pos = k.pos.with_y(self.look_y);
+        let back = if k.input.look_back && k.finish.is_none() { -1. } else { 1. };
+        let f = heading(self.yaw) * back;
+        let road = t.frame(k.s);
+        // Lean with the hill as a whole. The road's own samples each have their own slope, and following
+        // those would jolt the view many times a second.
+        let hill = if t.arena.is_some() {
+            let n = t.up(k.pos, k.s, k.lat);
+            if k.grounded { -n.dot(f) / n.y.max(0.3) } else { 0. }
+        } else {
+            t.slope(k.s, k.speed.max(0.) * back) * f.dot(road.tan)
+        };
+        if fresh {
+            self.slope = Spring { at: hill, v: 0. };
+        }
+        let grade = self.slope.to(hill, 6.5, dt) + k.hover * road.bank * f.dot(road.right);
+        let rush = if k.boosting() { 1. } else { 0. };
+        let fast = (k.speed / BASE_SPEED).clamp(0., 1.2);
+        // Lean in and swing wide as a slide builds, so the way out of the bend stays in view
+        let held = if sliding { k.drift_dir * (0.45 + 0.55 * (k.slip.abs() / 0.45).min(1.)) } else { 0. };
+        self.lean = damp(self.lean, held, if sliding { 3.5 } else { 6. }, dt);
+        self.air = damp(self.air, k.glide as i32 as f32, 2.6, dt);
+        // Roll around the driver's line, not the camera lens. Retain
+        // enough horizon to judge steep banks on a small screen.
+        let roll = k.hover * road.bank.atan() * 0.67 * f.dot(road.tan);
+        let up = Quat::from_axis_angle(-f, roll) * Vec3::Y;
+        let tilt = self.lean * -0.045 - k.banking() * 0.22 * self.air + roll;
+        let wide = self.lean * 0.55;
+        // Hang back in flight, so the wing does not hide what is ahead
+        let dist = 4.9 + 0.7 * fast + 0.5 * rush + 2.4 * self.air;
+        let mut eye = self.pos - f * dist + up * (2.25 + 1.5 * self.air) - Vec3::Y * grade * dist * 0.75;
+        // Rise to clear the ground, and to keep the kart in sight as it drops away over a crest
+        let (s, d) = t.locate(eye, k.s);
+        let under = t.floor(eye, s, d);
+        let mut need = under.map_or(0., |g| g + 1.1 - eye.y).max(0.);
+        if t.course.is_some() {
+            let low = k.pos.y + 0.6;
+            for u in [0.25, 0.45, 0.65, 0.82] {
+                let p = eye.lerp(k.pos, u).with_y(eye.y.max(k.pos.y) + 0.5);
+                let (s, d) = t.locate(p, k.s);
+                need = need.max(t.floor(p, s, d).map_or(0., |g| (g + 0.3 - low * u) / (1. - u) - eye.y));
+            }
+        }
+        let need = need.min(6.);
+        eye.y += self.over.to(need, if need > self.over.at { 9. } else { 3.5 }, dt).max(0.);
+        // However sudden the rise, never below ground
+        if let Some(g) = under {
+            eye.y = eye.y.max(g + 0.45);
+        }
+        let across = f.cross(Vec3::Y);
+        eye -= across * wide * back;
+        let mut target = self.pos + f * 5. + across * wide * 1.5 * back + up * 0.95 + Vec3::Y * grade * 4.;
+        if clock < -3.0 {
+            // Swoop in from beside the grid
+            let u = smooth(-4.2, -3.0, clock);
+            eye = eye.lerp(k.pos + f.cross(Vec3::Y) * -7. + Vec3::Y * 4. + f * 5., 1. - u);
+            target = target.lerp(k.pos, 1. - u);
+        }
+        if let Some(a) = &t.arena {
+            // In at once when a wall comes between, and gently back out
+            let head = k.pos + Vec3::Y * 1.45;
+            let u = a.sight(head, eye);
+            self.room = if u < self.room { u } else { damp(self.room, u, 3.5, dt) };
+            eye = a.lens(head, head.lerp(eye, self.room));
+        }
+        Chase { eye, target, fov: 1.08 + 0.12 * fast + 0.08 * self.air + 0.2 * rush + 0.05 * self.lean.abs(), tilt }
     }
 }
 
@@ -298,7 +409,6 @@ pub fn camera(
         let rig = &mut rigs.0[i];
         let mut tilt = 0.;
         rig.t += dt;
-        let intro = race.clock < -3.0;
         let (eye, target, fov) = if *screen.get() == Screen::Race && race.touring() {
             rig.snap = true;
             // Split screens each start on a different view
@@ -360,80 +470,11 @@ pub fn camera(
             }
             (eye, k.pos + Vec3::Y * 0.8 - side * shift, 0.95)
         } else {
-            if rig.snap {
-                rig.yaw = k.yaw;
-                rig.pos = k.pos;
-                rig.look_y = k.pos.y;
-                rig.snap = false;
-            }
-            // In a slide, look where the kart is going rather than where it points
-            let sliding = k.drift_dir != 0.;
-            let want = k.yaw + wrap_angle(k.travel - k.yaw) * if sliding { 0.62 } else { 0.45 };
-            let want = if k.spin_t > 0. { rig.yaw } else { want };
-            rig.yaw += wrap_angle(want - rig.yaw) * (1. - (-7.5 * dt).exp());
-            // Ease vertical movement so kerbs and hops do not jolt the view
-            rig.look_y = damp(rig.look_y, k.pos.y + k.hover * 0.52, if k.grounded { 12. } else { 7. }, dt);
-            rig.pos = k.pos.with_y(rig.look_y);
-            let back = if k.input.look_back && k.finish.is_none() { -1. } else { 1. };
-            let f = heading(rig.yaw) * back;
-            let road = t.frame(k.s);
-            let grade = road.grade * heading(k.yaw).dot(road.tan) * back
-                + k.hover * road.bank * f.dot(road.right);
-            let grade = if t.arena.is_some() {
-                let n = t.up(k.pos, k.s, k.lat);
-                rig.slope = damp(rig.slope, if k.grounded { -n.dot(f) / n.y.max(0.3) } else { 0. }, 5., dt);
-                rig.slope
-            } else { grade };
-            let rush = if k.boosting() { 1. } else { 0. };
-            let fast = (k.speed / BASE_SPEED).clamp(0., 1.2);
-            // Lean in and swing wide as a slide builds, so the way out of the bend stays in view
-            let held = if sliding { k.drift_dir * (0.45 + 0.55 * (k.slip.abs() / 0.45).min(1.)) } else { 0. };
-            rig.lean = damp(rig.lean, held, if sliding { 3.5 } else { 6. }, dt);
-            rig.air = damp(rig.air, k.glide as i32 as f32, 2.6, dt);
-            // Roll around the driver's line, not the camera lens. Retain
-            // enough horizon to judge steep banks on a small screen.
-            let roll = k.hover * road.bank.atan() * 0.67 * f.dot(road.tan);
-            let up = Quat::from_axis_angle(-f, roll) * Vec3::Y;
-            tilt = rig.lean * -0.045 - k.banking() * 0.22 * rig.air + roll;
-            let wide = rig.lean * 0.55;
-            // Hang back in flight, so the wing does not hide what is ahead
-            let dist = 4.9 + 0.7 * fast + 0.5 * rush + 2.4 * rig.air;
-            let mut eye = rig.pos - f * dist + up * (2.25 + 1.5 * rig.air) - Vec3::Y * grade * dist * 0.75;
-            let (s, d) = t.locate(eye, k.s);
-            if let Some(g) = t.floor(eye, s, d) {
-                eye.y = eye.y.max(g + 1.1);
-            }
-            // Rise to keep the kart in sight as it drops away over a crest
-            if t.course.is_some() {
-                let low = k.pos.y + 0.6;
-                let need = [0.25, 0.45, 0.65, 0.82].map(|u| {
-                    let p = eye.lerp(k.pos, u).with_y(eye.y.max(k.pos.y) + 0.5);
-                    let (s, d) = t.locate(p, k.s);
-                    t.floor(p, s, d).map_or(0., |g| (g + 0.3 - low * u) / (1. - u) - eye.y)
-                });
-                let need = need.into_iter().fold(0., f32::max).min(6.);
-                rig.over = damp(rig.over, need, if need > rig.over { 14. } else { 3. }, dt);
-                eye.y += rig.over;
-            }
-            let across = f.cross(Vec3::Y);
-            eye -= across * wide * back;
-            let mut target = rig.pos + f * 5. + across * wide * 1.5 * back + up * 0.95 + Vec3::Y * grade * 4.;
-            if intro {
-                // Swoop in from beside the grid
-                let u = smooth(-4.2, -3.0, race.clock);
-                eye = eye.lerp(k.pos + f.cross(Vec3::Y) * -7. + Vec3::Y * 4. + f * 5., 1. - u);
-                target = target.lerp(k.pos, 1. - u);
-            }
-            if let Some(a) = &t.arena {
-                // In at once when a wall comes between, and gently back out
-                let head = k.pos + Vec3::Y * 1.45;
-                let u = a.sight(head, eye);
-                rig.room = if u < rig.room { u } else { damp(rig.room, u, 3.5, dt) };
-                eye = a.lens(head, head.lerp(eye, rig.room));
-            }
+            let shot = rig.chase(k, &t, race.clock, dt);
+            tilt = shot.tilt;
             let sh = race.me[i].shake;
-            eye += Vec3::new((rig.t * 61.).sin(), (rig.t * 73.).cos(), (rig.t * 53.).sin()) * sh * 0.35;
-            (eye, target, 1.08 + 0.12 * fast + 0.08 * rig.air + 0.2 * rush + 0.05 * rig.lean.abs())
+            let jolt = Vec3::new((rig.t * 61.).sin(), (rig.t * 73.).cos(), (rig.t * 53.).sin()) * sh * 0.35;
+            (shot.eye + jolt, shot.target, shot.fov)
         };
         race.me[i].shake = damp(race.me[i].shake, 0., 6., dt);
         rig.fov = if rig.snap { fov } else { damp(rig.fov, fov, 5., dt) };
@@ -494,7 +535,17 @@ pub fn apply_look(
             bevy::camera::Hdr,
         ));
         cam.remove::<(Fxaa, Smaa, Bloom)>();
-        let bloom = Bloom { intensity: m.bloom, max_mip_dimension: if set.quality >= 2 { 512 } else { 256 }, ..Bloom::NATURAL };
+        // Only what shines spills over. Blending in a blurred copy of everything would veil the whole picture
+        let bloom = Bloom {
+            intensity: m.bloom * 0.6,
+            low_frequency_boost: 0.35,
+            prefilter: BloomPrefilter { threshold: 1.1, threshold_softness: 0.4 },
+            composite_mode: BloomCompositeMode::Additive,
+            max_mip_dimension: if set.quality >= 2 { 512 } else { 256 },
+            ..Bloom::NATURAL
+        };
+        // Win back what smoothing the edges and drawing a smaller picture take away
+        cam.insert(ContrastAdaptiveSharpening { enabled: true, sharpening_strength: 0.4, denoise: false });
         shadow = match set.quality {
             0 => {
                 cam.insert(Fxaa::default());
@@ -569,5 +620,60 @@ mod tests {
         let mut g = Governor::default();
         run(&mut g, 30., 40., |_| 0.008);
         assert_eq!(g.step, 0);
+    }
+    /// How the view moves over a lap of each track: height of the kart in the picture, pitch, and the eye's own height.
+    #[derive(Default, Clone, Copy, Debug)]
+    struct Wobble { nod: f32, bob: f32, kick: f32, high: f32, low: f32 }
+    fn film(i: usize, racer: usize) -> Wobble {
+        use crate::{ai, racers::RACERS};
+        let t = Track::new(i);
+        let mut k = Kart::new(racer, RACERS[racer].build, &t, racer % 8);
+        let mut brain = ai::Brain::new(racer as u32, 0.8);
+        let mut rig = CamRig::default();
+        let (mut pitch, mut seat, mut skip) = (vec![], vec![], 0);
+        let mut time = 0.;
+        while k.progress < t.len && time < 170. {
+            k.ev = default();
+            let see = ai::Sight { hazards: ai::hazards(&t, &k, time, &[]), tide: -99., ..default() };
+            k.input = ai::drive(&mut brain, &k, &t, &see, 1. / 60.);
+            k.clock = time;
+            k.step(&t, 1. / 120.);
+            k.input.drift_pressed = false;
+            k.step(&t, 1. / 120.);
+            k.touch_pads(&t);
+            time += 1. / 60.;
+            let c = rig.chase(&k, &t, time, 1. / 60.);
+            let look = (c.target - c.eye).normalize();
+            let to = k.pos + Vec3::Y * 0.6 - c.eye;
+            // Flights, falls and hits are meant to move the view
+            skip = if !k.grounded && k.air > 0.3 || k.respawn_t > 0. || k.spin_t > 0. { 45 } else { (skip - 1i32).max(0) };
+            let p = look.y.asin().to_degrees();
+            pitch.push((p, skip == 0));
+            seat.push((to.normalize().y.asin().to_degrees() - p, skip == 0));
+        }
+        // What is left after taking away the slow part, which is the hill itself
+        let shake = |v: &[(f32, bool)]| {
+            let r = 12;
+            let d: Vec<f32> = (r..v.len() - r).filter(|&i| v[i - r..=i + r].iter().all(|x| x.1)).map(|i| v[i].0 - v[i - r..=i + r].iter().map(|x| x.0).sum::<f32>() / (2 * r + 1) as f32).collect();
+            (d.iter().map(|x| x * x).sum::<f32>() / d.len().max(1) as f32).sqrt()
+        };
+        let kick = pitch.windows(3).filter(|w| w.iter().all(|x| x.1)).map(|w| (w[2].0 - 2. * w[1].0 + w[0].0).abs()).fold(0., f32::max);
+        let on = || seat.iter().filter(|s| s.1).map(|s| s.0);
+        Wobble { nod: shake(&pitch), bob: shake(&seat), kick, high: on().fold(-90., f32::max), low: on().fold(90., f32::min) }
+    }
+    #[test]
+    fn the_view_is_steady_over_hills() {
+        let all: Vec<Wobble> = std::thread::scope(|s| {
+            let runs: Vec<_> = (0..crate::tracks::TRACKS.len()).map(|i| s.spawn(move || film(i, 0))).collect();
+            runs.into_iter().map(|r| r.join().unwrap()).collect()
+        });
+        for (i, w) in all.iter().enumerate() {
+            let name = crate::tracks::def(i).name;
+            println!("{name:22} nod {:.3} bob {:.3} kick {:.2} kart {:.1}..{:.1}", w.nod, w.bob, w.kick, w.low, w.high);
+            // Following each sample of the road gave up to 0.78 and 6.8 here
+            assert!(w.nod < 0.25 && w.bob < 0.7, "{name}: the view shakes {w:?}");
+            assert!(w.kick < 0.6, "{name}: the view jolts {w:?}");
+            assert!(w.low > -20. && w.high < 10., "{name}: the kart leaves the middle of the picture {w:?}");
+        }
     }
 }

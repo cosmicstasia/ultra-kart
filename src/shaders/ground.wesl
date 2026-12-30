@@ -39,9 +39,22 @@ struct Layer { col: vec3<f32>, n: vec2<f32>, rough: f32 }
 fn pick(i: i32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> Layer {
     let k = 1.0 / g.tint2[i].a;
     let l = i32(g.tint[i].a + 0.5);
-    let c = textureSampleGrad(colours, colours_s, uv * k, l, dx * k, dy * k).rgb;
-    let b = textureSampleGrad(bumps, bumps_s, uv * k, l, dx * k, dy * k).rgb;
-    return Layer(c * 2.0, b.xy * 2.0 - 1.0, b.z);
+    // Keep a little more detail than the default choice of mip, as edges are smoothed afterwards
+    let gx = dx * k * 0.65;
+    let gy = dy * k * 0.65;
+    var c = textureSampleGrad(colours, colours_s, uv * k, l, gx, gy).rgb * 2.0;
+    let b = textureSampleGrad(bumps, bumps_s, uv * k, l, gx, gy).rgb;
+    var n = b.xy * 2.0 - 1.0;
+    // Up close the picture runs out of pixels, so finer grain takes over
+    let near = smoothstep(0.0026, 0.0009, max(length(dx), length(dy)) * k);
+    if near > 0.01 {
+        let q = uv.yx * 0.83;
+        let fine = textureSampleGrad(bumps, bumps_s, q, 1, dx.yx * 0.83, dy.yx * 0.83).xy * 2.0 - 1.0;
+        let grit = textureSampleGrad(colours, colours_s, q * 1.7, 1, dx.yx * 1.41, dy.yx * 1.41).g * 2.0;
+        n += fine * 0.35 * near;
+        c *= mix(1.0, grit, 0.30 * near);
+    }
+    return Layer(c, n, b.z);
 }
 
 fn caustic(p0: vec2<f32>, t: f32) -> f32 {

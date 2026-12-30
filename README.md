@@ -291,6 +291,7 @@ tracing, and a restart after choosing it.
 | `src/racers.rs` | Characters, kart parts, colors and stats |
 | `src/kart.rs` | Driving physics and handling constants |
 | `src/items.rs` | Items and the odds of getting them |
+| `src/blast.rs` | Shock waves, blasts and the target under a Comet's victim |
 | `src/ai.rs` | Computer drivers |
 | `src/trial.rs` | Time trials, and recording and replaying ghosts |
 | `src/battle.rs`, `src/arena.rs` | Battle mode, and the places for it |

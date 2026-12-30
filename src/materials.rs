@@ -261,12 +261,14 @@ pub fn plugin(app: &mut App) {
     embedded_asset!(app, "shaders/sway.wesl");
     embedded_asset!(app, "shaders/model.wesl");
     embedded_asset!(app, "shaders/ice.wesl");
+    embedded_asset!(app, "shaders/blast.wesl");
     app.add_plugins((
         MaterialPlugin::<SkyMaterial>::default(),
         MaterialPlugin::<ModelMaterial>::default(),
         MaterialPlugin::<GroundMaterial>::default(),
         MaterialPlugin::<SeaMaterial>::default(),
         MaterialPlugin::<IceMaterial>::default(),
+        MaterialPlugin::<crate::blast::Glow>::default(),
     ));
 }
 
@@ -311,7 +313,7 @@ fn tiling() -> ImageSampler {
         mag_filter: ImageFilterMode::Linear,
         min_filter: ImageFilterMode::Linear,
         mipmap_filter: ImageFilterMode::Linear,
-        anisotropy_clamp: 8,
+        anisotropy_clamp: 16,
         ..default()
     })
 }

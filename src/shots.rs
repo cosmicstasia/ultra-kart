@@ -1,8 +1,8 @@
 //! Development harness: plays the game with no window and saves screenshots.
 //!
 //! `ultra-kart --shots OUT_DIR --at 0.5,6,12 [--menu] [--track N] [--racer N] [--build 0,0,0,0,0,0,0,0,0,0,0,0]
-//! [--quality N] [--class N] [--res N] [--laps N] [--labels N] [--give ITEM] [--rival-give ITEM] [--keys TIME:KEY,...] [--moments NAME,...]
-//! [--inputs TIME:PLAYER:BUTTON,...] [--players N] [--side] [--assist] [--short] [--live] [--watch] [--hz 20..60] [--clean] [--zoom N] [--trial MEDAL]
+//! [--quality N] [--class N] [--res N] [--laps N] [--labels N] [--give ITEM] [--rival-give ITEM] [--keys TIME:KEY,...] [--moments NAME,...] [--burst N]
+//! [--inputs TIME:PLAYER:BUTTON,...] [--players N] [--side] [--assist] [--short] [--live] [--watch] [--hz 20..60] [--clean] [--zoom N] [--size WxH] [--trial MEDAL]
 //! [--mirror] [--arena N] [--minutes 0..2] [--eyes X,Y,Z,X,Y,Z;...]`
 use crate::{kart::TIERS, race::*, racers::*, track::TRACKS};
 use bevy::{
@@ -29,6 +29,9 @@ pub struct Plan {
     rival_give: Option<usize>,
     /// Also capture the first frame of each named moment.
     moments: Vec<String>,
+    /// How many more pictures to take after each moment, twenty a second, and those still to come.
+    burst: u32,
+    reel: Option<(String, u32)>,
     hz: u32,
     frame: u32,
     warm: u32,
@@ -59,12 +62,18 @@ pub struct Plan {
     pub eyes: Vec<[f32; 6]>,
     /// Draw this many times larger, to find what each pixel costs.
     zoom: u32,
+    /// Shape of the picture in pixels.
+    size: UVec2,
 }
 
 impl Plan {
     /// Whether saved ghosts are wanted. Set XDG_DATA_HOME to use some other than your own.
     pub fn ghosts(&self) -> bool {
         self.trial.is_some()
+    }
+    /// Width and height of the pictures.
+    pub fn pixels(&self) -> UVec2 {
+        self.size * self.zoom
     }
     /// What to build first.
     pub fn place(&self) -> usize {
@@ -106,6 +115,8 @@ impl Plan {
             rival_give: get("--rival-give").and_then(|v| v.parse().ok()),
             give: get("--give").and_then(|v| v.parse().ok()),
             moments: get("--moments").map(|m| m.split(',').map(String::from).collect()).unwrap_or_default(),
+            burst: num("--burst", 0) as u32,
+            reel: None,
             hz: num("--hz", 60).clamp(20, 60) as u32,
             frame: 0,
             warm: 90,
@@ -123,6 +134,7 @@ impl Plan {
             arena: get("--arena").and_then(|v| v.parse().ok()),
             eyes: get("--eyes").map(|v| v.split(';').filter_map(|e| e.split(',').filter_map(|v| v.parse().ok()).collect::<Vec<f32>>().try_into().ok()).collect()).unwrap_or_default(),
             zoom: num("--zoom", 1).clamp(1, 6) as u32,
+            size: get("--size").and_then(|v| v.split_once('x').and_then(|(w, h)| Some(UVec2::new(w.parse().ok()?, h.parse().ok()?)))).unwrap_or(UVec2::new(1280, 800)),
             keys: get("--keys")
                 .map(|k| {
                     k.split(',')
@@ -196,7 +208,7 @@ pub fn headless(app: &mut App, plan: &Plan) {
     .add_plugins(ScheduleRunnerPlugin::run_loop(Duration::ZERO))
     .add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin)
     .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1. / plan.hz as f64)));
-    let mut img = Image::new_target_texture(1280 * plan.zoom, 800 * plan.zoom, TextureFormat::Rgba8UnormSrgb, None);
+    let mut img = Image::new_target_texture(plan.pixels().x, plan.pixels().y, TextureFormat::Rgba8UnormSrgb, None);
     img.texture_descriptor.usage |= TextureUsages::COPY_SRC;
     let h = app.world_mut().resource_mut::<Assets<Image>>().add(img);
     app.insert_resource(Plan { target: Some(h), ..plan.clone() });
@@ -217,7 +229,7 @@ pub fn drive(
     mut karts: Query<(&mut crate::kart::Kart, Has<Player>)>,
     mut roots: Query<&mut Visibility, With<crate::ui::ScreenRoot>>,
     (mut cup, mut trial, mut battle): (ResMut<Cup>, ResMut<crate::trial::Trial>, ResMut<crate::battle::Battle>),
-    track: Option<Res<crate::track::Track>>,
+    (track, horns, comets): (Option<Res<crate::track::Track>>, Query<&crate::items::Wave>, Query<&crate::items::Hunter>),
 ) {
     race.autopilot = !p.live || p.watch;
     if p.short && set.laps != 1 {
@@ -311,6 +323,10 @@ pub fn drive(
             "glide" => k.glide && k.air > 1.5,
             "hover" => k.hover > 0.99,
             "surge" => k.ev.surge,
+            "horn" => !horns.is_empty(),
+            "comet" => !comets.is_empty(),
+            // A Comet has just picked them
+            "marked" => k.lock_on.is_some(),
             "lock" => k.lock_on.is_some_and(|left| left < 0.72),
             "wade" => k.wade > 0.18 && k.grounded,
             "float" => k.wade > 0.9,
@@ -325,6 +341,19 @@ pub fn drive(
             let m = p.moments.remove(i);
             info!("shot moment {m} at {t:.1}");
             let path = format!("{}/{m}.png", p.dir);
+            c.spawn(Screenshot::image(p.target.clone().unwrap())).observe(save_to_disk(path));
+            p.reel = Some((m, 0));
+        }
+    }
+    let last = p.burst * 3;
+    if let Some((m, n)) = p.reel.take_if(|r| r.1 >= last) {
+        info!("shot reel {m} done after {n}");
+    }
+    let dir = p.dir.clone();
+    if let Some((m, n)) = &mut p.reel {
+        *n += 1;
+        if *n % 3 == 0 {
+            let path = format!("{dir}/{m}-{:03}.png", *n / 3);
             c.spawn(Screenshot::image(p.target.clone().unwrap())).observe(save_to_disk(path));
         }
     }

@@ -59,6 +59,24 @@ impl Particles {
             self.smoke(p, d, [0.16, 0.15, 0.16], 0.6, 0.6, 0.9);
         }
     }
+    /// Dust driven out along the ground on every side.
+    pub fn kick_up(&mut self, p: Vec3, n: usize, speed: f32) {
+        for i in 0..n {
+            let (s, c) = ((i as f32 + self.rng.f()) / n as f32 * std::f32::consts::TAU).sin_cos();
+            let out = Vec3::new(c, 0., s);
+            let v = out * speed * self.rng.range(0.7, 1.1) + Vec3::Y * 1.2;
+            self.smoke(p + out * 1.2 + Vec3::Y * 0.2, v, [0.8, 0.77, 0.72], 0.32, 0.42, 0.7);
+        }
+    }
+    /// A Comet's feathers, tumbling down.
+    pub fn plumes(&mut self, p: Vec3, n: usize) {
+        for i in 0..n {
+            let vel = (self.rng.dir() + Vec3::Y * 0.7) * self.rng.range(5., 13.);
+            let life = self.rng.range(0.7, 1.4);
+            let col = if i % 3 == 0 { [1.4, 0.75, 0.1, 1.] } else { [0.45, 0.14, 0.85, 1.] };
+            self.add(P { pos: p, vel, size: 0.13, grow: -0.3, col, life, max: life, drag: 2.6, grav: 5., add: false, streak: 0.035 });
+        }
+    }
     /// A hoop bursting outwards, seen by someone flying through it along `dir`.
     pub fn halo(&mut self, p: Vec3, dir: Vec3, c: [f32; 3]) {
         let r = dir.with_y(0.).normalize_or(Vec3::Z).cross(Vec3::Y);

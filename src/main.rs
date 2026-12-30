@@ -3,6 +3,7 @@ mod ai;
 mod arena;
 mod audio;
 mod battle;
+mod blast;
 mod course;
 mod ctx;
 mod fx;
@@ -93,7 +94,7 @@ fn main() {
         .add_systems(
             Startup,
             (
-                (view::setup, materials::setup, items::setup_art, fx::setup, visual::setup, ui::setup, audio::setup),
+                (view::setup, materials::setup, items::setup_art, blast::setup, fx::setup, visual::setup, ui::setup, audio::setup),
                 |mut n: ResMut<NextState<Screen>>| n.set(Screen::Menu),
             )
                 .chain(),
@@ -114,7 +115,7 @@ fn main() {
                 (ui::podium_update, race::confetti).run_if(in_state(Screen::Podium)),
                 ui::launch,
                 (race::load_track, race::spawn_karts, battle::tie).chain(),
-                (race::simulate.run_if(not(battle::on)), battle::simulate.run_if(battle::on), trial::run, items::fire, items::powers, items::shots, battle::score.run_if(battle::on), items::tally, items::boxes, items::coins, (fx::emit, fx::machines).chain(), race::feedback)
+                (race::simulate.run_if(not(battle::on)), battle::simulate.run_if(battle::on), trial::run, items::fire, (items::powers, items::wings, blast::animate).chain(), items::shots, battle::score.run_if(battle::on), items::tally, items::boxes, items::coins, (fx::emit, fx::machines).chain(), race::feedback)
                     .chain()
                     .run_if(in_state(Screen::Race).or_else(in_state(Screen::Results)).and_then(not_paused)),
                 race::finish.run_if(in_state(Screen::Race)),
@@ -161,7 +162,7 @@ mod tests {
         let done = all![
             shots::drive, pad::connections, pad::read, ui::menu, ui::menu_show, ui::scroll, ui::locks, unlocks::award, ui::pause, ui::results_update, ui::results, ui::hud,
             ui::hud_update, ui::tour, ui::launch, ui::podium, ui::podium_update, race::podium, race::confetti, ui::scale, ui::hints, ui::overlay, ui::enter_menu, race::begin, race::load_track, race::spawn_karts,
-            visual::digits, race::simulate, battle::simulate, battle::score, battle::tie, battle::float, trial::run, trial::dropped, race::feedback, race::finish, items::fire, items::powers, items::shots, items::tally, items::boxes, items::coins, fx::emit, fx::machines, fx::weather, fx::draw,
+            visual::digits, race::simulate, battle::simulate, battle::score, battle::tie, battle::float, trial::run, trial::dropped, race::feedback, race::finish, items::fire, items::powers, items::wings, blast::animate, items::shots, items::tally, items::boxes, items::coins, fx::emit, fx::machines, fx::weather, fx::draw,
             visual::animate, view::camera, view::apply_look, view::indoors, view::resolution, world::animate, world::detail, audio::music,
             audio::loops, audio::airs, audio::play, fullscreen,
         ];

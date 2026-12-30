@@ -96,6 +96,7 @@ fn world(track: usize) -> World {
     w.init_resource::<Assets<Mesh>>();
     w.init_resource::<Assets<StandardMaterial>>();
     w.init_resource::<Assets<ModelMaterial>>();
+    w.init_resource::<Assets<crate::blast::Glow>>();
     w.init_resource::<Particles>();
     w.init_resource::<SfxQueue>();
     w.init_resource::<Time>();
@@ -107,6 +108,7 @@ fn world(track: usize) -> World {
     w.init_resource::<crate::battle::Battle>();
     w.run_system_once(crate::materials::setup).unwrap();
     w.run_system_once(items::setup_art).unwrap();
+    w.run_system_once(crate::blast::setup).unwrap();
     w.insert_resource(Track::new(track));
     w.run_system_once(|mut c: Commands, art: Res<items::ItemArt>, kit: Res<Kit>, t: Res<Track>| {
         items::spawn_boxes(&mut c, &art, &kit, &t);
@@ -163,7 +165,7 @@ pub fn heat(h: &Heat) -> String {
 
     let mut run = Schedule::default();
     run.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
-    run.add_systems((simulate, hands, items::fire, used, items::powers, items::shots, blows, items::tally, items::boxes, items::coins).chain());
+    run.add_systems((simulate, hands, items::fire, used, items::powers, crate::blast::animate, items::shots, blows, items::tally, items::boxes, items::coins).chain());
     let mut karts = w.query::<&Kart>();
     let len = w.resource::<Track>().len;
     let goal = len * 3.;
@@ -339,7 +341,7 @@ fn bout(arena: usize, difficulty: usize, minutes: f32, mixed: bool, seed: u32) -
     w.resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f32(DT));
     let mut run = Schedule::default();
     run.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
-    run.add_systems((battle::simulate, hands, items::fire, used, items::powers, items::shots, battle::score, blows, items::tally, items::boxes).chain());
+    run.add_systems((battle::simulate, hands, items::fire, used, items::powers, crate::blast::animate, items::shots, battle::score, blows, items::tally, items::boxes).chain());
     let mut karts = w.query::<&Kart>();
     let mut leader = FIELD;
     while !w.resource::<Battle>().over {
@@ -511,6 +513,7 @@ fn solo(track: &Track, class: usize, racer: usize, build: Build, level: f32, see
     w.init_resource::<Assets<Mesh>>();
     w.init_resource::<Assets<StandardMaterial>>();
     w.init_resource::<Assets<ModelMaterial>>();
+    w.init_resource::<Assets<crate::blast::Glow>>();
     w.init_resource::<Particles>();
     w.init_resource::<SfxQueue>();
     w.init_resource::<Time>();
@@ -519,6 +522,7 @@ fn solo(track: &Track, class: usize, racer: usize, build: Build, level: f32, see
     use bevy::ecs::system::RunSystemOnce;
     w.run_system_once(crate::materials::setup).unwrap();
     w.run_system_once(items::setup_art).unwrap();
+    w.run_system_once(crate::blast::setup).unwrap();
     w.insert_resource(track.clone());
     w.run_system_once(|mut c: Commands, art: Res<items::ItemArt>, kit: Res<Kit>, t: Res<Track>| items::spawn_coins(&mut c, &art, &kit, &t)).unwrap();
     let mut k = Kart::new(racer, build, track, 0);

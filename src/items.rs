@@ -1,5 +1,5 @@
 //! Pick-ups, projectiles and traps.
-use crate::{audio::*, battle::{self, Battle}, fx::*, kart::*, materials::*, models::Pack, race::*, track::*, util::*, world::WorldPart};
+use crate::{audio::*, battle::{self, Battle}, blast::*, fx::*, kart::*, materials::*, models::Pack, race::*, track::*, util::*, world::WorldPart};
 use bevy::{light::NotShadowCaster, platform::collections::HashMap, prelude::*};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -337,6 +337,7 @@ pub fn fire(
     mut fx: ResMut<Particles>,
     mut sfx: ResMut<SfxQueue>,
     (comets, battle): (Query<&Hunter>, Res<Battle>),
+    mut blasts: Blasts,
     mut karts: Query<(&mut Kart, Has<Player>)>,
 ) {
     let dt = time.delta_secs();
@@ -433,10 +434,15 @@ pub fn fire(
             Comet => {
                 airborne = true;
                 c.spawn((
-                    RacePart, Hunter { owner: slot, progress: k.progress, lock: None },
-                    art.get("comet"), MeshMaterial3d(kit.solid.clone()),
-                    Transform::from_translation(k.pos + Vec3::Y * 1.8),
+                    RacePart, Hunter { owner: slot, progress: k.progress, lock: None, from: k.pos + Vec3::Y * 1.8, age: 0., open: 0. },
+                    art.get("comet.body"), MeshMaterial3d(kit.solid.clone()),
+                    Transform::from_translation(k.pos + Vec3::Y * 1.8).with_scale(Vec3::splat(0.05)),
+                    children![
+                        (Wing(-1.), art.get("comet.left"), MeshMaterial3d(kit.solid.clone()), Transform::from_translation(SHOULDER * Vec3::new(-1., 1., 1.))),
+                        (Wing(1.), art.get("comet.right"), MeshMaterial3d(kit.solid.clone()), Transform::from_translation(SHOULDER)),
+                    ],
                 ));
+                blasts.add(Blast { shape: Shape::Ring, hold: Hold::On(slot), size: (0.6, 4.5), grow: 0.35, life: 0.4, age: 0., col: VIOLET, hot: GOLD });
                 sfx.play(Sfx::Shoot, vol);
                 fx.burst(k.pos + Vec3::Y * 1.7, 18, ION, 6., 0.2, 0.32);
             }
@@ -444,7 +450,14 @@ pub fn fire(
                 c.spawn((RacePart, Wave { owner: slot, age: 0., hit: [false; FIELD] },
                     art.get("bass"), MeshMaterial3d(kit.solid.clone()), Transform::from_translation(k.pos)));
                 sfx.play(Sfx::Bass, vol);
-                fx.burst(k.pos + Vec3::Y * 1.4, 16, ION, 6., 0.13, 0.24);
+                // Three beats of the horn. The first is the one that counts, and reaches as far as it looks
+                for i in 0..3 {
+                    let beat = Blast { shape: Shape::Wall, hold: Hold::On(slot), size: (3., 10.), grow: 0.26, life: 0.46, age: -BEAT * i as f32, col: if i % 2 == 0 { ION } else { GOLD }, hot: [5., 5., 4.4] };
+                    blasts.add(beat);
+                    blasts.add(Blast { shape: Shape::Ring, size: (2., 10.4), ..beat });
+                }
+                blasts.add(Blast { shape: Shape::Dome, hold: Hold::On(slot), size: (1.5, 9.4), grow: 0.26, life: 0.4, age: 0., col: ION, hot: [3., 5., 5.] });
+                fx.kick_up(k.pos, 26, 15.);
             }
             Turbo | TripleTurbo => {
                 k.boost(1.3);
@@ -1036,6 +1049,8 @@ pub fn shots(
 
 const ION: [f32; 3] = [0.12, 3.8, 3.2];
 const LOCK: f32 = 1.18;
+/// How far off a Comet's blast is felt.
+const REACH: f32 = 5.5;
 
 #[derive(Component)]
 pub struct Hunter {
@@ -1043,7 +1058,22 @@ pub struct Hunter {
     // Unwrapped distance, so a racer a lap down can still attack the leader.
     progress: f32,
     lock: Option<(usize, f32)>,
+    /// Where it was let go, and how long ago.
+    from: Vec3,
+    age: f32,
+    /// How far its wings are spread: 0 folded back, 1 wide, more than that thrown up.
+    open: f32,
 }
+/// One of a Comet's wings: -1 left, 1 right.
+#[derive(Component)]
+pub struct Wing(f32);
+/// Where the right wing joins on.
+const SHOULDER: Vec3 = Vec3::new(0.40, 0.05, -0.05);
+/// Time between beats of a Bass Blast, and how long its horn stays out.
+const BEAT: f32 = 0.15;
+const HONK: f32 = 0.85;
+const GOLD: [f32; 3] = [5., 2.3, 0.3];
+const VIOLET: [f32; 3] = [2.4, 0.5, 4.6];
 
 #[derive(Component)]
 pub struct Wave {
@@ -1073,11 +1103,12 @@ pub fn powers(
     mut sfx: ResMut<SfxQueue>,
     mut waves: Query<(Entity, &mut Wave, &mut Transform), Without<Hunter>>,
     mut hunters: Query<(Entity, &mut Hunter, &mut Transform)>,
+    mut blasts: Blasts,
     loose: Query<(Entity, &Transform), (Or<(With<Shot>, With<Trap>)>, Without<Wave>, Without<Hunter>)>,
-    mut karts: Query<(&mut Kart, Has<Player>)>,
+    mut karts: Query<(&mut Kart, Option<&Player>)>,
 ) {
     let dt = time.delta_secs().min(0.05);
-    let ears = Ears::new(karts.iter().filter(|k| k.1).map(|k| k.0.pos));
+    let ears = Ears::new(karts.iter().filter(|k| k.1.is_some()).map(|k| k.0.pos));
     let mut fields = vec![];
     for (mut k, _) in &mut karts {
         k.lock_on = None;
@@ -1090,23 +1121,23 @@ pub fn powers(
         };
         let center = driver.pos + Vec3::Y;
         let face = heading(driver.yaw);
-        tr.translation = center + Vec3::Y * 1.45 + face.cross(Vec3::Y) * 1.3;
-        tr.rotation = Quat::from_rotation_y(driver.yaw + 1.95 + wave.age) * Quat::from_rotation_x(0.22 + wave.age);
-        tr.scale = Vec3::splat(0.92 * smooth(0.44, 0.28, wave.age).max(0.01));
-        if wave.age >= 0.44 {
+        // Springs out over the driver, blares round in a circle with a squash for each beat, and drops back in
+        let a = wave.age;
+        let out = smooth(0., 0.07, a) * (1. + 0.35 * (-a * 9.).exp() * (a * 38.).sin());
+        let away = smooth(HONK - 0.16, HONK, a);
+        let since = if a < BEAT * 3. { a % BEAT } else { a - BEAT * 2. };
+        let blare = (-since * 13.).exp();
+        tr.translation = center + Vec3::Y * (1.75 + 0.25 * blare - 1.1 * away) - face * 0.1;
+        tr.rotation = Quat::from_rotation_y(driver.yaw + 0.5 + 7.6 * (1. - (1. - (a / 0.7).min(1.)).powi(2)))
+            * Quat::from_rotation_x(0.28 + 0.22 * blare)
+            * Quat::from_rotation_z(0.10 * (a * 70.).sin() * blare);
+        tr.scale = Vec3::new(1. + 0.42 * blare, 1. + 0.42 * blare, 1. - 0.30 * blare) * (1.15 * out * (1. - away)).max(0.01);
+        if a >= HONK {
             c.entity(e).despawn();
             continue;
         }
         if wave.age > 0.32 { continue; }
         fields.push((center, wave.age, wave.owner));
-        // The outer rim travels with the driver, like the damage volume.
-        let radius = Wave::radius(wave.age);
-        for j in 0..64 {
-            let a = j as f32 * std::f32::consts::TAU / 64.;
-            let h = 0.28 * (a * 8. + wave.age * 34.).sin();
-            let p = center + Vec3::new(radius * a.cos(), h, radius * a.sin());
-            fx.trail(p, if j % 4 == 0 { [4., 1.5, 0.12] } else { ION }, 0.15, 0.065);
-        }
         for (obj, at) in &loose {
             if Wave::contains(wave.age, center, at.translation) {
                 fx.burst(at.translation, 12, ION, 8., 0.16, 0.42);
@@ -1138,28 +1169,37 @@ pub fn powers(
         let gap = if t.arena.is_some() { goal.pos.xz().distance(old.xz()) } else { goal.progress - hunter.progress };
         if hunter.lock.is_none() && gap <= 8. {
             hunter.lock = Some((goal.slot, LOCK));
-            sfx.play(Sfx::Dive, if player { 0.8 } else { ears.volume(goal.pos) * 0.65 });
+            // The dashes are where the blast will reach
+            blasts.add(Blast { shape: Shape::Target, hold: Hold::On(goal.slot), size: (REACH * 1.5, REACH / 0.955), grow: LOCK, life: LOCK, age: 0., col: [4.6, 0.35, 0.5], hot: [6., 4., 1.] });
+            sfx.play(Sfx::Dive, if player.is_some() { 0.8 } else { ears.volume(goal.pos) * 0.65 });
         }
         let mut impact = false;
+        hunter.age += dt;
+        // Leaves along with the kart that let it go, not from where that was
+        if hunter.age < 0.3 && let Some((k, _)) = karts.iter().find(|k| k.0.slot == hunter.owner) {
+            hunter.from = k.pos + Vec3::Y * 1.8 + heading(k.travel) * 9. * hunter.age;
+        }
+        // Grows as it leaves, and its wings snap open
+        tr.scale = Vec3::splat(1.15 * smooth(0., 0.22, hunter.age).max(0.05));
+        hunter.open = smooth(0.18, 0.34, hunter.age);
         if let Some((slot, left)) = hunter.lock {
             let left = left - dt;
             hunter.lock = Some((slot, left));
             let u = 1. - left / LOCK;
-            let dive = smooth(0.68, 1., u);
-            let angle = u * std::f32::consts::TAU;
+            // Once round overhead, then it rears up with its wings thrown high, folds them and drops like a stone
+            let rear = smooth(0.52, 0.70, u) * (1. - smooth(0.72, 0.84, u));
+            let dive = ((u - 0.74) / 0.26).clamp(0., 1.).powi(2);
+            let angle = smooth(0., 0.74, u) * std::f32::consts::TAU;
+            hunter.open = 1. + 0.9 * rear - 1.9 * smooth(0.73, 0.80, u);
             let f = t.frame(goal.s);
-            let orbit = f.right * angle.sin() * 2.7 + f.tan * (2. - 2.8 * angle.cos()) + Vec3::Y * 4.25;
+            let orbit = f.right * angle.sin() * 3.1 + f.tan * (4. - 2.6 * angle.cos() + 0.8 * rear) + Vec3::Y * (3.1 + 1.1 * rear);
             let target = goal.pos + Vec3::Y * 0.65;
             tr.translation = old.lerp(target + orbit * (1. - dive), smooth(0., 0.24, u));
-            let aim = target - tr.translation + f.tan * 0.6;
+            // Watches its victim all the way round, and nose up as it rears
+            let aim = target - tr.translation + f.tan * 0.6 + Vec3::Y * 6. * rear;
             tr.look_to(aim, Vec3::Y);
-            tr.rotate_local_z(0.45 * angle.cos());
-            // A contracting, segmented targeting ring around the victim.
-            for i in 0..24 {
-                let a = angle + i as f32 * std::f32::consts::TAU / 24.;
-                let p = goal.pos + Vec3::Y * 0.28 + Vec3::new(a.cos(), 0., a.sin()) * (3.6 - 2.3 * u);
-                fx.trail(p, if left < 0.45 { [5., 0.36, 0.1] } else { [3., 0.6, 4.] }, 0.14, 0.055);
-            }
+            tr.rotate_local_z(0.55 * angle.cos() * (1. - rear) + std::f32::consts::TAU * dive);
+            tr.scale = Vec3::splat(1.15 + 0.25 * rear) * Vec3::new(1. - 0.2 * dive, 1. - 0.2 * dive, 1. + 0.5 * dive);
             impact = left <= 0.;
         } else if t.arena.is_some() {
             // Over the walls and down
@@ -1171,28 +1211,55 @@ pub fn powers(
             hunter.progress += (speed * goal.rush * dt).min(gap);
             let s = goal.s - (goal.progress - hunter.progress);
             let f = t.frame(s);
-            tr.translation = t.point(s, f.line) + Vec3::Y * (t.cruise(s) + 3.2);
-            tr.look_to(f.tan, Vec3::Y);
-            tr.rotate_local_z(-f.curv * 11.);
+            // Climbs out of the kart in a corkscrew, then weaves along the road, leaning into the bends
+            let weave = (hunter.age * 4.2).sin();
+            let path = t.point(s, f.line) + f.right * weave * 0.7 + Vec3::Y * (t.cruise(s) + 3.2 + 0.25 * (hunter.age * 6.1).sin());
+            let up = hunter.from + Vec3::Y * 2.6 * smooth(0., 0.3, hunter.age);
+            tr.translation = up.lerp(path, smooth(0.14, 0.5, hunter.age).powi(2));
+            tr.look_to(f.tan + Vec3::Y * 0.9 * smooth(0.45, 0.1, hunter.age), Vec3::Y);
+            tr.rotate_local_z((-f.curv * 11. - 0.35 * (hunter.age * 4.2).cos()).clamp(-1.1, 1.1) + std::f32::consts::TAU * smooth(0.05, 0.55, hunter.age));
         }
         let p = tr.translation;
-        for side in [-1., 1.] {
-            fx.trail(p + tr.rotation * Vec3::X * side * 0.96, ION, 0.17, 0.24);
+        // Unbroken ribbons off the wing tips and a plume behind, however fast it goes
+        let steps = ((p - old).length() / 0.22).ceil().clamp(1., 18.) as i32;
+        for i in 0..steps {
+            let q = old.lerp(p, (i + 1) as f32 / steps as f32);
+            for side in [-1., 1.] {
+                fx.trail(q + tr.rotation * Vec3::new(side * (0.5 + 0.95 * hunter.open.min(1.)), 0.25, 0.3), ION.map(|v| v * 0.4), 0.12, 0.24);
+            }
+            // Gold where it burns, violet as it cools
+            fx.trail(q + tr.rotation * Vec3::Z * 0.75, GOLD.map(|v| v * 0.3), 0.30, 0.09);
+            fx.trail(q + tr.rotation * Vec3::Z * 0.75, VIOLET.map(|v| v * 0.3), 0.36, 0.24);
         }
-        fx.trail(p, [2.6, 0.5, 4.], 0.36, 0.3);
         if let Some(&(_, _, owner)) = fields.iter().find(|&&(center, age, _)| Wave::contains(age, center, p)) {
             if let Some((mut k, _)) = karts.iter_mut().find(|k| k.0.slot == owner) {
                 k.ev.block = true;
             }
             fx.burst(p, 44, ION, 11., 0.26, 0.55);
+            blasts.add(Blast { shape: Shape::Dome, hold: Hold::At(p), size: (0.4, 2.6), grow: 0.2, life: 0.35, age: 0., col: ION, hot: GOLD });
+            fx.plumes(p, 16);
             sfx.play(Sfx::Clink, ears.volume(p));
             c.entity(e).despawn();
         } else if impact {
             fx.explode(p);
             fx.burst(p, 48, [3.6, 0.5, 4.], 16., 0.2, 0.4);
+            fx.plumes(p, 22);
+            let ground = goal.pos;
+            fx.kick_up(ground, 22, 12.);
+            let boom = Blast { shape: Shape::Dome, hold: Hold::At(ground), size: (0.8, REACH), grow: 0.24, life: 0.46, age: 0., col: VIOLET, hot: [6., 4.4, 2.] };
+            blasts.add(boom);
+            blasts.add(Blast { size: (0.4, REACH * 0.62), life: 0.3, col: GOLD, ..boom });
+            blasts.add(Blast { shape: Shape::Ring, size: (0.8, REACH * 1.7), grow: 0.42, life: 0.55, col: GOLD, ..boom });
+            blasts.add(Blast { shape: Shape::Ring, size: (0.8, REACH * 1.25), grow: 0.42, life: 0.55, age: -0.09, col: VIOLET, ..boom });
+            for (k, me) in &karts {
+                if let Some(me) = me {
+                    let near = 0.7 * smooth(26., 4., k.pos.distance(p));
+                    race.me[me.0].shake = race.me[me.0].shake.max(near);
+                }
+            }
             sfx.play(Sfx::Boom, ears.volume(p));
             for (mut k, _) in &mut karts {
-                if k.finish.is_none() && k.pos.distance_squared(p) < 5.5 * 5.5 && k.hit() {
+                if k.finish.is_none() && k.pos.distance_squared(p) < REACH * REACH && k.hit() {
                     race.blows.push((hunter.owner, k.slot, Comet));
                     if !k.glide {
                         k.vy = 7.;
@@ -1207,6 +1274,19 @@ pub fn powers(
                 k.lock_on = Some(left);
             }
         }
+    }
+}
+
+/// Beat a Comet's wings, throw them up and fold them.
+pub fn wings(hunters: Query<&Hunter>, mut q: Query<(&Wing, &ChildOf, &mut Transform)>) {
+    for (Wing(side), of, mut tr) in &mut q {
+        let Ok(h) = hunters.get(of.parent()) else { continue };
+        let folded = 1. - h.open.clamp(0., 1.);
+        let thrown = (h.open - 1.).max(0.);
+        // Slow strokes: up briskly, and down with a snap
+        let beat = (h.age * 15. + 0.6 * (h.age * 15.).sin()).sin() * 0.42 * (1. - folded) * (1. - thrown);
+        tr.rotation = Quat::from_rotation_y(-side * 1.15 * folded) * Quat::from_rotation_z(side * (beat + 0.75 * thrown - 0.25 * folded));
+        tr.scale = Vec3::splat(1.2 - 0.35 * folded);
     }
 }
 
@@ -1229,7 +1309,9 @@ mod tests {
         w.init_resource::<Battle>();
         w.resource_mut::<Race>().clock = 5.;
         w.run_system_once(crate::materials::setup).unwrap();
+        w.init_resource::<Assets<Glow>>();
         w.run_system_once(setup_art).unwrap();
+        w.run_system_once(crate::blast::setup).unwrap();
         let t = Track::new(0);
         let kart = |slot| Kart::new(slot, crate::racers::RACERS[slot].build, &t, slot);
         let mut first = kart(0);

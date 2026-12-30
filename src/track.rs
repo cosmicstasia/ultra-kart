@@ -426,6 +426,12 @@ impl Track {
             bridge: self.bridge[i],
         }
     }
+    /// Slope of the hill around `s`, over a stretch long enough to change smoothly along the road.
+    /// The faster the going, the further ahead it looks, so that a view easing towards it is not late.
+    pub fn slope(&self, s: f32, speed: f32) -> f32 {
+        let (a, b) = (s - 7. + 0.27 * speed, s + 7. + 0.27 * speed);
+        (self.frame(b).pos.y - self.frame(a).pos.y) / (b - a)
+    }
     /// Index of the sample at or before `s`.
     pub fn at(&self, s: f32) -> usize {
         (s.rem_euclid(self.len) / self.ds) as usize % self.n

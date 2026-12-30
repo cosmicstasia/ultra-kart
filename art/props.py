@@ -1153,12 +1153,19 @@ def items():
          ell((0, 0, 0.56), (0.29, 0.29, 0.22), mint, None, 20),
          plate([(-0.34, 0.3), (-0.46, 0.74), (-0.18, 0.57), (0, 0.9), (0.18, 0.57), (0.46, 0.74), (0.34, 0.3)], 0.12, brass, None, (0, 0, -0.12), 0.032),
          ell((0, 0.55, -0.25), (0.09, 0.115, 0.07), mint, None, 14)]
+    body, wings = list(p), {}
     for side in (-1, 1):
+        wing = []
         for j, mat in enumerate([brass, iris, ink]):
             poly = [(side*x, y) for x, y in [(0.35, 0.24), (0.82, 0.35), (1.46-j*0.16, 0.77-j*0.09), (1.12-j*0.13, 0.18), (0.42, -0.04)]]
-            p.append(plate(poly, 0.08, mat, rot(-14, -side*26, 0), (0, -0.19*j, -0.16+j*0.09), 0.026))
-        p.append(tube([(side*0.07, 0.18, -0.66), (side*0.34, 0.31, -0.57), (side*0.51, 0.37, -0.42)], [0.052, 0.074, 0.012], brass, 10))
-    G('comet', p, ao=0.35)
+            wing.append(plate(poly, 0.08, mat, rot(-14, -side*26, 0), (0, -0.19*j, -0.16+j*0.09), 0.026))
+        wings[side] = wing
+        body.append(tube([(side*0.07, 0.18, -0.66), (side*0.34, 0.31, -0.57), (side*0.51, 0.37, -0.42)], [0.052, 0.074, 0.012], brass, 10))
+    # Whole for its icon. In the game its wings beat, so each is a model of its own with its origin at the shoulder
+    G('comet', [copy(o) for o in body + wings[-1] + wings[1]], ao=0.35)
+    G('comet.body', body, ao=0.35)
+    G('comet.left', wings[-1], ao=0.35, pivot=(-0.40, 0.05, -0.05))
+    G('comet.right', wings[1], ao=0.35, pivot=(0.40, 0.05, -0.05))
 
     # Bass Blast: a flared loudhailer with a sprung handle and a glowing diaphragm.
     red = M('amp lacquer', 0xFF432C, 0.21, 0.18)
