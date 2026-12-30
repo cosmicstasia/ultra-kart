@@ -17,7 +17,7 @@ kart, and you can take any of them apart in the garage.
 - **Split screen for up to four,** on controllers or a shared keyboard
 - **One file to download,** with nothing to install and no account
 
-[Play it](#play-it) · [Controls](#controls) · [Time trials](#time-trials) · [Battle](#battle) · [Garage](#garage) · [Items](#items) · [Work on it](#work-on-it) · [License](#license)
+[Play it](#play-it) · [Controls](#controls) · [Time trials](#time-trials) · [Battle](#battle) · [Garage](#garage) · [Items](#items) · [Work on it](#work-on-it) · [Made with AI](#made-with-ai) · [License](#license)
 
 ![All sixteen racers in the karts they start with](docs/karts.jpg)
 
@@ -340,6 +340,12 @@ go by position. A part that has to be won is made in `art/prizes.py` and also ne
 
 GitHub tests and builds every push. To publish a release, set the new `version` in `Cargo.toml`, commit it, then
 push a tag with the same number, such as `v1.2.3` for version `1.2.3`.
+
+## Made with AI
+
+AI was used for everything made for this game: the code, tracks, models, music, artwork, writing and tests. It was built with [Claude](https://claude.com/claude-code), directed and play tested by a person.
+
+The mascots are based on characters by their own artists, and the ground textures, most sound recordings and the fonts are free work by others, not generated for this game. [CREDITS.md](CREDITS.md) lists them all.
 
 ## License
 
