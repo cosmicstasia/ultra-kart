@@ -1,4 +1,4 @@
-//! Luminous tread sleeves. Generate the twelve seamless, mipmapped textures
+//! Luminous tread sleeves. Generate the seamless, mipmapped textures
 //! once and instance the selected one on all four wheels.
 use crate::{geom::Mb, materials::texture, racers::WHEEL_SETS, util::*};
 use bevy::prelude::*;
@@ -64,6 +64,14 @@ fn pattern(model: &str) -> Pattern {
         "wheel.scoop" => make(0x0098FF, 0x68FFB4, 0.43, 6, |x, y, _| {
             let w = y + 0.54 * (x * TAU * 0.5).sin();
             if w.abs() < 0.27 { 2 } else if w > 0.46 { 1 } else { 0 }
+        }),
+        "wheel.gem" => make(0x2FE0FF, 0xFF6FC4, 0.34, 8, |x, y, i| {
+            let d = x.abs() * 1.1 + y.abs();
+            if d < 0.42 { 2 - (i % 2) as u32 } else if (d - 0.78).abs() < 0.17 { 1 + (i % 2) as u32 } else { 0 }
+        }),
+        "wheel.pinwheel" => make(0xFF5A3C, 0xFFF0B8, 0.32, 7, |x, y, _| {
+            let turn = (y.atan2(x) / TAU + 0.16 * x.hypot(y)).rem_euclid(1.) * 6.;
+            if x.hypot(y) > 0.97 { 0 } else { 1 + turn as u32 % 2 }
         }),
         _ => panic!("missing hover texture for {model}"),
     }

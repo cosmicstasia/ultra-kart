@@ -1,6 +1,8 @@
 //! Ultra Kart: an original arcade kart racer.
 mod ai;
+mod arena;
 mod audio;
+mod battle;
 mod ctx;
 mod fx;
 mod geom;
@@ -23,6 +25,7 @@ mod track;
 mod tracks;
 mod trial;
 mod ui;
+mod unlocks;
 #[cfg(test)]
 mod tune;
 mod util;
@@ -69,7 +72,7 @@ fn main() {
         app.add_systems(Startup, window_icon);
     }
     let settings = shots.as_ref().map_or_else(race::Settings::load, |p| p.settings.clone());
-    let settings_track = settings.track;
+    let first = shots.as_ref().map_or(settings.track, |p| p.place());
     let wanted = settings.quality == 3;
     app.add_plugins((materials::plugin, rays::RaysPlugin { wanted }))
         .init_state::<Screen>()
@@ -77,12 +80,14 @@ fn main() {
         .insert_resource(GlobalAmbientLight::NONE)
         .insert_resource(settings)
         .init_resource::<race::Race>()
-        .insert_resource(race::Loaded { now: None, want: settings_track })
+        .insert_resource(race::Loaded { now: None, want: first })
         .init_resource::<race::Restart>()
         .init_resource::<pad::Controls>()
         .init_resource::<pad::Device>()
         .init_resource::<view::Rigs>()
         .init_resource::<race::Cup>()
+        .init_resource::<battle::Battle>()
+        .init_resource::<unlocks::Fresh>()
         .insert_resource(trial::Trial::load(trial::folder().filter(|_| shots.as_ref().is_none_or(|s| s.ghosts()))))
         .init_resource::<audio::SfxQueue>()
         .add_systems(
@@ -93,28 +98,28 @@ fn main() {
             )
                 .chain(),
         )
-        .add_systems(OnEnter(Screen::Menu), (race::begin, ui::clear, ui::enter_menu).chain())
+        .add_systems(OnEnter(Screen::Menu), (race::begin, unlocks::award, ui::clear, ui::enter_menu).chain())
         .add_systems(OnExit(Screen::Menu), ui::clear)
         .add_systems(OnEnter(Screen::Race), (race::begin, race::arrive, ui::clear, ui::hud).chain())
-        .add_systems(OnEnter(Screen::Results), ui::results)
-        .add_systems(OnEnter(Screen::Podium), (race::podium, ui::podium))
+        .add_systems(OnEnter(Screen::Results), (unlocks::award, ui::results).chain())
+        .add_systems(OnEnter(Screen::Podium), (unlocks::award, race::podium, ui::podium).chain())
         .add_systems(
             Update,
             (
                 shots::drive.run_if(resource_exists::<shots::Plan>),
                 (pad::connections, pad::read).chain(),
-                (ui::menu, (ui::menu_show, ui::scroll)).chain().run_if(in_state(Screen::Menu)),
+                (ui::menu, (ui::menu_show, ui::scroll, ui::locks)).chain().run_if(in_state(Screen::Menu)),
                 ui::pause.run_if(in_state(Screen::Race)),
                 ui::results_update.run_if(in_state(Screen::Results)),
                 (ui::podium_update, race::confetti).run_if(in_state(Screen::Podium)),
                 ui::launch,
-                (race::load_track, race::spawn_karts).chain(),
-                (race::simulate, trial::run, items::fire, items::powers, items::shots, items::tally, items::boxes, items::coins, (fx::emit, fx::machines).chain(), race::feedback)
+                (race::load_track, race::spawn_karts, battle::tie).chain(),
+                (race::simulate.run_if(not(battle::on)), battle::simulate.run_if(battle::on), trial::run, items::fire, items::powers, items::shots, battle::score.run_if(battle::on), items::tally, items::boxes, items::coins, (fx::emit, fx::machines).chain(), race::feedback)
                     .chain()
                     .run_if(in_state(Screen::Race).or_else(in_state(Screen::Results)).and_then(not_paused)),
                 race::finish.run_if(in_state(Screen::Race)),
-                visual::animate,
-                view::camera,
+                (visual::animate, battle::float, visual::digits).chain(),
+                (view::camera, shots::look.run_if(resource_exists::<shots::Plan>)).chain(),
                 (fx::weather, fx::draw).chain(),
                 (view::apply_look, view::indoors, view::resolution),
                 ((ui::hud_update, ui::tour).run_if(in_state(Screen::Race)), ui::scale, ui::hints, ui::overlay),
@@ -154,9 +159,9 @@ mod tests {
         }
         macro_rules! all { ($($s:path),* $(,)?) => { [$((stringify!($s), std::panic::catch_unwind(|| init($s)).is_ok())),*] }; }
         let done = all![
-            shots::drive, pad::connections, pad::read, ui::menu, ui::menu_show, ui::scroll, ui::pause, ui::results_update, ui::results, ui::hud,
+            shots::drive, pad::connections, pad::read, ui::menu, ui::menu_show, ui::scroll, ui::locks, unlocks::award, ui::pause, ui::results_update, ui::results, ui::hud,
             ui::hud_update, ui::tour, ui::launch, ui::podium, ui::podium_update, race::podium, race::confetti, ui::scale, ui::hints, ui::overlay, ui::enter_menu, race::begin, race::load_track, race::spawn_karts,
-            race::simulate, trial::run, trial::dropped, race::feedback, race::finish, items::fire, items::powers, items::shots, items::tally, items::boxes, items::coins, fx::emit, fx::machines, fx::weather, fx::draw,
+            visual::digits, race::simulate, battle::simulate, battle::score, battle::tie, battle::float, trial::run, trial::dropped, race::feedback, race::finish, items::fire, items::powers, items::shots, items::tally, items::boxes, items::coins, fx::emit, fx::machines, fx::weather, fx::draw,
             visual::animate, view::camera, view::apply_look, view::indoors, view::resolution, world::animate, world::detail, audio::music,
             audio::loops, audio::airs, audio::play, fullscreen,
         ];

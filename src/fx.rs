@@ -146,7 +146,7 @@ pub fn emit(time: Res<Time>, t: Res<Track>, mut fx: ResMut<Particles>, mut m: Re
     }
     let dust = t.def().look.dust;
     for k in &q {
-        let (f, up) = (heading(k.yaw), t.normal(k.s, k.lat));
+        let (f, up) = (heading(k.yaw), t.up(k.pos, k.s, k.lat));
         let r = f.cross(Vec3::Y);
         let tilt = Quat::from_rotation_arc(Vec3::Y, up);
         let base = k.pos + up * (0.52 * k.hover);
@@ -195,7 +195,7 @@ pub fn emit(time: Res<Time>, t: Res<Track>, mut fx: ResMut<Particles>, mut m: Re
             fx.halo(base + up * 0.45, f, [0.2, 4.8, 6.]);
             fx.burst(base, 24, [0.15, 3.6, 5.], 7., 0.16, 0.38);
         }
-        let sliding = k.grounded && (k.drift_dir != 0. || k.spin_t > 0.3) && k.speed > 5.;
+        let sliding = k.grounded && ((k.drift_dir != 0. || k.spin_t > 0.3) && k.speed > 5. || k.pivot > 0.5);
         if sliding {
             let tier = k.tier();
             let angle = (k.slip.abs() / 0.45).min(1.);
@@ -204,7 +204,7 @@ pub fn emit(time: Res<Time>, t: Res<Track>, mut fx: ResMut<Particles>, mut m: Re
             let haze = [0.78, 0.78, 0.82].map(|v: f32| v);
             let haze: [f32; 3] = std::array::from_fn(|i| if tier > 0 { mix(haze[i], (c[i] / 5.).min(1.), 0.3) } else { haze[i] });
             for s in [-1f32, 1.] {
-                if k.hover < 0.3 && chance(&mut fx, 20. + 46. * angle) {
+                if k.hover < 0.3 && chance(&mut fx, if k.pivot > 0.5 { 9. } else { 20. + 46. * angle }) {
                     let j = fx.rng.dir();
                     fx.smoke(wheel(s), v * 0.3 - r * k.drift_dir * 2.4 + j * 0.9 + Vec3::Y * 0.9, haze, 0.14 + 0.16 * angle, 0.32 + 0.16 * angle, 0.7);
                 }

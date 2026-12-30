@@ -1,5 +1,5 @@
 //! Race flow: settings, starting grid, ranking and finishing.
-use crate::{ai, audio::*, fx, items::*, kart::*, manner::*, materials::*, pad::*, racers::*, track::*, tracks::CUPS, trial::{self, Shade, Trial}, util::*, view::Rigs, visual, world};
+use crate::{ai, audio::*, fx, items::*, kart::*, manner::*, materials::*, pad::*, racers::*, track::*, tracks::CUPS, battle::{self, Battle, Fighter}, trial::{self, Shade, Trial}, util::*, view::Rigs, visual, world};
 use bevy::{
     input::gamepad::{GamepadRumbleIntensity, GamepadRumbleRequest},
     prelude::*,
@@ -29,7 +29,11 @@ pub struct Settings {
     /// How many are playing. Not saved.
     pub humans: usize,
     /// Best place in each cup in each speed class, 0 for none.
-    pub trophies: [[u8; CLASS.len()]; CUPS.len()],
+    pub trophies: [[u8; BOOKS]; CUPS.len()],
+    /// Prizes won: a bit for each of `unlocks::PRIZES`.
+    pub won: u32,
+    /// Never written to disk.
+    pub unsaved: bool,
     /// Help hold drifts to the road.
     pub assist: bool,
     /// Two players: one above the other rather than side by side.
@@ -40,7 +44,11 @@ pub struct Settings {
     pub difficulty: usize,
     /// Speed class, an entry of `CLASS`.
     pub class: usize,
+    /// Left for right: the same tracks, seen in a mirror.
+    pub mirror: bool,
     pub laps: usize,
+    /// How long battles last, an entry of `battle::LONG`.
+    pub minutes: usize,
     pub quality: usize,
     /// 0 adapts to the machine; otherwise a fixed entry of `view::STEPS`.
     pub res: usize,
@@ -52,10 +60,16 @@ pub struct Settings {
     pub voices: bool,
     pub fps: bool,
     /// Best average lap of each track in each class.
-    pub best: [[f32; CLASS.len()]; TRACKS.len()],
+    pub best: [[f32; BOOKS]; TRACKS.len()],
 }
 /// Speed classes, and how fast they run next to 150cc.
 pub const CLASS: [(&str, f32); 4] = [("50cc", 0.8), ("100cc", 0.9), ("150cc", 1.), ("200cc", 1.22)];
+/// Records are kept apart for each class, and again for each class with the tracks mirrored.
+pub const BOOKS: usize = CLASS.len() * 2;
+pub fn book_name(book: usize) -> String {
+    let (c, m) = (CLASS[book % CLASS.len()].0, book >= CLASS.len());
+    if m { format!("{c} Mirror") } else { c.into() }
+}
 /// What everyone raced in before there were classes.
 const OLD_CLASS: usize = 2;
 pub const DIFFICULTY: [(&str, f32); 3] = [("Chill", 0.935), ("Spicy", 0.965), ("Ultra", 0.985)];
@@ -70,13 +84,17 @@ impl Default for Settings {
             racers: [0, 1, 2, 3],
             humans: 1,
             trophies: default(),
+            won: 0,
+            unsaved: false,
             assist: false,
             stacked: true,
             builds: std::array::from_fn(|i| RACERS[i].build),
             track: 0,
             difficulty: 1,
             class: OLD_CLASS,
+            mirror: false,
             laps: 3,
+            minutes: 1,
             quality: 1,
             res: 0,
             music: 7,
@@ -89,6 +107,15 @@ impl Default for Settings {
     }
 }
 impl Settings {
+    /// Which set of records counts now: `CLASS`, then the same mirrored.
+    pub fn book(&self) -> usize {
+        self.class + if self.mirror { CLASS.len() } else { 0 }
+    }
+    /// Whether races are seen in a mirror right now. Everything but the picture and the steering stays as it was,
+    /// so tracks, rivals and ghosts are the same both ways round.
+    pub fn flipped(&self, screen: &Screen, battle: &Battle) -> bool {
+        self.mirror && !battle.on && matches!(screen, Screen::Race | Screen::Results)
+    }
     pub fn build(&self, player: usize) -> Build {
         self.builds[self.racers[player]]
     }
@@ -120,6 +147,10 @@ impl Settings {
                 if let (Some(s), Some(i)) = (s.racers.get_mut(p), RACERS.iter().position(|r| r.id == v)) {
                     *s = i;
                 }
+                continue;
+            }
+            if k == "prizes" {
+                s.read_won(v);
                 continue;
             }
             let n = v.parse::<f32>().ok().filter(|n| n.is_finite()).unwrap_or(0.).max(0.);
@@ -160,7 +191,9 @@ impl Settings {
                 "track" => s.track = i.min(TRACKS.len() - 1),
                 "difficulty" => s.difficulty = i.min(DIFFICULTY.len() - 1),
                 "class" => s.class = i.min(CLASS.len() - 1),
+                "mirror" => s.mirror = i > 0,
                 "laps" => s.laps = i.clamp(1, 9),
+                "minutes" => s.minutes = i.min(battle::LONG.len() - 1),
                 "quality" => s.quality = i.min(3),
                 "res" => s.res = i.min(crate::view::STEPS.len()),
                 "music" => s.music = i.min(10),
@@ -171,12 +204,13 @@ impl Settings {
                 _ => {}
             }
         }
+        s.tidy();
         s
     }
     fn text(&self) -> String {
         let mut o = format!(
-            "racer={}\nracer2={}\nracer3={}\nracer4={}\nassist={}\nstacked={}\ntrack={}\ndifficulty={}\nclass={}\nlaps={}\nquality={}\nres={}\nmusic={}\nlabels={}\nrumble={}\nvoices={}\nfps={}\n",
-            RACERS[self.racers[0]].id, RACERS[self.racers[1]].id, RACERS[self.racers[2]].id, RACERS[self.racers[3]].id, self.assist as u8, self.stacked as u8, self.track, self.difficulty, self.class, self.laps, self.quality, self.res, self.music, self.labels, self.rumble as u8, self.voices as u8, self.fps as u8
+            "racer={}\nracer2={}\nracer3={}\nracer4={}\nassist={}\nstacked={}\ntrack={}\ndifficulty={}\nclass={}\nmirror={}\nlaps={}\nminutes={}\nquality={}\nres={}\nmusic={}\nlabels={}\nrumble={}\nvoices={}\nfps={}\n",
+            RACERS[self.racers[0]].id, RACERS[self.racers[1]].id, RACERS[self.racers[2]].id, RACERS[self.racers[3]].id, self.assist as u8, self.stacked as u8, self.track, self.difficulty, self.class, self.mirror as u8, self.laps, self.minutes, self.quality, self.res, self.music, self.labels, self.rumble as u8, self.voices as u8, self.fps as u8
         );
         for (i, b) in self.best.iter().enumerate() {
             for (c, b) in b.iter().enumerate() {
@@ -188,13 +222,14 @@ impl Settings {
                 o += &format!("won{c}.{d}={p}\n");
             }
         }
+        o += &format!("prizes={}\n", self.won_text());
         for (r, b) in RACERS.iter().zip(&self.builds) {
             o += &format!("build.{}={}\n", r.id, b.0.map(|v| v.to_string()).join(","));
         }
         o
     }
     pub fn save(&self) {
-        let Some(p) = Self::path() else { return };
+        let Some(p) = Self::path().filter(|_| !self.unsaved) else { return };
         let _ = p.parent().map(std::fs::create_dir_all);
         // Written beside the old file first, so a crash cannot leave half a save
         let tmp = p.with_extension("tmp");
@@ -314,6 +349,55 @@ impl Race {
     pub fn touring(&self) -> bool {
         self.clock < READY
     }
+    /// Move the clock on. Returns the time step, the time before it, and whether this is the start.
+    pub fn tick(&mut self, time: &Time, ctl: &Controls, sfx: &mut SfxQueue) -> Option<(f32, f32, bool)> {
+        let dt = time.delta_secs().min(0.05);
+        if dt <= 0. {
+            return None;
+        }
+        if self.touring() && ctl.ok {
+            self.clock = READY;
+            sfx.play(Sfx::Select, 0.6);
+        }
+        let before = self.clock;
+        self.clock += dt;
+        // Countdown beeps at 3, 2, 1, then GO
+        let n = (-self.clock).ceil() as i32;
+        if n < self.beeped && n <= 3 && n >= 0 {
+            self.beeped = n;
+            sfx.play(if n == 0 { Sfx::Go } else { Sfx::Beep }, 0.9);
+        }
+        Some((dt, before, before < 0. && self.clock >= 0.))
+    }
+    /// Note when a player on the grid started to press the gas.
+    pub fn revs(&mut self, p: usize, k: &mut Kart, ctl: &Controls) {
+        k.input = ctl.kart[p];
+        self.me[p].gas_at = if k.input.gas > 0.5 { self.me[p].gas_at.or(Some(self.clock)) } else { None };
+    }
+    /// A boost off the line for good timing, or for a lucky rival.
+    pub fn start_boost(&mut self, me: Option<usize>, k: &mut Kart, difficulty: usize) {
+        if let Some(p) = me {
+            if self.me[p].gas_at.is_some_and(|a| (-1.15..=-0.15).contains(&a)) {
+                k.boost(1.4);
+            }
+        } else if self.rng.f() < 0.2 + 0.2 * difficulty as f32 {
+            k.boost(0.8);
+        }
+    }
+    /// Let old news on the players' displays go stale.
+    pub fn wane(&mut self, dt: f32) {
+        for m in &mut self.me {
+            m.lap_flash -= dt;
+            m.coin_t += dt;
+            m.place_t += dt;
+            if let Some(s) = &mut m.strike {
+                s.t += dt;
+                if s.t > STRIKE {
+                    m.strike = None;
+                }
+            }
+        }
+    }
 }
 impl Default for Race {
     fn default() -> Self {
@@ -384,7 +468,7 @@ pub fn spawn_karts(
     mut mats: ResMut<Assets<ModelMaterial>>,
     old: Query<Entity, Or<(With<Kart>, With<RacePart>)>>,
     mut mine: Query<(Entity, &Player, &mut Kart)>,
-    (cup, sel, mut trial): (Res<Cup>, Res<crate::ui::MenuSel>, ResMut<Trial>),
+    (cup, sel, mut trial, battle): (Res<Cup>, Res<crate::ui::MenuSel>, ResMut<Trial>, Res<Battle>),
     mut parts: ResMut<fx::Particles>,
     mut fxm: ResMut<fx::FxMeshes>,
     mut race: ResMut<Race>,
@@ -418,6 +502,7 @@ pub fn spawn_karts(
             k.lat = 0.;
             k.pos = track.point(k.s, 0.);
             k.yaw = yaw_of(track.frame(k.s).tan);
+            battle::line_up(&mut k, &track);
             let root = c.spawn((Transform::from_translation(k.pos), Visibility::Inherited, Player(p))).id();
             visual::dress(&mut c, &art, &kit, &mut mats, &k, root);
             c.entity(root).insert(k);
@@ -492,17 +577,23 @@ pub fn spawn_karts(
             k.s = track.len - 9.;
             k.lat = 0.;
             k.pos = track.point(k.s, 0.);
+            // Back from a battle, in the arena
+            battle::line_up(&mut k, &track);
         }
         let e = c.spawn((Transform::from_translation(k.pos), Visibility::Inherited, ai::Brain::new(r as u32 + slot as u32 * 9, WITS[set.difficulty]))).id();
         if let Some(p) = me {
             c.entity(e).insert(Player(p));
+        }
+        if racing && battle.on {
+            battle::line_up(&mut k, &track);
+            c.entity(e).insert(Fighter::new(r as u32 * 5 + race.rng.u32() % 97, WITS[set.difficulty]));
         }
         visual::dress(&mut c, &art, &kit, &mut mats, &k, e);
         c.entity(e).insert(k);
     }
     if racing && trial.on {
         // Ghosts start from the same spot, and are never part of the race
-        for (i, (racer, build, tint)) in trial.arm(&track, set.class).into_iter().enumerate() {
+        for (i, (racer, build, tint)) in trial.arm(&track, set.book()).into_iter().enumerate() {
             // Nothing solid about them, so no lights or shadow
             let mut k = Kart::new(racer, build, &track, 0);
             k.build.0[GLOW] = 0;
@@ -520,7 +611,10 @@ pub fn spawn_karts(
 #[derive(Resource, Default)]
 pub struct Restart(pub bool);
 
-pub fn begin(mut race: ResMut<Race>, mut restart: ResMut<Restart>, mut cam: ResMut<Rigs>) {
+pub fn begin(mut race: ResMut<Race>, mut restart: ResMut<Restart>, mut cam: ResMut<Rigs>, mut battle: ResMut<Battle>, set: Res<Settings>) {
+    if battle.on {
+        battle.begin(battle::LONG[set.minutes]);
+    }
     let auto = race.autopilot;
     *race = Race { autopilot: auto, ..default() };
     restart.0 = true;
@@ -548,23 +642,7 @@ pub fn simulate(
     (boxes, trial): (Query<&ItemBox>, Res<Trial>),
     coins: Query<&Coin>,
 ) {
-    let dt = time.delta_secs().min(0.05);
-    if dt <= 0. {
-        return;
-    }
-    if race.touring() && ctl.ok {
-        race.clock = READY;
-        sfx.play(Sfx::Select, 0.6);
-    }
-    let before = race.clock;
-    race.clock += dt;
-    // Countdown beeps at 3, 2, 1, then GO
-    let n = (-race.clock).ceil() as i32;
-    if n < race.beeped && n <= 3 && n >= 0 {
-        race.beeped = n;
-        sfx.play(if n == 0 { Sfx::Go } else { Sfx::Beep }, 0.9);
-    }
-    let go = before < 0. && race.clock >= 0.;
+    let Some((dt, before, go)) = race.tick(&time, &ctl, &mut sfx) else { return };
     // The leader brings the tide in
     let lead = q.iter().map(|k| k.1.progress).fold(0., f32::max) / t.len;
     race.tide = t.sea(lead, set.laps as f32);
@@ -590,9 +668,7 @@ pub fn simulate(
         let me = me.map(|p| p.0);
         if race.clock < 0. {
             if let Some(p) = me {
-                k.input = ctl.kart[p];
-                let now = race.clock;
-                race.me[p].gas_at = if k.input.gas > 0.5 { race.me[p].gas_at.or(Some(now)) } else { None };
+                race.revs(p, &mut k, &ctl);
             }
             continue;
         }
@@ -602,6 +678,9 @@ pub fn simulate(
         k.slipstream(tow, dt);
         if let Some(p) = me.filter(|_| k.finish.is_none() && !race.autopilot) {
             k.input = ctl.kart[p];
+            if set.mirror {
+                k.input.steer = -k.input.steer;
+            }
         } else {
             let hazards = ai::hazards(&t, k, race.clock, &loose);
             goodies.clear();
@@ -617,13 +696,7 @@ pub fn simulate(
             k.pace = if me.is_some() { 1. } else { ai::pace(&b, DIFFICULTY[set.difficulty].1, k.progress - mine) };
         }
         if go {
-            if let Some(p) = me {
-                if race.me[p].gas_at.is_some_and(|a| (-1.15..=-0.15).contains(&a)) {
-                    k.boost(1.4);
-                }
-            } else if race.rng.f() < 0.2 + 0.2 * set.difficulty as f32 {
-                k.boost(0.8);
-            }
+            race.start_boost(me, k, set.difficulty);
         }
         k.clock = before.max(0.);
         k.wade = if !t.tides() { 0. } else { (race.tide - k.pos.y).max(0.) };
@@ -662,17 +735,7 @@ pub fn simulate(
             m.wrong_way = if wrong { m.wrong_way + dt } else { 0. };
         }
     }
-    for m in &mut race.me {
-        m.lap_flash -= dt;
-        m.coin_t += dt;
-        m.place_t += dt;
-        if let Some(s) = &mut m.strike {
-            s.t += dt;
-            if s.t > STRIKE {
-                m.strike = None;
-            }
-        }
-    }
+    race.wane(dt);
 
     let mut pairs = q.iter_combinations_mut();
     while let Some([(_, mut a, ..), (_, mut b, ..)]) = pairs.fetch_next() {
@@ -718,7 +781,7 @@ pub fn finish(
     mut sfx: ResMut<SfxQueue>,
     mut next: ResMut<NextState<Screen>>,
     mut cup: ResMut<Cup>,
-    mut trial: ResMut<Trial>,
+    (mut trial, battle): (ResMut<Trial>, Res<Battle>),
     q: Query<(&Kart, Has<Player>)>,
 ) {
     let Some(d) = race.done_t else { return };
@@ -747,10 +810,10 @@ pub fn finish(
             sfx.play(Sfx::Rocket, 0.6);
         }
         // Best times are per lap, so races of any length compare
-        let avg = k.and_then(|k| k.finish).unwrap_or(0.) / set.laps as f32;
+        let avg = k.filter(|_| !battle.on).and_then(|k| k.finish).unwrap_or(0.) / set.laps as f32;
         let i = set.track;
-        if avg > 5. && !race.autopilot && (set.best[i][set.class] <= 0. || avg < set.best[i][set.class]) {
-            let c = set.class;
+        if avg > 5. && !race.autopilot && (set.best[i][set.book()] <= 0. || avg < set.best[i][set.book()]) {
+            let c = set.book();
             set.best[i][c] = avg;
             race.new_best = true;
             set.save();
@@ -765,7 +828,7 @@ pub fn finish(
             cup.score(&order);
             // The best of those playing takes the trophy
             if cup.last() && let Some(p) = cup.standings().iter().position(|r| set.player_of(*r).is_some()) {
-                let (d, p) = (set.class, p as u8 + 1);
+                let (d, p) = (set.book(), p as u8 + 1);
                 let t = &mut set.trophies[id][d];
                 if !race.autopilot && (*t == 0 || p < *t) {
                     *t = p;
@@ -1038,6 +1101,7 @@ mod tests {
         let mut s = Settings { racers: [7, 1, 2, 3], track: 4, res: 2, labels: 3, rumble: false, voices: false, ..default() };
         s.best[4][3] = 61.25;
         s.class = 3;
+        s.mirror = true;
         s.trophies[1][2] = 3;
         s.builds[7] = Build([13, 2, 1, 4, 9, 42, 36, 23, 9, 30, 4, 16]);
         let r = Settings::parse(&s.text());
@@ -1045,7 +1109,7 @@ mod tests {
         // Files from version 0.1, and damaged ones
         let r = Settings::parse("racer=99\ntrack=2\nbest1=40.5\nbest77=1\nbuild.fennick=9,9\nbuild.nobody=1\ndifficulty=3\ncup1.0=0\ncup1.1=3\ncup1.2=2\nclass=9\nlaps=NaN\nres=80\n=\n");
         assert_eq!((r.racers[0], r.track, r.best[1][OLD_CLASS], r.laps), (0, 2, 40.5, 1));
-        assert_eq!((r.trophies[1], r.class), ([0, 0, 2, 0], CLASS.len() - 1));
+        assert_eq!((r.trophies[1], r.class), ([0, 0, 2, 0, 0, 0, 0, 0], CLASS.len() - 1));
         assert_eq!(r.builds[10], RACERS[10].build);
         assert!(r.difficulty < DIFFICULTY.len());
         // Every track and cup has its own place in the file

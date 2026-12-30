@@ -37,6 +37,14 @@ pub static TRACKS: [TrackDef; 32] = [
     circuit::MAINFRAME,
 ];
 
+/// Where battles are held. They count on from the end of `TRACKS`.
+pub static ARENAS: [TrackDef; 1] = [castle::COURTYARD];
+
+/// A track, or beyond the last of those, an arena.
+pub fn def(index: usize) -> &'static TrackDef {
+    TRACKS.get(index).unwrap_or_else(|| &ARENAS[index - TRACKS.len()])
+}
+
 pub struct CupDef {
     pub name: &'static str,
     pub tracks: [usize; 4],

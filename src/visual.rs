@@ -15,6 +15,8 @@ struct Shape {
 #[derive(Resource)]
 pub struct KartArt {
     shapes: HashMap<String, Shape>,
+    /// Figures for race numbers in a mirror.
+    turned: [Handle<Mesh>; 10],
     bubble: Handle<StandardMaterial>,
     aura: Handle<StandardMaterial>,
     ball: Handle<Mesh>,
@@ -24,6 +26,34 @@ pub struct KartArt {
     sleeves: Vec<hover::Sleeve>,
     lamps: Vec<Handle<StandardMaterial>>,
 }
+/// One figure of a race number, which has to read the right way round in a mirror too.
+#[derive(Component)]
+pub struct Digit {
+    plain: Handle<Mesh>,
+    turned: Handle<Mesh>,
+    /// Where it goes, and which way is across.
+    at: Vec3,
+    across: Vec3,
+}
+/// Keep race numbers readable.
+pub fn digits(set: Res<Settings>, battle: Res<crate::battle::Battle>, screen: Res<State<Screen>>, mut q: Query<(&Digit, &mut Mesh3d, &mut Transform)>) {
+    let flip = set.flipped(&screen, &battle);
+    for (d, mut m, mut t) in &mut q {
+        let want = if flip { &d.turned } else { &d.plain };
+        if m.0 != *want {
+            m.0 = want.clone();
+            t.translation = d.at + d.across * if flip { -1. } else { 1. };
+        }
+    }
+}
+/// The same shape seen in a mirror.
+fn mirrored(m: &crate::geom::Mb) -> crate::geom::Mb {
+    let mut m = m.clone();
+    m.pos.iter_mut().chain(&mut m.nor).for_each(|v| v[0] = -v[0]);
+    m.idx.chunks_exact_mut(3).for_each(|t| t.swap(1, 2));
+    m
+}
+
 impl KartArt {
     pub fn tread(&self, build: Build) -> Handle<Image> {
         self.sleeves[build.0[TIRES] as usize].strip.clone()
@@ -76,7 +106,9 @@ pub fn setup(mut c: Commands, mut me: ResMut<Assets<Mesh>>, mut ma: ResMut<Asset
             (k.clone(), Shape { near: me.add(m.clone().packed()), far, pivot: *pivot, face: facing(m) })
         })
         .collect();
+    let turned = std::array::from_fn(|i| me.add(mirrored(&p.get(&format!("digit.{i}")).0).packed()));
     c.insert_resource(KartArt {
+        turned,
         sleeves: hover::load(&mut me, &mut ma, &mut im),
         shapes,
         bubble: ma.add(StandardMaterial {
@@ -258,7 +290,9 @@ pub fn dress(c: &mut Commands, art: &KartArt, kit: &Kit, mats: &mut Assets<Model
         let k = size * if two { 5.0 } else { 6.2 };
         for (d, x) in [(n / 10, 0.072), (n % 10, if two { -0.072 } else { 0. })] {
             if x <= 0. || two {
-                put(c, &format!("digit.{d}"), body, Transform::from_translation(s.pivot + turn * Vec3::X * x * k).with_rotation(turn).with_scale(Vec3::splat(k)), false);
+                let across = turn * Vec3::X * x * k;
+                let e = put(c, &format!("digit.{d}"), body, Transform::from_translation(s.pivot + across).with_rotation(turn).with_scale(Vec3::splat(k)), false);
+                c.entity(e).insert(Digit { plain: art.shapes[&format!("digit.{d}")].near.clone(), turned: art.turned[d as usize].clone(), at: s.pivot, across });
             }
         }
     }
@@ -407,7 +441,7 @@ pub fn animate(
         } else {
             k.hover
         };
-        let up = if k.grounded { t.normal(k.s, k.lat) } else { Vec3::Y };
+        let up = if k.grounded { t.up(k.pos, k.s, k.lat) } else { Vec3::Y };
         v.up = v.up.lerp(up, 1. - (-(if k.grounded { 16. } else { 1.5 }) * dt).exp()).normalize_or(Vec3::Y);
         // Karts float once the water is over their axles
         let float = (k.wade - 0.4).max(0.);

@@ -3,7 +3,7 @@
 // 200 glow, 240 haze.
 import bevy_pbr::render::{
     mesh_functions,
-    mesh_view_bindings::view,
+    mesh_view_bindings::{view, globals},
     pbr_fragment::pbr_input_from_standard_material,
     forward_io::{VertexOutput, FragmentOutput},
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
@@ -136,6 +136,51 @@ fn pattern(kind: i32, p: vec3<f32>, w: f32) -> f32 {
         let b = brick(vec2(q.x * 6.0, q.y * 9.0));
         let d = length(vec2(b.x, (b.y - 0.5) * 0.62));
         return smoothstep(0.44 - w * 7.0, 0.44 + w * 7.0, d);
+    } else if kind == 18 {
+        // Brickwork, pointed in trim
+        let b = brick(vec2(q.x * 4.0, q.y * 8.6));
+        return max(smoothstep(0.455 - w * 4.0, 0.455 + w * 4.0, abs(b.x)), smoothstep(0.41 - w * 8.6, 0.41 + w * 8.6, abs(b.y)));
+    } else if kind == 19 {
+        // Plaid: broad and narrow stripes both ways, darker where they cross
+        let g = abs(fract(q * 3.1) - 0.5);
+        let e = w * 3.1;
+        let broad = smoothstep(vec2(0.17 + e), vec2(0.17 - e), g);
+        let fine = smoothstep(vec2(0.028 + e), vec2(0.028 - e), abs(g - 0.34));
+        return min(dot(broad, vec2(0.38)) + max(fine.x, fine.y) * 0.75, 1.0);
+    } else if kind == 20 {
+        // Rays rising from low on the flank
+        let d = q - vec2(0.05, 0.02);
+        let s = abs(fract(atan2(d.y, d.x) * 2.8647889) - 0.5) - 0.25;
+        let e = w * 0.5 / max(length(d), 0.05);
+        return smoothstep(-e * 1.6, e * 1.6, s);
+    } else if kind == 21 {
+        // Dazzle: slabs of stripes that disagree about which way they run
+        let g = vec2(q.x * 1.9 + q.y * 0.9, q.y * 2.3 - q.x * 0.55);
+        let c = floor(g);
+        let f = fract(g);
+        let k = hash(c + select(0.0, 17.0, f.x + f.y > 1.0));
+        let a = k * 3.14159;
+        let t = 5.0 + 5.0 * fract(k * 9.1);
+        let s = abs(fract(dot(q, vec2(cos(a), sin(a))) * t) - 0.5) - 0.25;
+        return smoothstep(-w * t, w * t, s);
+    } else if kind == 22 {
+        // Comets streaming back from the nose
+        let b = brick(vec2(q.x * 1.7, q.y * 6.4));
+        let jog = (hash(b.zw) - 0.5) * 0.5;
+        let d = vec2((b.x - jog * 0.4 + 0.28) / 1.7, b.y / 6.4);
+        let back = clamp(d.x / 0.34, 0.0, 1.0);
+        let tail = smoothstep(w, -w, abs(d.y) - 0.024 * (1.0 - back)) * step(0.0, d.x) * step(d.x, 0.34);
+        return max(smoothstep(w, -w, length(d) - 0.036), tail * (1.0 - 0.45 * back));
+    } else if kind == 23 {
+        // A web spun from behind the door
+        let d = q - vec2(0.28, 0.10);
+        let a = atan2(d.y, d.x) * 2.2281692;
+        let f = abs(fract(a) - 0.5);
+        let r = length(d);
+        let spoke = (0.5 - f) * r / 2.2281692;
+        // Threads sag between the spokes
+        let ring = abs(fract(r * (6.2 + 2.2 * (0.25 - f * f) * 4.0 * 0.35)) - 0.5) / 6.2;
+        return max(smoothstep(0.006 + w, 0.006 - w, spoke), smoothstep(0.006 + w, 0.006 - w, ring));
     }
     return 0.0;
 }
@@ -304,9 +349,77 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             } else if finish == 11 {
                 // Neon paint gives off a little light of its own
                 c = c * c / max(max(c.r, max(c.g, c.b)), 0.05);
-                pbr.material.emissive = vec4(in.color.rgb * c * 0.8, 1.0);
+                pbr.material.emissive = vec4(in.color.rgb * c * 0.3, 0.0);
                 pbr.material.reflectance = vec3(0.1);
                 pbr.material.perceptual_roughness = 0.7;
+            } else if finish > 11 {
+                let m = mesh_functions::get_local_from_world(in.instance_index);
+                let p = (m * in.world_position).xyz;
+                let far = smoothstep(26.0, 7.0, distance(in.world_position.xyz, view.world_position));
+                let edge = 1.0 - facing;
+                if finish == 12 {
+                    // Frost: ferns of ice creeping in from the edges over cold paint
+                    let bend = vec3(noise3(p * 6.0), noise3(p * 6.0 + 5.0), noise3(p * 6.0 + 11.0)) * 0.35;
+                    let fern = 1.0 - smoothstep(0.0, 0.16, abs(noise3((p + bend) * 15.0) - 0.5));
+                    let fine = 1.0 - smoothstep(0.0, 0.2, abs(noise3((p + bend) * 41.0) - 0.5));
+                    let ice = clamp(0.22 + 0.55 * fern + 0.35 * fine * far + 0.8 * edge * edge, 0.0, 1.0);
+                    c = mix(c * vec3(0.62, 0.8, 1.0), vec3(0.80, 0.93, 1.0), ice * 0.82);
+                    pbr.material.perceptual_roughness = mix(0.12, 0.42, ice);
+                    pbr.material.metallic = 0.15;
+                } else if finish == 13 {
+                    // Lava: black crust, with the paint colour molten in the cracks
+                    let bend = vec3(noise3(p * 4.0), noise3(p * 4.0 + 7.0), noise3(p * 4.0 + 3.0));
+                    let q3 = p * 5.5 + bend * 1.6;
+                    let crack = min(abs(noise3(q3) - 0.5), abs(noise3(q3 * 1.9 + 4.0) - 0.5) * 1.6);
+                    let beat = 0.72 + 0.28 * sin(globals.time * 1.7 + noise3(p * 3.0) * 9.0);
+                    let melt = smoothstep(0.085, 0.01, crack);
+                    let hot = c * c / max(max(c.r, max(c.g, c.b)), 0.05);
+                    let core = mix(hot, vec3(1.0, 0.86, 0.45), smoothstep(0.03, 0.0, crack) * 0.55);
+                    pbr.material.emissive = vec4(in.color.rgb * core * (melt * 1.7 + smoothstep(0.2, 0.02, crack) * 0.18) * beat, 0.0);
+                    c = mix(vec3(0.035, 0.03, 0.032) * (0.6 + noise3(p * 60.0) * far), hot, melt);
+                    pbr.material.perceptual_roughness = 0.72;
+                } else if finish == 14 {
+                    // Galaxy: looks deeper than the bodywork it is on
+                    let deep = p - normalize((m * vec4(pbr.V, 0.0)).xyz) * 0.22;
+                    let a = noise3(deep * 2.6 + 3.0) * 0.6 + noise3(deep * 6.5) * 0.4;
+                    let b = noise3(deep * 3.4 + 19.0);
+                    let dust = c * smoothstep(0.42, 0.78, a) * 0.85 + l.trim.rgb * smoothstep(0.55, 0.9, b) * 0.55;
+                    let cell = floor(deep * 34.0);
+                    let h = hash3(cell);
+                    let near = length(fract(deep * 34.0) - 0.5);
+                    let star = step(0.93, h) * smoothstep(0.42, 0.05, near) * (0.55 + 0.45 * sin(globals.time * (1.5 + 4.0 * fract(h * 77.0)) + h * 400.0));
+                    pbr.material.emissive = vec4(in.color.rgb * (dust * 0.34 + vec3(0.9, 0.95, 1.0) * star * 2.6 * far), 0.0);
+                    c = vec3(0.012, 0.012, 0.035) + dust * 0.3;
+                    pbr.material.perceptual_roughness = 0.08;
+                } else if finish == 15 {
+                    // Aurora: slow curtains of light under dark lacquer
+                    let t = globals.time * 0.35;
+                    let sway = noise3(vec3(p.z * 1.7 + t, p.x * 1.4, t * 0.6)) * 2.2;
+                    let fold = 0.5 + 0.5 * sin((p.z * 5.5 + sway * 3.2) + 0.8 * p.x);
+                    let ray = 0.65 + 0.35 * noise(vec2((p.z + sway * 0.2) * 26.0, t));
+                    let rise = smoothstep(0.05, 0.42, p.y) * (0.45 + 0.55 * smoothstep(1.3, 0.4, p.y));
+                    let glow = mix(c, l.trim.rgb, smoothstep(0.38, 0.78, p.y + 0.12 * fold));
+                    pbr.material.emissive = vec4(in.color.rgb * glow * (0.06 + 1.0 * fold * fold * ray * rise), 0.0);
+                    c = c * 0.10;
+                    pbr.material.perceptual_roughness = 0.12;
+                } else if finish == 16 {
+                    // Hologram: foil that throws a rainbow
+                    let tile = floor(vec2(p.z, p.y - abs(p.x) * 0.9) * 9.0);
+                    let hue = facing * 2.4 + p.z * 0.55 + p.y * 0.8 + 0.22 * hash(tile);
+                    let rain = 0.55 + 0.45 * cos(6.28318 * (hue + vec3(0.0, 0.33, 0.67)));
+                    c = mix(c, rain, 0.62) * 1.15;
+                    pbr.material.metallic = 0.9;
+                    pbr.material.perceptual_roughness = 0.2;
+                } else {
+                    // Solid gold. The colours are left as engraving
+                    let lum = dot(c, vec3(0.3, 0.6, 0.1));
+                    let paint = dot(l.paint.rgb, vec3(0.3, 0.6, 0.1));
+                    let cut = clamp(abs(lum - paint) * 6.0, 0.0, 1.0);
+                    c = mix(vec3(1.0, 0.52, 0.06), vec3(0.62, 0.24, 0.03), cut);
+                    pbr.material.metallic = 0.85;
+                    pbr.material.emissive = vec4(in.color.rgb * c * 0.10, 0.0);
+                    pbr.material.perceptual_roughness = mix(0.13, 0.38, cut);
+                }
             }
         }
         pbr.material.base_color = vec4(in.color.rgb * c, alpha);

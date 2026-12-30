@@ -7,15 +7,17 @@ kart, and you can take any of them apart in the garage.
 ![A race along Coral Coast](docs/coast.jpg)
 
 - **16 racers,** from Ferris, Tux and the Go gopher to a triceratops
-- **16 karts,** including a teapot, a bathtub, a steam engine and a flying saucer
-- **32 tracks in eight cups,** with 24 optional forks, a tidal route and a song for every course
+- **18 karts,** including a teapot, a bathtub, a steam engine and a flying saucer
+- **32 tracks in eight cups,** with 24 optional forks, a tidal route and a song for every course, and all of it again in a mirror
 - **Four speed classes,** from 50cc to 200cc, with trophies to win in each
 - **Time trials,** with medals to win on every track and ghosts to race and share
+- **Battle mode,** popping balloons in a castle courtyard
+- **24 parts to win,** from a lunar rover to a coat of lava
 - **17 items,** most of which can be aimed, dodged or blocked
 - **Split screen for up to four,** on controllers or a shared keyboard
 - **One file to download,** with nothing to install and no account
 
-[Play it](#play-it) · [Controls](#controls) · [Time trials](#time-trials) · [Garage](#garage) · [Items](#items) · [Work on it](#work-on-it) · [License](#license)
+[Play it](#play-it) · [Controls](#controls) · [Time trials](#time-trials) · [Battle](#battle) · [Garage](#garage) · [Items](#items) · [Work on it](#work-on-it) · [License](#license)
 
 ![All sixteen racers in the karts they start with](docs/karts.jpg)
 
@@ -72,6 +74,7 @@ If the prompts show A and B, set **Options > Button labels** to PlayStation.
 - **Glide:** blue ramps launch you into the air and a wing opens by itself. Climbing is slower and
   diving is faster. Steer through the gold hoops for a boost. Attacks still reach you up there, and
   a hit costs height.
+- **Spin turn:** accelerate, brake and steer together to spin on the spot.
 - **Coins:** each one you carry, up to ten, raises your top speed a little. Being hit knocks three out,
   and anyone can pick them up.
 - **Slipstream:** tuck in close behind another kart for a moment and you are slung forward.
@@ -110,6 +113,9 @@ fierce. **Single Race** is one track of your choice. **Split screen** seats two 
 Pick a speed class before you race. 50cc is gentle, 150cc is the standard, and 200cc is fast enough that you
 will need the brakes. Each cup has a trophy to win in every class, and best laps are kept for each one.
 
+**Mirror**, on the cup and track pages, swaps left and right on every track. Mirrored races have trophies, medals and
+best laps of their own.
+
 **Rivals** sets how good the computer drivers are. All of them follow a racing line, drift, collect coins, use slipstreams
 and choose when to use an item. Better ones make fewer mistakes.
 
@@ -137,6 +143,17 @@ Your best runs are in `~/.local/share/ultra-kart/ghosts`, one small file for eac
 `coral-coast-150cc.ukg`. Send one to a friend, who can drop it on the game's window or put it in the `friends`
 folder beside their own. Rename the file to change the name it goes by.
 
+## Battle
+
+![A battle in the Castle Courtyard](docs/battle.jpg)
+
+Everyone starts in the Castle Courtyard with three balloons. Hit somebody with an item, or ram them while boosting, to
+pop one and score. Lose all three and you are soon back with fresh ones, one point down. Whoever has the most
+when time runs out wins.
+
+The Grapple Hook steals a balloon from close range, and a Crown Comet goes for the leader. Battles
+last two, three or five minutes, alone against seven rivals or with friends in split screen.
+
 ## Garage
 
 ![Choosing a kart alone and on a shared screen](docs/kart-setup.jpg)
@@ -147,7 +164,7 @@ everyone can edit at once. Press **Back** to unlock your kart while another driv
 choosing. The standalone Garage is also available from the title screen.
 
 Highlight **Tires** to see the wheels deploy and inspect their illuminated tread.
-All 12 designs have their own texture and trail color. [See the full set](docs/hover-tires.jpg).
+All 14 designs have their own texture and trail color. [See most of them](docs/hover-tires.jpg).
 
 Each racer keeps their own kart. Bodies, tires and wings change how it drives. Everything else is for looks.
 
@@ -163,18 +180,39 @@ No racer or part is better than another. Each gives up something for what it doe
 
 | Slot | Choices |
 |---|---|
-| Body | 16: Dart, Brute, Comet, Bubble, Hopper, Hauler, Teapot, Mainframe, Vintage, Wedge, Banana, Saucer, Tub, Rocket, Loco, Tractor |
-| Tires | 12, from slicks and mud tires to compact discs and doughnuts |
-| Wing | 11, or none. One is a rubber duck |
-| Glider | 5: Delta, Parasol, Bat Wing, Paper Plane, Biplane |
-| Antenna | 11 things to wave about on the end of it, or none |
+| Body | 18: Dart, Brute, Comet, Bubble, Hopper, Hauler, Teapot, Mainframe, Vintage, Wedge, Banana, Saucer, Tub, Rocket, Loco, Tractor, Rover, Swan |
+| Tires | 14, from slicks and mud tires to compact discs and doughnuts |
+| Wing | 13, or none. One is a rubber duck |
+| Glider | 7: Delta, Parasol, Bat Wing, Paper Plane, Biplane, Butterfly, Balloons |
+| Antenna | 15 things to wave about on the end of it, or none |
 | Number | 1 to 99, or none |
 | Underglow | 36 colors, or off |
 | Paint, trim, rims | 36 colors each, and chrome for the rims |
-| Finish | 12, including metallic, pearl, carbon and chameleon |
-| Pattern | 18, including flames, camo, tiger stripes and circuit board |
+| Finish | 18, including metallic, pearl, carbon and chameleon |
+| Pattern | 24, including flames, camo, tiger stripes and circuit board |
 
 **Random** builds a surprise, and **Reset** brings back the racer's own kart.
+
+### Parts to win
+
+![Lava, Galaxy and Aurora finishes, with the Rover body and the Trophy and Phoenix wings](docs/prizes.jpg)
+
+The last few choices in most slots have a padlock until you win them. You can look at them on your kart, and the garage
+says what each one takes. Any speed class counts unless it says otherwise, and so do mirrored races.
+
+| Win | Get |
+|---|---|
+| Kernel, Compiler, Terminal, Daemon Cup | Disco Ball antenna, Bricks pattern, Frost finish, Lava finish |
+| Patch, Socket, Cluster, Root Cup | Plaid pattern, Gem tires, Galaxy finish, Rover body |
+| Every cup | Trophy wing |
+| A cup at 200cc | Web pattern |
+| A mirrored cup, every mirrored cup | Butterfly glider, Planet antenna |
+| 1, 6, 12, 20 time trial medals | Sunburst pattern, Pineapple antenna, Pinwheel tires, Balloons glider |
+| 32, 48, 72 time trial medals | Phoenix wing, Swan body, Aurora finish |
+| 1, 4, 8, 16, 32 time trial golds | Medal antenna, Dazzle pattern, Hologram finish, Comets pattern, Solid Gold finish |
+
+A gold counts as three medals, since you win the bronze and silver with it. None of these parts is faster than the
+rest. Trophies and medals you already have count.
 
 ## Items
 
@@ -260,6 +298,8 @@ tracing, and a restart after choosing it.
 | `src/items.rs` | Items and the odds of getting them |
 | `src/ai.rs` | Computer drivers |
 | `src/trial.rs` | Time trials, and recording and replaying ghosts |
+| `src/battle.rs`, `src/arena.rs` | Battle mode, and the places for it |
+| `src/unlocks.rs` | Parts to win, and what wins them |
 | `src/world.rs` | Putting a world together, and what moves in it |
 | `src/rays.rs` | Ray traced reflections |
 | `src/visual.rs` | Putting karts together from parts, and driver animation |
@@ -298,7 +338,7 @@ Racers are sculpted: `art/sculpt.py` has the tools, `art/anatomy.py` the eyes, m
 
 To add a kart body, write a function for it in `art/garage.py`, then add a line to `BODIES` in `src/racers.rs`.
 For a new tire, also define its luminous tread in `src/visual/hover.rs`. Wings, gliders and antennas work the same way as bodies. Add new ones at the end of their list, because saved karts
-go by position.
+go by position. A part that has to be won is made in `art/prizes.py` and also needs a line in `src/unlocks.rs`.
 
 ### Releases
 

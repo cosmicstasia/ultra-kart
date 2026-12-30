@@ -95,6 +95,8 @@ pub struct Kart {
     /// Seconds in the current slide.
     pub drift_t: f32,
     /// Angle between where the kart points and where it is going, positive when sliding right.
+    /// How far into a spin turn, 0 to 1.
+    pub pivot: f32,
     pub slip: f32,
     /// Hugging the inside edge of a bend, which charges faster.
     pub apex: bool,
@@ -204,6 +206,7 @@ impl Kart {
             drift_window: 0.,
             drift_t: 0.,
             slip: 0.,
+            pivot: 0.,
             apex: false,
             chain: 0,
             chain_t: 0.,
@@ -266,7 +269,7 @@ impl Kart {
         self.ev.boost = true;
     }
     pub fn touch_pads(&mut self, t: &Track) {
-        if self.grounded && self.boost_t < 0.8 && t.pads.iter().any(|&(s, d)| {
+        if self.grounded && (t.arena.is_none() || self.pos.y < 1.) && self.boost_t < 0.8 && t.pads.iter().any(|&(s, d)| {
             (0. ..5.).contains(&t.delta(s, self.s)) && (self.lat - d).abs() < 2.4
         }) {
             self.boost(1.1);
@@ -346,7 +349,8 @@ impl Kart {
                 }
                 Act::Vent if b.live && near && self.vy < 6. => self.throw(13.),
                 Act::Spring if near && self.vy <= 1. => {
-                    self.throw(11.5);
+                    // In an arena, up to the next floor
+                    self.throw(if track.arena.is_some() { 19.2 } else { 11.5 });
                     self.boost(0.45);
                 }
                 Act::Flame | Act::Bolt if b.live && x.hypot(off) < Track::reach(m) + 0.3 && up < 3.2 => {
@@ -359,6 +363,35 @@ impl Kart {
                 }
                 _ => {}
             }
+        }
+    }
+    /// Slide along, or bounce off, the walls of an arena.
+    fn walls(&mut self, a: &crate::arena::Arena) {
+        let Some(out) = a.push(self.pos, RADIUS) else { return };
+        // Coming down beside a ledge, ease away from it rather than jump
+        self.pos += out.clamp_length_max(0.4);
+        let n = out.normalize();
+        let v = heading(self.travel) * self.speed + self.knock;
+        let into = -v.dot(n);
+        if into <= 0. {
+            return;
+        }
+        self.ev.bump = self.ev.bump.max(into);
+        let along = v + n * into;
+        let loss = 1. - (into / 34.).min(0.55) * self.stats.toss();
+        if along.length() > 4. && self.speed > 0. && into < along.length() * 1.8 {
+            let turn = wrap_angle(yaw_of(along) - self.yaw);
+            if turn.abs() < 1.6 {
+                self.yaw += turn * 0.2;
+            }
+            self.travel = yaw_of(along);
+            self.speed = along.length() * loss;
+        } else {
+            self.speed *= -0.25;
+        }
+        self.knock = n * (into * 0.4).min(7.);
+        if into > 11. {
+            self.spoil();
         }
     }
     /// Straight up, with time for a trick.
@@ -449,6 +482,21 @@ impl Kart {
         if self.respawn_t > 0. {
             self.hover = 0.;
             self.respawn_t -= dt;
+            if let Some(a) = &track.arena {
+                // Lowered into the arena wherever the battle has put it
+                self.pos.y = a.floor(self.pos) + self.respawn_t.max(0.) * 1.6;
+                self.speed = 0.;
+                self.vy = 0.;
+                self.knock = Vec3::ZERO;
+                self.travel = self.yaw;
+                self.grounded = true;
+                (self.s, self.lat) = track.locate(self.pos, self.s);
+                if self.respawn_t <= 0. {
+                    self.pos.y = a.floor(self.pos);
+                    self.safe_t = 1.8;
+                }
+                return;
+            }
             let f = track.frame(self.s);
             self.lat = 0.;
             self.yaw = yaw_of(f.tan);
@@ -468,6 +516,9 @@ impl Kart {
         }
 
         // --- Speed ---
+        if !self.grounded {
+            self.pivot = 0.;
+        }
         let mut top = BASE_SPEED * mix(1., st.speed, STRETCH) * self.pace * (1. + 0.006 * self.coins as f32);
         if self.offroad && !self.boosting() && self.grounded {
             top *= st.offroad.min(0.92);
@@ -514,7 +565,11 @@ impl Kart {
                 // The heavier the kart, the longer it carries what a boost gave it
                 self.speed = damp(self.speed, top, if self.offroad || wet > 0.35 { 3. } else { 1.6 * st.toss().powf(0.6) }, dt);
             }
-            if inp.brake > 0.05 && gas < 0.9 {
+            // Gas and brake together, with the wheel over, spin the kart round on the spot
+            self.pivot = damp(self.pivot, (inp.gas > 0.6 && inp.brake > 0.6 && inp.steer.abs() > 0.3 && self.boost_t <= 0. && self.drift_dir == 0. && self.speed > -3.) as i32 as f32, 14., dt);
+            if self.pivot > 0.5 {
+                self.speed = if self.speed > 6. { self.speed - 38. * dt } else { damp(self.speed, 3.2, 8., dt) };
+            } else if inp.brake > 0.05 && gas < 0.9 {
                 if self.speed > 0.5 {
                     self.speed = (self.speed - 38. * inp.brake * dt).max(0.);
                 } else {
@@ -524,8 +579,11 @@ impl Kart {
                 self.speed = damp(self.speed, 0., 0.7, dt);
             }
             let f = track.frame(self.s);
-            let along = heading(self.travel).dot(f.tan);
-            self.speed -= f.grade * along * 7. * dt;
+            let rise = match &track.arena {
+                Some(a) => -heading(self.travel).dot(a.normal(self.pos)),
+                None => f.grade * heading(self.travel).dot(f.tan),
+            };
+            self.speed -= rise * 7. * dt;
         }
 
         // --- Steering and drifting ---
@@ -574,7 +632,7 @@ impl Kart {
                 if t > 0. {
                     // Straightening up along the road carries more speed out of the bend
                     let out = wrap_angle(self.yaw - yaw_of(track.frame(self.s + self.speed * 0.25).tan));
-                    if out.abs() < 0.3 && !self.offroad {
+                    if out.abs() < 0.3 && !self.offroad && track.arena.is_none() {
                         t *= 1.35;
                         self.ev.clean = true;
                     }
@@ -599,7 +657,7 @@ impl Kart {
             let inward = self.steer * self.drift_dir;
             let bite = if inward > 0. { mix(0.8, 1.85, inward) } else { mix(0.8, 0.12, -inward) };
             let mut rate = self.drift_dir * bite * st.handling;
-            if self.assist {
+            if self.assist && track.arena.is_none() {
                 let off = wrap_angle(self.travel - yaw_of(road.tan));
                 let want = road.curv * self.speed + off * 1.4 - (self.lat / road.hw) * 0.5;
                 rate = mix(rate, want.clamp(-2.2, 2.2), 0.5);
@@ -607,7 +665,8 @@ impl Kart {
             rate * smooth(-0.12, 0.16, self.drift_t)
         } else {
             let bite = (self.speed.abs() / 9.).min(1.) * mix(1.75, 1.15, (self.speed / 32.).clamp(0., 1.));
-            self.steer * bite * st.handling * if self.speed < 0. { -1. } else { 1. }
+            let rate = self.steer * bite * st.handling * if self.speed < 0. { -1. } else { 1. };
+            mix(rate, self.steer * 3.7 * st.handling, self.pivot * smooth(15., 8., self.speed))
         };
         self.yaw -= rate * dt * if self.grounded { 1. } else if self.glide { 0.72 } else { 0.45 };
         let grip = match (self.grounded, self.spin_t > 0., self.drift_dir != 0.) {
@@ -733,18 +792,23 @@ impl Kart {
                 }
             }
         }
+        if let Some(a) = &track.arena {
+            self.walls(a);
+            (self.s, self.lat) = track.locate(self.pos, self.s);
+        }
         self.machines(track);
         self.offroad = self.lat.abs() > f.hw + 0.5;
 
         // --- Vertical ---
-        let ground = track.ground(self.s, self.lat).filter(|g| self.pos.y > g - 2.);
+        let ground = track.floor(self.pos, self.s, self.lat).filter(|g| self.pos.y > g - 2.);
         match ground {
             Some(g) if self.grounded && self.pos.y - g < 0.3 + self.hover * 0.65 => {
                 let climb = (g - self.pos.y) / dt;
                 self.vy = damp(self.vy, climb.clamp(-14., 14.), 30., dt);
                 self.pos.y = g;
                 self.air = 0.;
-                self.from_ramp = track.ramp_height(self.s, self.lat) > 0.6;
+                // Any ledge will do for a trick in an arena
+                self.from_ramp = track.arena.is_some() && g > 1. || track.ramp_height(self.s, self.lat) > 0.6;
             }
             g => {
                 self.grounded = false;
@@ -776,6 +840,9 @@ impl Kart {
                     self.vy -= GRAVITY * track.gravity * dt;
                 }
                 self.pos.y += self.vy * dt;
+                if self.vy > 0. && track.arena.as_ref().and_then(|a| a.ceiling(self.pos)).is_some_and(|c| self.pos.y > c - 1.6) {
+                    self.vy = 0.;
+                }
                 if let Some(g) = g
                     && self.pos.y <= g
                 {

@@ -224,6 +224,8 @@ pub struct TrackDef {
     pub tidal: &'static [Tidal],
     /// Level of the look's liquid at low and high tide.
     pub tide: (f32, f32),
+    /// An open floor for battles instead of a road.
+    pub arena: Option<&'static crate::arena::ArenaDef>,
 }
 /// What a track has unless it says otherwise.
 pub const BASE: TrackDef = TrackDef {
@@ -261,6 +263,7 @@ pub const BASE: TrackDef = TrackDef {
     paved: &[],
     tidal: &[],
     tide: (0., 0.),
+    arena: None,
 };
 
 pub use crate::tracks::TRACKS;
@@ -325,6 +328,7 @@ impl Cut {
 #[derive(Resource, Clone)]
 pub struct Track {
     pub index: usize,
+    pub arena: Option<crate::arena::Arena>,
     pub cut: Option<Cut>,
     pub shoulder: f32,
     pub n: usize,
@@ -600,7 +604,10 @@ pub fn grid_slot(slot: usize) -> (f32, f32) {
 
 impl Track {
     pub fn new(index: usize) -> Self {
-        let d = &TRACKS[index];
+        let d = crate::tracks::def(index);
+        if let Some(a) = d.arena {
+            return Self::open(index, a);
+        }
         let Line { pts: mut dense, starts } = match d.path {
             Path::Points(k, cps) => curve(k, cps),
             Path::Corners(k, c) => turns(&round_off(k, c), d),
@@ -696,6 +703,7 @@ impl Track {
         let pads = d.pads.iter().map(|&(s, lat)| (s, lat * hw[at(s / len)])).collect();
         let mut t = Self {
             index,
+            arena: None,
             cut: None,
             coins: vec![],
             shoulder: d.shoulder,
@@ -757,6 +765,58 @@ impl Track {
         }
         t.coins = t.mint();
         t
+    }
+
+    /// An arena, laid out as a straight road wide enough to hold all of it. The lowest floor is the road.
+    fn open(index: usize, def: &'static crate::arena::ArenaDef) -> Self {
+        // Long enough that nobody is ever near the ends, which meet
+        let len = def.half.1 * 8.;
+        let n = (len / DS).round() as usize;
+        let ds = len / n as f32;
+        let s = |z: f32| len / 2. - z;
+        Self {
+            index,
+            arena: Some(crate::arena::Arena::new(def)),
+            cut: None,
+            shoulder: 0.,
+            n,
+            ds,
+            len,
+            pos: (0..n).map(|i| Vec3::new(0., 0., len / 2. - i as f32 * ds)).collect(),
+            tan: vec![Vec3::NEG_Z; n],
+            hw: vec![def.half.0; n],
+            bank: vec![0.; n],
+            curv: vec![0.; n],
+            rail: vec![false; n],
+            line: vec![0.; n],
+            ramps: vec![],
+            pads: def.pads.iter().map(|p| (s(p.1), p.0)).collect(),
+            boxes: def.boxes.iter().map(|b| (s(b.2), b.0)).collect(),
+            coins: vec![],
+            blocks: vec![],
+            movers: vec![],
+            machines: def.springs.iter().map(|p| Machine { s: s(p.1), d: p.0, act: Act::Spring, every: 1., phase: 0. }).collect(),
+            zones: vec![],
+            gap: vec![false; n],
+            glides: vec![],
+            hoops: vec![],
+            ice: vec![false; n],
+            loose: vec![0.; n],
+            bridge: vec![0.; n],
+            tidal: vec![],
+            surf: vec![],
+            paved: vec![],
+            gravity: 1.,
+            starts: vec![0.],
+        }
+    }
+    /// Height of whatever a kart at `p` is over. Roads ignore how high it is.
+    pub fn floor(&self, p: Vec3, s: f32, d: f32) -> Option<f32> {
+        self.arena.as_ref().map(|a| a.floor(p)).or_else(|| self.ground(s, d))
+    }
+    /// Which way is up for a kart at `p`.
+    pub fn up(&self, p: Vec3, s: f32, d: f32) -> Vec3 {
+        self.arena.as_ref().map_or_else(|| self.normal(s, d), |a| a.normal(p))
     }
 
     fn build_cut(&mut self) {
@@ -863,7 +923,7 @@ impl Track {
     }
 
     pub fn def(&self) -> &'static TrackDef {
-        &TRACKS[self.index]
+        crate::tracks::def(self.index)
     }
     /// The lap fraction of an `at`, which may count segments.
     pub fn frac(&self, at: f32) -> f32 {
@@ -1058,6 +1118,9 @@ impl Track {
     /// Track coordinates (s, lateral) near a known `hint`. Searching locally keeps
     /// karts on the right deck where the track crosses over itself.
     pub fn locate(&self, p: Vec3, hint: f32) -> (f32, f32) {
+        if self.arena.is_some() {
+            return (self.len / 2. - p.z, p.x);
+        }
         let h = (hint.rem_euclid(self.len) / self.ds) as usize;
         let i = (0..25)
             .map(|k| (h + self.n + k - 12) % self.n)
@@ -1170,6 +1233,11 @@ impl Track {
     }
     /// Distance to the nearest centreline sample, and its index.
     pub fn nearest(&self, x: f32, z: f32) -> (f32, usize) {
+        if let Some(a) = &self.arena {
+            // As far past the half-width as it is past the walls
+            let (hx, hz) = a.def.half;
+            return ((x.abs() - hx).max(z.abs() - hz) + hx, self.at(self.len / 2. - z.clamp(-hz * 3.9, hz * 3.9)));
+        }
         self.nearest_of(x, z, |_| true)
     }
     fn nearest_of(&self, x: f32, z: f32, ok: impl Fn(usize) -> bool) -> (f32, usize) {
@@ -1196,6 +1264,9 @@ impl Track {
         (best.sqrt(), bi)
     }
     pub fn inside(&self, x: f32, z: f32) -> bool {
+        if let Some(a) = &self.arena {
+            return x.abs() < a.def.half.0 && z.abs() < a.def.half.1;
+        }
         let mut r = false;
         for i in 0..self.n {
             let (a, b) = (self.pos[i], self.pos[(i + 1) % self.n]);
@@ -1206,11 +1277,21 @@ impl Track {
         r
     }
     pub fn bounds(&self) -> (Vec2, Vec2) {
+        if let Some(a) = &self.arena {
+            return (-Vec2::from(a.def.half), Vec2::from(a.def.half));
+        }
         self.pos.iter().fold((Vec2::MAX, Vec2::MIN), |(a, b), p| (a.min(p.xz()), b.max(p.xz())))
     }
 
     /// Scenery ground height. Under the road corridor it sinks out of sight.
     pub fn terrain(&self, x: f32, z: f32) -> f32 {
+        if self.arena.is_some() {
+            // The castle stands on a hill, with others beyond
+            let (d, i) = self.nearest(x, z);
+            let out = d - self.hw[i];
+            let far = fbm(x * 0.008 + 40., z * 0.008 - 40., 4, 0);
+            return -1.4 - 15. * smooth(4., 60., out) + 6. * (fbm(x * 0.03, z * 0.03, 3, 0) - 0.5) * smooth(8., 40., out) + 95. * far * smooth(90., 260., out);
+        }
         // Raised decks do not pull the ground up with them
         let (dist, i) = self.nearest_of(x, z, |i| self.bridge[i] == 0.);
         let road = self.pos[i].y;

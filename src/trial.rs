@@ -51,6 +51,7 @@ impl Snap {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tape {
     pub track: usize,
+    /// An entry of `race::BOOKS`: the speed class, and whether it was mirrored.
     pub class: usize,
     pub racer: usize,
     pub build: Build,
@@ -141,7 +142,7 @@ impl Tape {
         let len = f32::from_bits(r.u32()?);
         let n = r.u32()? as usize;
         let sound = track < TRACKS.len()
-            && class < CLASS.len()
+            && class < BOOKS
             && build.0.iter().zip(SLOTS).all(|(a, s)| *a < s.1)
             && laps[0] > 0
             && laps[0] < laps[1]
@@ -203,7 +204,8 @@ fn medals() -> &'static HashMap<(usize, usize, usize), (&'static [u8], f32)> {
     })
 }
 pub fn goal(track: usize, class: usize, medal: usize) -> Option<f32> {
-    medals().get(&(track, class, medal)).map(|m| m.1)
+    // A mirror changes nothing about how fast a track is
+    medals().get(&(track, class % CLASS.len(), medal)).map(|m| m.1)
 }
 /// How many medals a time is worth.
 pub fn earned(track: usize, class: usize, time: f32) -> usize {
@@ -276,7 +278,7 @@ pub fn folder() -> Option<PathBuf> {
 /// What a player's own best is saved as, such as `coral-coast-150cc`.
 fn stem(track: usize, class: usize) -> String {
     let name: String = TRACKS[track].name.chars().filter(|c| *c != '\'').map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
-    format!("{name}-{}", CLASS[class].0)
+    format!("{name}-{}", book_name(class).to_lowercase().replace(' ', "-"))
 }
 
 impl Trial {
@@ -284,7 +286,7 @@ impl Trial {
         let mut t = Self { dir, ..default() };
         let Some(dir) = t.dir.clone().filter(|d| d.is_dir()) else { return t };
         for track in 0..TRACKS.len() {
-            for class in 0..CLASS.len() {
+            for class in 0..BOOKS {
                 let tape = Tape::read(&dir.join(stem(track, class) + ".ukg"));
                 if let Some(tape) = tape.filter(|x| (x.track, x.class) == (track, class)) {
                     t.mine.insert((track, class), tape);
@@ -320,6 +322,10 @@ impl Trial {
     pub fn medals(&self, track: usize, class: usize) -> usize {
         self.best(track, class).map_or(0, |t| earned(track, class, t.time()))
     }
+    /// Medals won on every track and in every class together, and how many of those tracks gave a gold.
+    pub fn haul(&self) -> (usize, usize) {
+        self.mine.values().map(|t| earned(t.track, t.class, t.time())).fold((0, 0), |a, m| (a.0 + m, a.1 + (m == 3) as usize))
+    }
     fn next_medal(&self, track: usize, class: usize) -> Option<usize> {
         Some(self.medals(track, class)).filter(|m| *m < 3 && goal(track, class, *m).is_some())
     }
@@ -350,7 +356,7 @@ impl Trial {
     fn tape(&self, who: &Pick, track: usize, class: usize) -> Option<Tape> {
         match who {
             Pick::Mine => self.best(track, class).cloned(),
-            Pick::Medal(m) => Tape::parse(medals().get(&(track, class, *m))?.0),
+            Pick::Medal(m) => Tape::parse(medals().get(&(track, class % CLASS.len(), *m))?.0),
             Pick::Friend(n) => self.friends.iter().find(|f| f.0 == *n && (f.1.track, f.1.class) == (track, class)).map(|f| f.1.clone()),
             _ => None,
         }
@@ -359,7 +365,7 @@ impl Trial {
     fn driver(&self, who: &Pick, track: usize, class: usize) -> Option<(usize, Build)> {
         match who {
             Pick::Mine => self.best(track, class).map(|t| (t.racer, t.build)),
-            Pick::Medal(m) => Tape::head(&mut Reader(medals().get(&(track, class, *m))?.0)).map(|t| (t.0.racer, t.0.build)),
+            Pick::Medal(m) => Tape::head(&mut Reader(medals().get(&(track, class % CLASS.len(), *m))?.0)).map(|t| (t.0.racer, t.0.build)),
             _ => self.tape(who, track, class).map(|t| (t.racer, t.build)),
         }
     }
@@ -415,7 +421,7 @@ impl Trial {
             return "That ghost could not be saved".into();
         }
         self.find_friends();
-        format!("New ghost: {} {}", TRACKS[tape.track].name, CLASS[tape.class].0)
+        format!("New ghost: {} {}", TRACKS[tape.track].name, book_name(tape.class))
     }
 }
 /// Written beside the old file first, so a crash cannot leave half a ghost.
@@ -621,7 +627,7 @@ pub fn run(
         // Judged by the clock everyone sees
         let laps = std::array::from_fn(|i| (trial.splits[i] * 1000.).round() as u32);
         debug_assert!(e > 0.);
-        trial.last = Some(Tape { track: t.index, class: set.class, racer: k.racer, build: k.build, laps, len: t.len, snaps: std::mem::take(&mut trial.snaps) });
+        trial.last = Some(Tape { track: t.index, class: set.book(), racer: k.racer, build: k.build, laps, len: t.len, snaps: std::mem::take(&mut trial.snaps) });
     }
 }
 
@@ -706,7 +712,7 @@ mod tests {
         t.judge(false);
         let mut t = Trial::load(Some(dir.clone()));
         assert_eq!(t.best(27, 1), medal_tape(27, 1, 0).as_ref());
-        assert_eq!(t.medals(27, 1), 1);
+        assert_eq!((t.medals(27, 1), t.haul()), (1, (1, 0)));
         // One named by the game goes by its driver, and one with a name by that
         let mine = dir.join(stem(27, 1) + ".ukg");
         let named = dir.join("Sam.ukg");

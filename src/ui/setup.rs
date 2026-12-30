@@ -20,41 +20,44 @@ impl MenuSel {
         for p in 0..set.humans {
             let input = ctl.each[p];
             let r = set.racers[p];
-            let part = &mut self.parts[p];
-            let build = &mut set.builds[r];
             if input.back {
                 if !self.ready[p] {
+                    (0..set.humans).for_each(|p| self.settle(set, p));
                     return Some(Page::Racer);
                 }
                 self.ready[p] = false;
                 sfx.play(Sfx::Move, 0.5);
             } else if self.ready[p] {
                 continue;
+            } else if input.ok && set.wants(&set.builds[r]).is_some() {
+                sfx.play(Sfx::Clink, 0.7);
+                continue;
             } else if input.ok {
                 self.ready[p] = true;
                 sfx.play(Sfx::Ready, 0.65);
             } else if input.alt {
-                *build = Build::random(&mut race.rng);
+                set.builds[r] = set.random_build(&mut race.rng);
                 sfx.play(Sfx::Pickup, 0.6);
             } else if input.alt2 {
-                *build = RACERS[r].build;
+                set.builds[r] = RACERS[r].build;
                 sfx.play(Sfx::Shoot, 0.4);
             } else if input.menu.y != 0 {
-                *part = (*part as i32 + input.menu.y).rem_euclid(SLOTS.len() as i32) as usize;
+                self.settle(set, p);
+                self.parts[p] = (self.parts[p] as i32 + input.menu.y).rem_euclid(SLOTS.len() as i32) as usize;
                 sfx.play(Sfx::Move, 0.55);
             } else if input.menu.x != 0 {
-                build.cycle(*part, input.menu.x);
+                self.swap(set, p, self.parts[p], input.menu.x);
                 sfx.play(Sfx::Tier, 0.35);
             } else {
                 continue;
             }
             self.built = None;
         }
-        self.ready[..set.humans].iter().all(|v| *v).then_some(if self.grand_prix { Page::Cup } else { Page::Track })
+        self.ready[..set.humans].iter().all(|v| *v).then_some(if self.battle { Page::Arena } else if self.grand_prix { Page::Cup } else { Page::Track })
     }
 }
 
-pub(super) fn show(root: &mut ChildSpawnerCommands, art: &UiArt, sel: &MenuSel, set: &Settings, dev: &Device, karts: &KartArt) {
+pub(super) fn show(root: &mut ChildSpawnerCommands, art: &UiArt, sel: &MenuSel, set: &Settings, dev: &Device, karts: &KartArt, trial: &Trial) {
     let n = set.humans;
     for i in 0..n {
         let [x, y, w, h] = region(i, n, true);
@@ -106,8 +109,9 @@ pub(super) fn show(root: &mut ChildSpawnerCommands, art: &UiArt, sel: &MenuSel, 
                                 BackgroundColor(rgb(c)), BorderColor::all(Color::WHITE)));
                         }
                         let value = b.describe(j).0;
+                        let shut = set.locked(j, b.0[j]).is_some();
                         let value = if selected { format!("< {value} >") } else { value };
-                        p.spawn(txt(art, value, if narrow { 18. } else { 23. }, ink(Color::WHITE)));
+                        p.spawn(txt(art, value, if narrow { 18. } else { 23. }, if shut { Color::srgb(0.32, 0.33, 0.4) } else { ink(Color::WHITE) }));
                     });
                 }
                 if compact {
@@ -123,7 +127,17 @@ pub(super) fn show(root: &mut ChildSpawnerCommands, art: &UiArt, sel: &MenuSel, 
                         }
                     });
                 }
-                if part == TIRES {
+                if let Some(prize) = set.locked(part, b.0[part]) {
+                    let (have, need) = prize.progress(set, trial);
+                    let size = if compact { 18. } else { 24. };
+                    p.spawn(Node { margin: UiRect::top(px(8)), column_gap: px(10), align_items: AlignItems::Center, ..default() }).with_children(|p| {
+                        padlock(p, size * 1.2, HOT);
+                        p.spawn((txt(art, prize.how(), size, Color::WHITE), Node { flex_grow: 1., ..default() }));
+                        if need > 1 {
+                            p.spawn(txt(art, format!("{have}/{need}"), size, SOFT));
+                        }
+                    });
+                } else if part == TIRES {
                     p.spawn((ImageNode::new(karts.tread(b)), Node { width: px(width), height: px(if compact { 28. } else { 54. }),
                         margin: UiRect::top(px(6)), border_radius: BorderRadius::all(px(7)), ..default() }));
                 } else if !compact || !narrow {
@@ -211,5 +225,37 @@ mod tests {
                 assert_eq!(set.builds[p], build);
             }
         }
+    }
+
+    #[test]
+    fn a_part_yet_to_be_won_can_be_seen_but_not_raced() {
+        let mut sel = MenuSel { page: Page::Setup, ..default() };
+        let mut set = Settings { humans: 1, ..default() };
+        let mine = set.builds[0];
+        let (mut race, mut sfx) = (Race::default(), SfxQueue::default());
+        let mut act = |sel: &mut MenuSel, set: &mut Settings, m| {
+            let mut input = Controls::default();
+            input.each[0] = m;
+            sel.configure(set, &input, &mut race, &mut sfx)
+        };
+        let left = || Menu { menu: IVec2::NEG_X, ..default() };
+        // Back past the first body is the last one, which is a prize
+        act(&mut sel, &mut set, left());
+        act(&mut sel, &mut set, left());
+        assert_eq!(set.builds[0].0[BODY] as usize, BODIES.len() - 2);
+        assert_eq!(act(&mut sel, &mut set, Menu { ok: true, ..default() }), None);
+        assert!(!sel.ready[0]);
+        act(&mut sel, &mut set, Menu { menu: IVec2::Y, ..default() });
+        assert_eq!(set.builds[0], mine);
+        // Leaving puts it back too
+        act(&mut sel, &mut set, Menu { menu: IVec2::NEG_Y, ..default() });
+        act(&mut sel, &mut set, left());
+        assert_eq!(act(&mut sel, &mut set, Menu { back: true, ..default() }), Some(Page::Racer));
+        assert_eq!(set.builds[0], mine);
+        // Once won, it stays
+        set.won = u32::MAX;
+        act(&mut sel, &mut set, left());
+        assert_eq!(act(&mut sel, &mut set, Menu { ok: true, ..default() }), Some(Page::Track));
+        assert_eq!(set.builds[0].0[BODY] as usize, BODIES.len() - 1);
     }
 }

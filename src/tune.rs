@@ -104,6 +104,7 @@ fn world(track: usize) -> World {
     w.init_resource::<Hands>();
     w.init_resource::<Used>();
     w.init_resource::<crate::trial::Trial>();
+    w.init_resource::<crate::battle::Battle>();
     w.run_system_once(crate::materials::setup).unwrap();
     w.run_system_once(items::setup_art).unwrap();
     w.insert_resource(Track::new(track));
@@ -289,6 +290,127 @@ pub fn heat(h: &Heat) -> String {
         writeln!(out, "S {} {c} {s}", h.track).unwrap();
     }
     out
+}
+
+/// How a battle between computer drivers went.
+#[derive(Default, Clone, PartialEq, Debug)]
+struct Bout {
+    /// Points, knockouts and times knocked out, by grid slot.
+    sides: [(u32, u32, u32); FIELD],
+    /// Seconds spent going nowhere, backing up, and on the upper level.
+    still: [f32; FIELD],
+    back: [f32; FIELD],
+    high: [f32; FIELD],
+    /// Uses and hits of each item. Rams count as hits with a turbo.
+    used: [u32; Item::ALL.len()],
+    landed: [u32; Item::ALL.len()],
+    /// Where karts stood still.
+    spots: Vec<(i32, i32, i32)>,
+    leads: u32,
+    builds: [usize; FIELD],
+}
+fn bout(arena: usize, difficulty: usize, minutes: f32, mixed: bool, seed: u32) -> Bout {
+    use crate::battle::{self, *};
+    let mut w = world(TRACKS.len() + arena);
+    let mut out = Bout::default();
+    let mut rng = Rng::new(seed * 977 + 5);
+    let mut order: Vec<usize> = (0..CAST).collect();
+    for i in (1..CAST).rev() {
+        order.swap(i, rng.index(i + 1));
+    }
+    for (slot, r) in order.into_iter().take(FIELD).enumerate() {
+        let t = w.resource::<Track>();
+        let mut k = Kart::new(r, if mixed { Build::random(&mut rng) } else { RACERS[r].build }, t, slot);
+        out.builds[slot] = r;
+        line_up(&mut k, t);
+        w.spawn((k, Fighter::new(seed * 131 + slot as u32 * 9, WITS[difficulty]), Transform::default(), Visibility::Inherited));
+    }
+    w.insert_resource(Settings { difficulty, ..default() });
+    let mut race = Race::default();
+    (race.clock, race.autopilot, race.rng) = (-0.5, true, Rng::new(seed * 7919));
+    w.insert_resource(race);
+    w.resource_mut::<Battle>().begin(minutes);
+    w.resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f32(DT));
+    let mut run = Schedule::default();
+    run.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
+    run.add_systems((battle::simulate, hands, items::fire, used, items::powers, items::shots, battle::score, blows, items::tally, items::boxes).chain());
+    let mut karts = w.query::<&Kart>();
+    let mut leader = FIELD;
+    while !w.resource::<Battle>().over {
+        run.run(&mut w);
+        w.resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f32(DT));
+        w.resource_mut::<Particles>().clear();
+        w.insert_resource(SfxQueue::default());
+        for (_, _, it) in std::mem::take(&mut w.resource_mut::<Blows>().0) {
+            out.landed[it as usize] += 1;
+        }
+        for (_, it) in std::mem::take(&mut w.resource_mut::<Used>().0) {
+            out.used[it as usize] += 1;
+        }
+        if w.resource::<Race>().clock < 1. {
+            continue;
+        }
+        for k in karts.iter(&w) {
+            assert!(k.pos.is_finite() && k.pos.y > -1. && k.pos.x.abs() < 60. && k.pos.z.abs() < 60., "slot {} is at {}", k.slot, k.pos);
+            if k.rank == 1 && k.slot != leader {
+                leader = k.slot;
+                out.leads += 1;
+            }
+            out.high[k.slot] += (k.pos.y > 4.) as u8 as f32 * DT;
+            if k.spin_t > 0. || k.respawn_t > 0. || k.squash_t > 0. {
+                continue;
+            }
+            out.back[k.slot] += (k.speed < -1.) as u8 as f32 * DT;
+            if k.speed.abs() < 2.5 && k.pivot < 0.1 {
+                out.still[k.slot] += DT;
+                out.spots.push(((k.pos.x / 4.).round() as i32 * 4, k.pos.y.round() as i32, (k.pos.z / 4.).round() as i32 * 4));
+            }
+        }
+    }
+    let b = w.resource::<Battle>();
+    out.sides = b.sides.map(|s| (s.points, s.knocks, s.falls));
+    out
+}
+
+#[test]
+fn battles_are_lively_and_repeat_exactly() {
+    let runs = par(6, |i| bout(0, i % 3, 2., i > 2, 11 + i as u32));
+    assert_eq!(runs[1], bout(0, 1, 2., false, 12));
+    for r in &runs {
+        let points: u32 = r.sides.iter().map(|s| s.0).sum();
+        assert!(points > 14, "hardly a fight: {r:?}");
+        // Nobody spends a battle nosing into a wall
+        for (still, back) in r.still.iter().zip(r.back) {
+            assert!(still + back < 26., "stuck for {still:.0} s, and backing up for {back:.0} s");
+        }
+    }
+}
+
+/// `cargo test battle_report -- --ignored --nocapture`
+#[test]
+#[ignore = "a report to read"]
+fn battle_report() {
+    for difficulty in 0..3 {
+        let n = 24;
+        let runs = par(n, |i| bout(0, difficulty, 3., i % 2 == 1, 100 + i as u32));
+        let all = (n * FIELD) as f32;
+        let sum = |f: &dyn Fn(&Bout) -> f32| runs.iter().map(f).sum::<f32>();
+        println!("== {} over {n} battles of 3 minutes", DIFFICULTY[difficulty].0);
+        println!("each kart: {:.1} points, {:.1} knocked out, still {:.1} s, backing up {:.1} s, upstairs {:.0} s", sum(&|r| r.sides.iter().map(|s| s.0 as f32).sum()) / all, sum(&|r| r.sides.iter().map(|s| s.2 as f32).sum()) / all, sum(&|r| r.still.iter().sum()) / all, sum(&|r| r.back.iter().sum()) / all, sum(&|r| r.high.iter().sum()) / all);
+        let mut tops: Vec<Vec<u32>> = runs.iter().map(|r| r.sides.iter().map(|s| s.0).collect()).collect();
+        tops.iter_mut().for_each(|t| t.sort_by(|a, b| b.cmp(a)));
+        println!("place by place: {:?}, {:.1} changes of lead", (0..FIELD).map(|i| (tops.iter().map(|t| t[i]).sum::<u32>() as f32 / n as f32 * 10.).round() / 10.).collect::<Vec<_>>(), sum(&|r| r.leads as f32) / n as f32);
+        println!("points by start: {:?}", (0..FIELD).map(|i| (runs.iter().map(|r| r.sides[i].0).sum::<u32>() as f32 / n as f32 * 10.).round() / 10.).collect::<Vec<_>>());
+        for it in Item::ALL {
+            let (u, l) = runs.iter().fold((0, 0), |a, r| (a.0 + r.used[it as usize], a.1 + r.landed[it as usize]));
+            println!("   {:14} used {u:5}  landed {l:5}  {:.2}", format!("{it:?}"), l as f32 / u.max(1) as f32);
+        }
+        let mut at: std::collections::HashMap<(i32, i32, i32), u32> = default();
+        runs.iter().flat_map(|r| &r.spots).for_each(|s| *at.entry(*s).or_default() += 1);
+        let mut at: Vec<_> = at.into_iter().collect();
+        at.sort_by_key(|a| std::cmp::Reverse(a.1));
+        println!("stuck at (seconds): {:?}", at.iter().take(14).map(|(p, n)| (*p, n / 60)).collect::<Vec<_>>());
+    }
 }
 
 /// The seconds a lone kart takes over two laps, for comparing parts.

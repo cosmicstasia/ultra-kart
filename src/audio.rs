@@ -1,6 +1,6 @@
 //! Music, tunes and engines are synthesised at startup. Knocks, splashes, crowds and weather are
 //! public domain recordings, prepared by `art/sounds.py`.
-use crate::{kart::*, manner::*, race::*, track::TRACKS, util::*};
+use crate::{kart::*, manner::*, race::*, tracks::{ARENAS, TRACKS}, util::*};
 use bevy::{audio::Volume, prelude::*};
 use std::{
     f32::consts::TAU,
@@ -50,15 +50,16 @@ pub enum Sfx {
     Strike,
     Bass,
     Dive,
+    Pop,
     /// A racer, by number, making themselves heard.
     Say(usize, Say),
 }
-const ALL: [Sfx; 39] = {
+const ALL: [Sfx; 40] = {
     use Sfx::*;
     [
         Beep, Go, Boost, Hop, Tier, Bump, Hit, Boom, Pickup, Ready, Shoot, Splat, Shield, Clink, Pulse, Overdrive, Trick, Lap,
         Win, Lose, Fall, Move, Select, Phantom, Wind, Swarm, Warn, Slam, Steam, Zap, Boing, Crash,
-        Splash, Rocket, Cheer, Coin, Strike, Bass, Dive,
+        Splash, Rocket, Cheer, Coin, Strike, Bass, Dive, Pop,
     ]
 };
 
@@ -266,6 +267,12 @@ fn synth(s: Sfx) -> Vec<f32> {
             ph += (1140. - t * 660.) / SR;
             let pulse = (t * (3. + 2. * t)).fract();
             (sin(ph) + 0.28 * sin(2. * ph)) * 0.23 * smooth(0., 0.06, pulse) * smooth(0.7, 0.3, pulse)
+        }),
+        // Taut rubber letting go: a crack, then a puff of air
+        Sfx::Pop => tone(0.3, |t, r| {
+            let crack = r.range(-1., 1.) * (-t * 160.).exp() + sin(t * (900. - 2600. * t)) * (-t * 70.).exp();
+            let puff = r.range(-1., 1.) * (-t * 26.).exp() * 0.22;
+            (crack * 1.1 + puff).tanh() * 0.8
         }),
         Sfx::Warn => tone(0.34, |t, _| (sq(t * 990.) * 0.12 + sin(t * 990.) * 0.25) * if (t * 9.).fract() < 0.55 { 1. } else { 0. }),
         // Two coins struck together, the second a little after
@@ -903,10 +910,10 @@ pub fn compose(tune: &Tune) -> (Vec<f32>, Vec<f32>) {
     (l, r)
 }
 
-/// One for each track, then the theme.
-const SONGS: usize = TRACKS.len() + 1;
+/// One for each track, then the menus', then one for each arena.
+const SONGS: usize = TRACKS.len() + 1 + ARENAS.len();
 fn song(i: usize) -> &'static Tune {
-    TRACKS.get(i).map_or(&THEME, |t| &t.tune)
+    TRACKS.get(i).or_else(|| ARENAS.get(i.wrapping_sub(TRACKS.len() + 1))).map_or(&THEME, |t| &t.tune)
 }
 
 #[derive(Resource)]
@@ -981,7 +988,7 @@ pub fn play(mut c: Commands, mut bank: ResMut<Bank>, mut q: ResMut<SfxQueue>) {
 pub fn music(
     mut c: Commands,
     mut bank: ResMut<Bank>,
-    (set, sel): (Res<Settings>, Res<crate::ui::MenuSel>),
+    (set, sel, battle): (Res<Settings>, Res<crate::ui::MenuSel>, Res<crate::battle::Battle>),
     mut a: ResMut<Assets<AudioSource>>,
     race: Res<Race>,
     screen: Res<State<Screen>>,
@@ -997,7 +1004,7 @@ pub fn music(
         bank.music[i] = Some(a.add(w));
     }
     // The menus and prize-givings have the theme, and a track's own song starts with the look round it
-    let i = if matches!(*screen.get(), Screen::Race | Screen::Results) || sel.leaving() { set.track } else { TRACKS.len() };
+    let i = if matches!(*screen.get(), Screen::Race | Screen::Results) || sel.leaving() { if battle.on { TRACKS.len() + 1 + battle.arena } else { set.track } } else { TRACKS.len() };
     // Browsing quickly past tracks should not write a song for each
     *calm = if calm.0 == i { (i, calm.1 + time.delta_secs()) } else { (i, 0.) };
     if !bank.asked[i] && (calm.1 > 0.45 || bank.playing.is_none()) {
@@ -1027,7 +1034,7 @@ pub fn music(
     let duck = if race.paused { 0.35 } else if *screen.get() == Screen::Race { 1. } else { 0.7 };
     // The band hurries once a player is on the last lap
     let racing = *screen.get() == Screen::Race && set.laps > 1;
-    let last = racing && track.is_some_and(|t| karts.iter().any(|k| k.finish.is_none() && k.progress >= (set.laps - 1) as f32 * t.len));
+    let last = *screen.get() == Screen::Race && battle.on && battle.left < 30. || racing && !battle.on && track.is_some_and(|t| karts.iter().any(|k| k.finish.is_none() && k.progress >= (set.laps - 1) as f32 * t.len));
     for mut s in &mut sink {
         s.set_speed(if last { 1.1 } else { 1. });
         s.set_volume(Volume::Linear(set.music as f32 / 10. * 0.55 * duck));
@@ -1072,7 +1079,7 @@ pub fn loops(
     for (l, mut x) in &mut s {
         let r = &mut rev[l.0].1;
         let k = who(l.0);
-        let slide = k.filter(|k| on && k.grounded && (k.drift_dir != 0. || k.spin_t > 0.2));
+        let slide = k.filter(|k| on && k.grounded && (k.drift_dir != 0. || k.spin_t > 0.2 || k.pivot > 0.5));
         // Tires cry louder the further round the kart is
         *r = damp(*r, slide.map_or(0., |k| 0.07 + 0.16 * (k.slip.abs() / 0.45).min(1.)) * share, 14., dt);
         x.set_volume(Volume::Linear(*r));

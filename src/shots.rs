@@ -2,7 +2,8 @@
 //!
 //! `ultra-kart --shots OUT_DIR --at 0.5,6,12 [--menu] [--track N] [--racer N] [--build 0,0,0,0,0,0,0,0,0,0,0,0]
 //! [--quality N] [--class N] [--res N] [--laps N] [--labels N] [--give ITEM] [--rival-give ITEM] [--keys TIME:KEY,...] [--moments NAME,...]
-//! [--inputs TIME:PLAYER:BUTTON,...] [--players N] [--side] [--assist] [--short] [--live] [--watch] [--hz 20..60] [--clean] [--zoom N] [--trial MEDAL]`
+//! [--inputs TIME:PLAYER:BUTTON,...] [--players N] [--side] [--assist] [--short] [--live] [--watch] [--hz 20..60] [--clean] [--zoom N] [--trial MEDAL]
+//! [--mirror] [--arena N] [--minutes 0..2] [--eyes X,Y,Z,X,Y,Z;...]`
 use crate::{kart::TIERS, race::*, racers::*, track::TRACKS};
 use bevy::{
     app::ScheduleRunnerPlugin,
@@ -52,6 +53,10 @@ pub struct Plan {
     short: bool,
     /// A time trial, against the ghost of this medal.
     trial: Option<usize>,
+    /// A battle in this arena.
+    arena: Option<usize>,
+    /// Look from one place at another instead of following a kart: one pair for each picture.
+    pub eyes: Vec<[f32; 6]>,
     /// Draw this many times larger, to find what each pixel costs.
     zoom: u32,
 }
@@ -60,6 +65,10 @@ impl Plan {
     /// Whether saved ghosts are wanted. Set XDG_DATA_HOME to use some other than your own.
     pub fn ghosts(&self) -> bool {
         self.trial.is_some()
+    }
+    /// What to build first.
+    pub fn place(&self) -> usize {
+        self.arena.map_or(self.settings.track, |a| TRACKS.len() + a)
     }
     pub fn from_args() -> Option<Self> {
         let a: Vec<String> = std::env::args().collect();
@@ -70,11 +79,15 @@ impl Plan {
             track: num("--track", 0).min(TRACKS.len() - 1),
             racers: { let r = num("--racer", 0); std::array::from_fn(|i| (r + i * 3) % CAST) },
             humans: num("--players", 1).clamp(1, 4),
+            unsaved: true,
+            won: (1u32 << num("--won", 0).min(crate::unlocks::COUNT)) - 1,
             stacked: !a.iter().any(|x| x == "--side"),
             assist: a.iter().any(|x| x == "--assist"),
             quality: num("--quality", 1).min(3),
             res: num("--res", 1).min(crate::view::STEPS.len()),
             laps: num("--laps", 3),
+            mirror: a.iter().any(|a| a == "--mirror"),
+            minutes: num("--minutes", 1).min(crate::battle::LONG.len() - 1),
             class: num("--class", 2).min(CLASS.len() - 1),
             labels: num("--labels", 0).min(4),
             ..default()
@@ -107,6 +120,8 @@ impl Plan {
             gpu: (0., 0),
             short: a.iter().any(|x| x == "--short"),
             trial: get("--trial").and_then(|v| v.parse().ok()),
+            arena: get("--arena").and_then(|v| v.parse().ok()),
+            eyes: get("--eyes").map(|v| v.split(';').filter_map(|e| e.split(',').filter_map(|v| v.parse().ok()).collect::<Vec<f32>>().try_into().ok()).collect()).unwrap_or_default(),
             zoom: num("--zoom", 1).clamp(1, 6) as u32,
             keys: get("--keys")
                 .map(|k| {
@@ -201,7 +216,7 @@ pub fn drive(
     mut set: ResMut<Settings>,
     mut karts: Query<(&mut crate::kart::Kart, Has<Player>)>,
     mut roots: Query<&mut Visibility, With<crate::ui::ScreenRoot>>,
-    (mut cup, mut trial): (ResMut<Cup>, ResMut<crate::trial::Trial>),
+    (mut cup, mut trial, mut battle): (ResMut<Cup>, ResMut<crate::trial::Trial>, ResMut<crate::battle::Battle>),
     track: Option<Res<crate::track::Track>>,
 ) {
     race.autopilot = !p.live || p.watch;
@@ -225,6 +240,9 @@ pub fn drive(
             trial.on = true;
             trial.pick = if m < 3 { crate::trial::Pick::Medal(m) } else { default() };
         }
+        if let Some(a) = p.arena {
+            (battle.on, battle.arena) = (true, a);
+        }
         next.set(Screen::Race);
         return;
     }
@@ -244,6 +262,8 @@ pub fn drive(
         let mut order: Vec<_> = karts.iter().map(|k| (!k.1, k.0.racer)).collect();
         order.sort_unstable();
         cup.score(&order.into_iter().map(|o| o.1).collect::<Vec<_>>());
+        let book = set.book();
+        set.trophies[id][book] = 1;
         next.set(Screen::Podium);
     }
     let t = (p.frame - 4) as f32 / p.hz as f32;
@@ -341,5 +361,14 @@ pub fn drive(
             }
             exit.write(AppExit::Success);
         }
+    }
+}
+
+/// Put the camera where it was asked for.
+pub fn look(p: Res<Plan>, mut cam: Query<&mut Transform, With<crate::view::Eye>>, mut all: Local<usize>) {
+    *all = (*all).max(p.at.len());
+    let Some(e) = p.eyes.get((*all - p.at.len()).min(p.eyes.len().max(1) - 1)) else { return };
+    for mut t in &mut cam {
+        *t = Transform::from_xyz(e[0], e[1], e[2]).looking_at(Vec3::new(e[3], e[4], e[5]), Vec3::Y);
     }
 }

@@ -76,8 +76,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let pdx = dpx.xz;
     let pdy = dpy.xz;
     // Broad patches, so nothing repeats at a glance
-    let m1 = textureSampleGrad(bumps, bumps_s, p.xz * 0.011, 1, pdx * 0.011, pdy * 0.011).xy;
-    let m2 = textureSampleGrad(bumps, bumps_s, p.zx * 0.047, 0, pdx * 0.047, pdy * 0.047).xy;
+    // (leaning with height, or cliffs would show the same streak from top to bottom)
+    let lean = vec2(0.72, -0.66) * select(1.0, 0.0, road);
+    let q0 = p.xz + p.y * lean;
+    let qdx = pdx + dpx.y * lean;
+    let qdy = pdy + dpy.y * lean;
+    let m1 = textureSampleGrad(bumps, bumps_s, q0 * 0.011, 1, qdx * 0.011, qdy * 0.011).xy;
+    let m2 = textureSampleGrad(bumps, bumps_s, q0.yx * 0.047, 0, qdx * 0.047, qdy * 0.047).xy;
     let broad = clamp(0.5 + (m1.x - 0.5) * 1.1 + (m2.y - 0.5) * 0.8, 0.0, 1.0);
     if road {
         // Sand, snow or moss gathers along the edges

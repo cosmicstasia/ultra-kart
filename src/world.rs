@@ -167,10 +167,16 @@ pub fn build(
     };
     let (soil, way) = (skin(false), skin(true));
     let mut x = Ctx { c, meshes, mats, images, kit, shapes, t: track, look, rng: Rng::new(track.index as u32 + 11), land: soil.clone(), way: way.clone(), shade: vec![], keep: vec![] };
-    road::road(&mut x);
-    road::features(&mut x);
-    road::furniture(&mut x);
-    land::land(&mut x);
+    if track.arena.is_some() {
+        road::pads(&mut x);
+        road::springs(&mut x);
+        land::field(&mut x);
+    } else {
+        road::road(&mut x);
+        road::features(&mut x);
+        road::furniture(&mut x);
+        land::land(&mut x);
+    }
     match &look.liquid {
         Some(l) => {
             let sea = land::sea(&mut x, seas, l, &map);
@@ -381,16 +387,16 @@ mod tests {
         w.run_system_once(crate::materials::setup).unwrap();
         w.run_system_once(items::setup_art).unwrap();
         let mut bad = vec![];
-        for i in 0..crate::tracks::TRACKS.len() {
+        for i in 0..crate::tracks::TRACKS.len() + crate::tracks::ARENAS.len() {
             #[allow(clippy::type_complexity)]
             let one = move |mut c: Commands, mut a: ResMut<Assets<Mesh>>, mut b: ResMut<Assets<StandardMaterial>>, mut d: ResMut<Assets<Image>>, mut e: ResMut<Assets<SkyMaterial>>, kit: Res<Kit>, art: Res<items::ItemArt>, mut f: ResMut<Assets<GroundMaterial>>, mut g: ResMut<Assets<SeaMaterial>>| {
                 build(&mut c, &mut a, &mut b, &mut d, &mut e, &kit, &art, &Track::new(i), &mut f, &mut g);
             };
             let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| w.run_system_once(one).unwrap()));
             let parts: Vec<Entity> = w.query_filtered::<Entity, With<WorldPart>>().iter(&w).collect();
-            println!("{:20} {} parts", crate::tracks::TRACKS[i].name, parts.len());
+            println!("{:20} {} parts", crate::tracks::def(i).name, parts.len());
             if ok.is_err() || parts.len() < 150 {
-                bad.push(crate::tracks::TRACKS[i].name);
+                bad.push(crate::tracks::def(i).name);
             }
             parts.into_iter().for_each(|e| {
                 w.despawn(e);

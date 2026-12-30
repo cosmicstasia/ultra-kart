@@ -31,6 +31,36 @@ pub fn road(x: &mut Ctx) {
     }
 }
 
+pub fn pads(x: &mut Ctx) {
+    let t = x.t;
+    // Boost pads: chevrons that bloom
+    let glow = x.std(StandardMaterial { unlit: true, depth_bias: 60., ..default() });
+    let base = x.std(StandardMaterial { base_color: Color::srgb(0.05, 0.06, 0.1), perceptual_roughness: 0.3, depth_bias: 30., ..default() });
+    for &(ps, pd) in &t.pads {
+        let p = |s: f32, d: f32, y: f32| t.point(ps + s, pd + d) + Vec3::Y * y;
+        let mut b = Mb::new();
+        for k in 0..4 {
+            let s = k as f32 * 1.25;
+            b.quad([p(s, -1.9, 0.02), p(s, 1.9, 0.02), p(s + 1.25, 1.9, 0.02), p(s + 1.25, -1.9, 0.02)], [[0.; 2]; 4], [1.; 4]);
+        }
+        x.put(b.mesh(), &base).insert(NotShadowCaster);
+        let mut g = Mb::new();
+        for k in 0..3 {
+            let s = 0.35 + k as f32 * 1.4;
+            let c = [7. + k as f32 * 2., 2.2 + k as f32, 0.15, 1.];
+            for d in [-1f32, 1.] {
+                let mut q = [p(s, d * 1.6, 0.05), p(s + 1.1, 0., 0.05), p(s + 1.8, 0., 0.05), p(s + 0.7, d * 1.6, 0.05)];
+                if d > 0. {
+                    q.swap(0, 1);
+                    q.swap(2, 3);
+                }
+                g.quad(q, [[0.; 2]; 4], c);
+            }
+        }
+        x.put(g.mesh(), &glow).insert(NotShadowCaster);
+    }
+}
+
 /// Kerbs, the start line, boost pads, ramps and ice.
 pub fn features(x: &mut Ctx) {
     let t = x.t;
@@ -97,34 +127,7 @@ pub fn features(x: &mut Ctx) {
     }
     let line = x.std(StandardMaterial { perceptual_roughness: 0.6, depth_bias: 40., ..default() });
     x.put(m.mesh(), &line).insert(NotShadowCaster);
-
-    // Boost pads: chevrons that bloom
-    let glow = x.std(StandardMaterial { unlit: true, depth_bias: 60., ..default() });
-    let base = x.std(StandardMaterial { base_color: Color::srgb(0.05, 0.06, 0.1), perceptual_roughness: 0.3, depth_bias: 30., ..default() });
-    for &(ps, pd) in &t.pads {
-        let p = |s: f32, d: f32, y: f32| t.point(ps + s, pd + d) + Vec3::Y * y;
-        let mut b = Mb::new();
-        for k in 0..4 {
-            let s = k as f32 * 1.25;
-            b.quad([p(s, -1.9, 0.02), p(s, 1.9, 0.02), p(s + 1.25, 1.9, 0.02), p(s + 1.25, -1.9, 0.02)], [[0.; 2]; 4], [1.; 4]);
-        }
-        x.put(b.mesh(), &base).insert(NotShadowCaster);
-        let mut g = Mb::new();
-        for k in 0..3 {
-            let s = 0.35 + k as f32 * 1.4;
-            let c = [7. + k as f32 * 2., 2.2 + k as f32, 0.15, 1.];
-            for d in [-1f32, 1.] {
-                let mut q = [p(s, d * 1.6, 0.05), p(s + 1.1, 0., 0.05), p(s + 1.8, 0., 0.05), p(s + 0.7, d * 1.6, 0.05)];
-                if d > 0. {
-                    q.swap(0, 1);
-                    q.swap(2, 3);
-                }
-                g.quad(q, [[0.; 2]; 4], c);
-            }
-        }
-        x.put(g.mesh(), &glow).insert(NotShadowCaster);
-    }
-
+    pads(x);
     // Jump ramps. Those that lead to a flight are blue, with a lit arch to aim for
     for r in &t.ramps {
         let flying = t.glides.iter().any(|g| t.delta(r.s, g.0).abs() < r.len + 3.);
@@ -624,6 +627,11 @@ pub fn furniture(x: &mut Ctx) {
             x.place("stand", Transform::from_translation(o).with_rotation(Quat::from_rotation_y(yaw)));
         }
     }
+}
+
+/// The springs of an arena.
+pub fn springs(x: &mut Ctx) {
+    (0..x.t.machines.len()).for_each(|i| machine(x, i));
 }
 
 /// The moving part of a machine, whatever holds it, and the warning it gives.

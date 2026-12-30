@@ -132,7 +132,7 @@ pub fn resolution(
     mut c: Commands,
     out: Res<Output>,
     sel: Res<MenuSel>,
-    set: Res<Settings>,
+    (set, battle): (Res<Settings>, Res<crate::battle::Battle>),
     race: Res<Race>,
     time: Res<Time<Real>>,
     screen: Res<State<Screen>>,
@@ -143,7 +143,7 @@ pub fn resolution(
     mut ui: Query<(Entity, &mut Camera), With<Presenter>>,
     mut back: Query<(&Backdrop, &mut ImageNode, &mut Node, &mut Visibility)>,
     mut gov: Local<Governor>,
-    mut now: Local<Option<(UVec2, usize, bool)>>,
+    mut now: Local<Option<(UVec2, usize, bool, bool)>>,
 ) {
     if set.res == 0 && *screen.get() == Screen::Race && !race.paused && headless.is_none() {
         gov.tick(time.delta_secs());
@@ -152,7 +152,9 @@ pub fn resolution(
     let full = windows.iter().next().map_or(UVec2::new(1280, 800), |w| w.physical_size());
     let n = views(screen.get(), &set, &sel);
     let stacked = set.stacked || (*screen.get() == Screen::Menu && sel.configuring());
-    let want = ((k < 1. || n > 1) && full.min_element() > 0).then(|| ((full.as_vec2() * k).as_uvec2(), n, stacked));
+    // A mirrored race is drawn as ever, and the picture turned over
+    let flip = set.flipped(screen.get(), &battle);
+    let want = ((k < 1. || n > 1 || flip) && full.min_element() > 0).then(|| ((full.as_vec2() * k).as_uvec2(), n, stacked, flip));
     if *now == want {
         return;
     }
@@ -180,6 +182,7 @@ pub fn resolution(
         let s = (size.as_vec2() * Vec2::new(w, h)).as_uvec2().max(UVec2::splat(64));
         let p = images.add(Image::new_target_texture(s.x, s.y, TextureFormat::Rgba8UnormSrgb, None));
         im.image = p.clone();
+        im.flip_x = flip;
         (node.left, node.top, node.width, node.height) = (percent(x * 100.), percent(y * 100.), percent(w * 100.), percent(h * 100.));
         *vis = Visibility::Inherited;
         c.entity(*cam).insert(RenderTarget::Image(p.into())).remove::<IsDefaultUiCamera>();
@@ -206,6 +209,9 @@ pub struct CamRig {
     look_y: f32,
     fov: f32,
     t: f32,
+    /// How far back walls let the camera hang, 0 to 1, and the slope underfoot in an arena.
+    room: f32,
+    slope: f32,
     /// Leaning into a slide: sideways shift and tilt.
     lean: f32,
     /// How settled the view is into flight, 0 to 1.
@@ -216,7 +222,7 @@ pub struct CamRig {
 }
 impl Default for CamRig {
     fn default() -> Self {
-        Self { snap: true, yaw: 0., pos: Vec3::ZERO, look_y: 0., fov: 1.1, t: 0., lean: 0., air: 0., turn: 2.6, frame: Vec4::new(5.4, 1.5, 1.45, 0.12) }
+        Self { snap: true, yaw: 0., pos: Vec3::ZERO, look_y: 0., fov: 1.1, t: 0., room: 1., slope: 0., lean: 0., air: 0., turn: 2.6, frame: Vec4::new(5.4, 1.5, 1.45, 0.12) }
     }
 }
 
@@ -230,6 +236,10 @@ fn tour(t: &Track, u: f32, shift: usize) -> (Vec3, Vec3) {
     let (scene, v) = ((at as usize + shift) % SCENES, at.fract());
     // Gently in and out, never stopping
     let v = v + (v * std::f32::consts::TAU).sin() * -0.05;
+    if let Some(a) = &t.arena {
+        let [p, q, l, m] = a.def.scenes[scene].map(Vec3::from);
+        return (p.lerp(q, v), l.lerp(m, v));
+    }
     let look = |s: f32, d: f32, up: f32| t.point(s, d) + Vec3::Y * up;
     let sweep = |s: f32, from: Vec3, to: Vec3, ahead: f32, up: f32| {
         let p = from.lerp(to, v);
@@ -269,7 +279,7 @@ pub fn camera(
     sel: Res<MenuSel>,
     mut race: ResMut<Race>,
     mut rigs: ResMut<Rigs>,
-    set: Res<Settings>,
+    (set, battle): (Res<Settings>, Res<crate::battle::Battle>),
     q: Query<(&Kart, &Player)>,
     mut cams: Query<(&Eye, &mut Transform, &mut Projection), With<Camera3d>>,
     mut dome: Query<&mut Transform, (With<world::SkyDome>, Without<Camera3d>)>,
@@ -301,7 +311,7 @@ pub fn camera(
                 Page::Setup | Page::Garage if sel.shows(i, crate::racers::GLIDER) => Vec4::new(8.6, 2.0, 2.3, 0.15),
                 Page::Setup | Page::Garage if sel.shows(i, crate::racers::TIRES) => Vec4::new(5.4, 2.15, 1.40, 0.05),
                 Page::Setup | Page::Garage => Vec4::new(5.2, 1.5, 1.4, -0.35),
-                Page::Track | Page::Cup | Page::Join => Vec4::new(8.5, 3.4, 0., -0.4),
+                Page::Track | Page::Arena | Page::Cup | Page::Join => Vec4::new(8.5, 3.4, 0., -0.4),
                 Page::Options | Page::Credits => Vec4::new(6.4, 2., 2.2, 0.3),
             };
             let want = if sel.configuring() && set.humans > 1 {
@@ -336,12 +346,17 @@ pub fn camera(
             // Victory orbit
             let a = rig.t * 0.35;
             let eye = k.pos + Vec3::new(a.sin() * 5.4, 2.1, a.cos() * 5.4);
-            let g = t.ground(k.s, k.lat).unwrap_or(k.pos.y);
+            let g = t.floor(k.pos, k.s, k.lat).unwrap_or(k.pos.y);
             rig.snap = true;
             // Results sit on the left, so frame the winner on the right
             let side = (k.pos - eye).cross(Vec3::Y).normalize();
             let shift = if *screen.get() == Screen::Results { 1.7 } else { 0. };
-            (eye.with_y(eye.y.max(g + 1.2)), k.pos + Vec3::Y * 0.8 - side * shift, 0.95)
+            let shift = if set.flipped(screen.get(), &battle) { -shift } else { shift };
+            let mut eye = eye.with_y(eye.y.max(g + 1.2));
+            if let Some(a) = &t.arena {
+                eye = a.lens(k.pos + Vec3::Y * 1.3, eye);
+            }
+            (eye, k.pos + Vec3::Y * 0.8 - side * shift, 0.95)
         } else {
             if rig.snap {
                 rig.yaw = k.yaw;
@@ -362,6 +377,11 @@ pub fn camera(
             let road = t.frame(k.s);
             let grade = road.grade * heading(k.yaw).dot(road.tan) * back
                 + k.hover * road.bank * f.dot(road.right);
+            let grade = if t.arena.is_some() {
+                let n = t.up(k.pos, k.s, k.lat);
+                rig.slope = damp(rig.slope, if k.grounded { -n.dot(f) / n.y.max(0.3) } else { 0. }, 5., dt);
+                rig.slope
+            } else { grade };
             let rush = if k.boosting() { 1. } else { 0. };
             let fast = (k.speed / BASE_SPEED).clamp(0., 1.2);
             // Lean in and swing wide as a slide builds, so the way out of the bend stays in view
@@ -378,7 +398,7 @@ pub fn camera(
             let dist = 4.9 + 0.7 * fast + 0.5 * rush + 2.4 * rig.air;
             let mut eye = rig.pos - f * dist + up * (2.25 + 1.5 * rig.air) - Vec3::Y * grade * dist * 0.75;
             let (s, d) = t.locate(eye, k.s);
-            if let Some(g) = t.ground(s, d) {
+            if let Some(g) = t.floor(eye, s, d) {
                 eye.y = eye.y.max(g + 1.1);
             }
             let across = f.cross(Vec3::Y);
@@ -387,8 +407,15 @@ pub fn camera(
             if intro {
                 // Swoop in from beside the grid
                 let u = smooth(-4.2, -3.0, race.clock);
-                eye = eye.lerp(k.pos + t.frame(k.s).right * -7. + Vec3::Y * 4. + f * 5., 1. - u);
+                eye = eye.lerp(k.pos + f.cross(Vec3::Y) * -7. + Vec3::Y * 4. + f * 5., 1. - u);
                 target = target.lerp(k.pos, 1. - u);
+            }
+            if let Some(a) = &t.arena {
+                // In at once when a wall comes between, and gently back out
+                let head = k.pos + Vec3::Y * 1.45;
+                let u = a.sight(head, eye);
+                rig.room = if u < rig.room { u } else { damp(rig.room, u, 3.5, dt) };
+                eye = a.lens(head, head.lerp(eye, rig.room));
             }
             let sh = race.me[i].shake;
             eye += Vec3::new((rig.t * 61.).sin(), (rig.t * 73.).cos(), (rig.t * 53.).sin()) * sh * 0.35;

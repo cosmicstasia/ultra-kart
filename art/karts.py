@@ -434,8 +434,8 @@ def glider():
 if __name__ == '__main__':
     reset()
     sys.modules['karts'] = sys.modules['__main__']
-    import garage
-    for f in (dart, brute, comet, bubble, wheels, wings, steering, glider, garage.everything):
+    import garage, prizes
+    for f in (dart, brute, comet, bubble, wheels, wings, steering, glider, garage.everything, prizes.everything):
         f()
     for o in bpy.data.objects:
         if o.name.startswith('body'):

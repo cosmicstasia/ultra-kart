@@ -1,4 +1,4 @@
-//! The cast, and everything a kart can be built from.
+//! The cast, and everything a kart can be built from. Parts at the end of each list have to be won: see `unlocks`.
 use crate::util::*;
 use bevy::prelude::*;
 
@@ -74,7 +74,7 @@ const fn part(name: &'static str, model: &'static str, blurb: &'static str, d: S
     Part { name, model, blurb, d }
 }
 
-pub static BODIES: [Part; 16] = [
+pub static BODIES: [Part; 18] = [
     part("Dart", "body.dart", "A nimble open-wheeler. Good at everything", trade(0., 0., 0., 0.)),
     part("Brute", "body.brute", "Heavy muscle. Fast once it gets going", trade(-0.15, -0.02, 0.4, 0.02)),
     part("Comet", "body.comet", "Built for the long straights", trade(-0.1, -0.045, -0.05, -0.03)),
@@ -91,8 +91,10 @@ pub static BODIES: [Part; 16] = [
     part("Rocket", "body.rocket", "Pointy end first", trade(-0.17, 0., 0., -0.03)),
     part("Loco", "body.loco", "Gathers steam, then stops for nobody", trade(-0.16, -0.035, 0.55, 0.03)),
     part("Tractor", "body.tractor", "Goes anywhere, and in no hurry about it", trade(0.04, -0.03, 0.25, 0.13)),
+    part("Rover", "body.rover", "Left on the Moon with the keys in", trade(-0.05, 0.03, 0.15, 0.09)),
+    part("Swan", "body.swan", "On loan from the boating lake", trade(0.10, 0.03, -0.06, 0.01)),
 ];
-pub static WHEEL_SETS: [Part; 12] = [
+pub static WHEEL_SETS: [Part; 14] = [
     part("Street", "wheel.street", "Dependable grip on asphalt", trade(0., 0., 0., 0.)),
     part("Mudder", "wheel.mudder", "Chunky tread that shrugs off sand and snow", trade(0., -0.01, 0.1, 0.16)),
     part("Turbine", "wheel.turbine", "Slippery rims for more top speed", trade(-0.08, -0.02, 0., -0.03)),
@@ -105,8 +107,10 @@ pub static WHEEL_SETS: [Part; 12] = [
     part("Disc", "wheel.disc", "Digitally remastered", trade(-0.03, -0.015, -0.06, -0.04)),
     part("Daisy", "wheel.daisy", "Flower power", trade(0.04, 0.02, -0.04, 0.04)),
     part("Scoop", "wheel.scoop", "Paddles for the deep stuff", trade(0.05, -0.02, 0.05, 0.18)),
+    part("Gem", "wheel.gem", "Insured for more than the kart", trade(-0.04, 0.03, 0.12, -0.03)),
+    part("Pinwheel", "wheel.pinwheel", "Faster when it is windy", trade(0.06, 0.01, -0.1, -0.01)),
 ];
-pub static WINGS: [Part; 12] = [
+pub static WINGS: [Part; 14] = [
     part("None", "", "Nothing to hold you back", trade(0.03, -0.01, -0.06, 0.)),
     part("Blade", "wing.blade", "Holds the corners", trade(-0.02, 0.035, 0., 0.)),
     part("Fins", "wing.fins", "Cuts through the air", trade(-0.05, -0.01, 0., -0.01)),
@@ -119,19 +123,24 @@ pub static WINGS: [Part; 12] = [
     part("Bat", "wing.bat", "Only comes out at night, and on Sundays", trade(-0.045, 0.015, -0.04, 0.)),
     part("Surfboard", "wing.surf", "For after the race", trade(0., 0., 0.02, 0.05)),
     part("Dish", "wing.dish", "Five hundred channels, all of them racing", trade(0.05, 0., 0., 0.02)),
+    part("Phoenix", "wing.phoenix", "Rises from last place", trade(0.06, 0.015, -0.05, -0.01)),
+    part("Trophy", "wing.trophy", "So that everyone behind can read it", trade(-0.03, 0.02, 0.16, 0.)),
 ];
 /// Gliders all fly the same, so nobody has to give up a favourite.
-pub const GLIDERS: [(&str, &str, &str); 5] = [
+pub const GLIDERS: [(&str, &str, &str); 7] = [
     ("Delta", "glider", "The one that came with the kart"),
     ("Parasol", "glider.parasol", "Also keeps the rain off"),
     ("Bat Wing", "glider.bat", "Leathery, and a bit dramatic"),
     ("Paper Plane", "glider.paper", "Folded in double maths"),
     ("Biplane", "glider.biplane", "Wood, wire and optimism"),
+    ("Butterfly", "glider.butterfly", "The same on both sides, like any good mirror"),
+    ("Balloons", "glider.balloons", "Enough of them, and anything flies"),
 ];
 /// What waves about on top of the aerial.
-pub const TOPPERS: [(&str, &str); 12] = [
+pub const TOPPERS: [(&str, &str); 16] = [
     ("None", ""), ("Checkered Flag", "top.flag"), ("Pennant", "top.pennant"), ("Tennis Ball", "top.ball"), ("Star", "top.star"), ("Heart", "top.heart"),
     ("Bolt", "top.bolt"), ("Crown", "top.crown"), ("Duck", "top.duck"), ("Gear", "top.gear"), ("Cherry", "top.cherry"), ("Ghost", "top.ghost"),
+    ("Disco Ball", "top.disco"), ("Pineapple", "top.pineapple"), ("Planet", "top.planet"), ("Medal", "top.medal"),
 ];
 /// Saved builds and `RACERS` refer to these by place, so add new ones at the end.
 pub const COLOURS: [(&str, u32); 36] = [
@@ -142,10 +151,13 @@ pub const COLOURS: [(&str, u32); 36] = [
     ("Lavender", 0xB9A2F5), ("Sky", 0x6CC4FF), ("Cobalt", 0x2456F0), ("Racing Green", 0x0F4D33), ("Olive", 0x7C8B2E), ("Mustard", 0xC98F12),
     ("Copper", 0xB9653A), ("Chocolate", 0x5B3420), ("Sand", 0xD9BE8C), ("Burgundy", 0x6E1430), ("Plum", 0x4B1F63), ("Silver", 0xB6BEC9),
 ];
-pub const FINISHES: [&str; 12] = ["Gloss", "Metallic", "Matte", "Chrome", "Pearl", "Glitter", "Satin", "Candy", "Carbon", "Brushed", "Chameleon", "Neon"];
-pub const PATTERNS: [&str; 18] = [
+pub const FINISHES: [&str; 18] = [
+    "Gloss", "Metallic", "Matte", "Chrome", "Pearl", "Glitter", "Satin", "Candy", "Carbon", "Brushed", "Chameleon", "Neon",
+    "Frost", "Lava", "Galaxy", "Aurora", "Hologram", "Solid Gold",
+];
+pub const PATTERNS: [&str; 24] = [
     "Plain", "Stripes", "Flames", "Checkers", "Two-tone", "Lightning", "Polka dots", "Fade", "Camo", "Tiger", "Honeycomb", "Circuit board",
-    "Stars", "Hearts", "Waves", "Halftone", "Pixels", "Scales",
+    "Stars", "Hearts", "Waves", "Halftone", "Pixels", "Scales", "Bricks", "Plaid", "Sunburst", "Dazzle", "Comets", "Web",
 ];
 const N: u8 = COLOURS.len() as u8;
 pub const SLOTS: [(&str, u8); 12] = [
@@ -307,9 +319,9 @@ mod tests {
         }
         // Room on every bar for whatever anyone can build
         for r in 0..CAST {
-            for n in 0..16 * 12 * 12 {
+            for n in 0..18 * 14 * 14 {
                 let mut b = Build([0; 12]);
-                (b.0[BODY], b.0[TIRES], b.0[WING]) = ((n / 144) as u8, (n / 12 % 12) as u8, (n % 12) as u8);
+                (b.0[BODY], b.0[TIRES], b.0[WING]) = ((n / 196) as u8, (n / 14 % 14) as u8, (n % 14) as u8);
                 let full = bars(&stats(r, &b)).iter().filter(|x| **x >= 1.).count();
                 assert!(full <= 1, "{} in {:?} fills {full} bars", RACERS[r].name, stats(r, &b));
             }
@@ -332,6 +344,6 @@ mod tests {
         assert_eq!((old.0[PAINT], old.0[TRIM], FINISHES[old.0[FINISH] as usize], PATTERNS[old.0[PATTERN] as usize]), (23, 9, "Pearl", "Polka dots"));
         assert_eq!(Build::parse("1,2"), None);
         // Everyone starts in a different kart
-        assert!((0..BODIES.len() as u8).all(|b| RACERS.iter().any(|r| r.build.0[BODY] == b)));
+        assert!((0..CAST as u8).all(|b| RACERS.iter().any(|r| r.build.0[BODY] == b)));
     }
 }

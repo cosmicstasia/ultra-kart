@@ -8,6 +8,7 @@ pub use std::f32::consts::{PI, TAU};
 
 pub mod candy;
 pub mod canyon;
+pub mod castle;
 pub mod circuit;
 pub mod coast;
 pub mod desert;

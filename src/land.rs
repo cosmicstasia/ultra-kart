@@ -69,17 +69,6 @@ pub fn land(x: &mut Ctx) {
         let grass = high * smooth(0.28, 0.5, n + 0.05 * off.abs()) * patch(fbm(s * 0.05, off * 0.1, 3, 0)).max(0.15 * cover);
         [(1. - grass) * (1. - paved), grass * (1. - paved), 0., paved]
     };
-    let ground = move |p: Vec3, n: Vec3| {
-        let v = fbm(p.x * 0.03, p.z * 0.03, 4, 0);
-        let h = p.y - level;
-        let rock = smooth(0.87, 0.72, n.y).max(smooth(-2., -6., h) * 0.4 * v);
-        let grass = smooth(g0, g1, h + (v - 0.5) * 2.6) * patch(fbm(p.x * 0.045 + 7., p.z * 0.045, 4, 0));
-        let (d, i) = t.nearest(p.x, p.z);
-        // Paving runs up between the houses
-        let paved = t.paved(i as f32 * t.ds) * smooth(34., 24., d + 8. * (v - 0.5));
-        let soft = (1. - rock) * (1. - paved);
-        [(1. - grass) * soft, grass * soft, rock, (1. - rock) * paved]
-    };
     let skin = x.land.clone();
     let sh = t.shoulder;
     for side in [-1f32, 1.] {
@@ -106,9 +95,31 @@ pub fn land(x: &mut Ctx) {
             x.pave(m, &skin);
         }
     }
-    if t.def().land == Land::Void {
-        return;
+    if t.def().land != Land::Void {
+        field(x);
     }
+}
+
+/// The heightfield beyond the road, with vertex colours that choose between the look's surfaces.
+pub fn field(x: &mut Ctx) {
+    let t = x.t;
+    let look = x.look;
+    // Heights count from low water
+    let level = if look.liquid.is_some() { t.def().tide.0 } else { -1000. };
+    let (g0, g1, cover) = look.grow;
+    let patch = move |v: f32| if cover >= 1. { 1. } else { smooth(1. - cover - 0.15, 1. - cover + 0.15, smooth(0.28, 0.72, v)) };
+    let ground = move |p: Vec3, n: Vec3| {
+        let v = fbm(p.x * 0.03, p.z * 0.03, 4, 0);
+        let h = p.y - level;
+        let rock = smooth(0.87, 0.72, n.y).max(smooth(-2., -6., h) * 0.4 * v);
+        let grass = smooth(g0, g1, h + (v - 0.5) * 2.6) * patch(fbm(p.x * 0.045 + 7., p.z * 0.045, 4, 0));
+        let (d, i) = t.nearest(p.x, p.z);
+        // Paving runs up between the houses
+        let paved = t.paved(i as f32 * t.ds) * smooth(34., 24., d + 8. * (v - 0.5));
+        let soft = (1. - rock) * (1. - paved);
+        [(1. - grass) * soft, grass * soft, rock, (1. - rock) * paved]
+    };
+    let skin = x.land.clone();
     let (lo, hi) = t.bounds();
     let margin = if look.liquid.is_some() { 190. } else { 230. };
     let (lo, hi) = (lo - margin, hi + margin);
