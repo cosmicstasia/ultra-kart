@@ -5285,7 +5285,7 @@ checksum = "214ca0b2191785cbc06209b9ca1861e048e39b5ba33574b3cedd58363d5bb5f6"
 
 [[package]]
 name = "ultra-kart"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "bevy",
  "bytemuck",
