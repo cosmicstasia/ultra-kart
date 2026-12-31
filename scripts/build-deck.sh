@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build a Steam Deck binary into dist/ultra-kart/.
+# Build for Steam Deck and Linux into dist/: an AppImage, and a folder with the same game in it.
 # Compiled inside Debian 12 because a binary built on a newer distro would
 # need a newer glibc than SteamOS ships.
 set -euo pipefail
@@ -11,7 +11,8 @@ mkdir -p target/deck target/deck-cargo dist/ultra-kart
   -w /src -e CARGO_TARGET_DIR=/target docker.io/library/rust:1.99-bookworm bash -euc '
     apt-get update -qq
     apt-get install -y -qq pkg-config libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev >/dev/null
-    cargo build --release --locked'
+    cargo build --release --locked
+    scripts/appimage.sh /target/release/ultra-kart dist'
 install -m755 target/deck/release/ultra-kart dist/ultra-kart/ultra-kart
 cp README.md LICENSE CREDITS.md THIRD-PARTY.txt src/fonts/OFL*.txt assets/icon.png dist/ultra-kart/
 tar -C dist -czf dist/ultra-kart-steamdeck.tar.gz ultra-kart

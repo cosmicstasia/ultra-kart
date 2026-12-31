@@ -3,8 +3,8 @@
 //! `ultra-kart --shots OUT_DIR --at 0.5,6,12 [--menu] [--track N] [--racer N] [--build 0,0,0,0,0,0,0,0,0,0,0,0]
 //! [--quality N] [--class N] [--res N] [--laps N] [--labels N] [--give ITEM] [--rival-give ITEM] [--keys TIME:KEY,...] [--moments NAME,...] [--burst N]
 //! [--inputs TIME:PLAYER:BUTTON,...] [--players N] [--side] [--assist] [--short] [--live] [--watch] [--hz 20..60] [--clean] [--zoom N] [--size WxH] [--trial MEDAL]
-//! [--mirror] [--arena N] [--minutes 0..2] [--eyes X,Y,Z,X,Y,Z;...]`
-use crate::{blast::Shape, kart::TIERS, race::*, racers::*, track::TRACKS};
+//! [--mirror] [--arena N] [--minutes 0..2] [--update getting|ready|stuck|real] [--eyes X,Y,Z,X,Y,Z;...]`
+use crate::{blast::Shape, kart::TIERS, race::*, racers::*, track::TRACKS, update::{self, Updates}};
 use bevy::{
     app::ScheduleRunnerPlugin,
     prelude::*,
@@ -58,6 +58,7 @@ pub struct Plan {
     trial: Option<usize>,
     /// A battle in this arena.
     arena: Option<usize>,
+    update: Option<String>,
     /// Look from one place at another instead of following a kart: one pair for each picture.
     pub eyes: Vec<[f32; 6]>,
     /// Draw this many times larger, to find what each pixel costs.
@@ -70,6 +71,18 @@ impl Plan {
     /// Whether saved ghosts are wanted. Set XDG_DATA_HOME to use some other than your own.
     pub fn ghosts(&self) -> bool {
         self.trial.is_some()
+    }
+    /// A version said to be on its way, in place or out of reach: `--update getting`, `ready` or `stuck`.
+    /// With `real` the game looks for one as it would when played.
+    pub fn updates(&self) -> Updates {
+        let v = || "9.9.9".to_string();
+        match self.update.as_deref() {
+            Some("getting") => Updates::posed(update::State::Getting(v(), 42)),
+            Some("ready") => Updates::posed(update::State::Ready(v())),
+            Some("stuck") => Updates::posed(update::State::Stuck(v())),
+            Some("real") => Updates::new(),
+            _ => default(),
+        }
     }
     /// Width and height of the pictures.
     pub fn pixels(&self) -> UVec2 {
@@ -131,6 +144,7 @@ impl Plan {
             gpu: (0., 0),
             short: a.iter().any(|x| x == "--short"),
             trial: get("--trial").and_then(|v| v.parse().ok()),
+            update: get("--update"),
             arena: get("--arena").and_then(|v| v.parse().ok()),
             eyes: get("--eyes").map(|v| v.split(';').filter_map(|e| e.split(',').filter_map(|v| v.parse().ok()).collect::<Vec<f32>>().try_into().ok()).collect()).unwrap_or_default(),
             zoom: num("--zoom", 1).clamp(1, 6) as u32,

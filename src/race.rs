@@ -59,6 +59,8 @@ pub struct Settings {
     /// Whether racers make themselves heard.
     pub voices: bool,
     pub fps: bool,
+    /// Whether new versions are fetched, by copies of the game that can.
+    pub updates: bool,
     /// Best average lap of each track in each class.
     pub best: [[f32; BOOKS]; TRACKS.len()],
 }
@@ -102,6 +104,7 @@ impl Default for Settings {
             rumble: true,
             voices: true,
             fps: false,
+            updates: true,
             best: default(),
         }
     }
@@ -203,6 +206,7 @@ impl Settings {
                 "rumble" => s.rumble = i > 0,
                 "voices" => s.voices = i > 0,
                 "fps" => s.fps = i > 0,
+                "updates" => s.updates = i > 0,
                 _ => {}
             }
         }
@@ -217,8 +221,8 @@ impl Settings {
     }
     fn text(&self) -> String {
         let mut o = format!(
-            "racer={}\nracer2={}\nracer3={}\nracer4={}\nassist={}\nstacked={}\ntrack={}\ndifficulty={}\nclass={}\nmirror={}\nlaps={}\nminutes={}\nquality={}\nres={}\nmusic={}\nlabels={}\nrumble={}\nvoices={}\nfps={}\n",
-            RACERS[self.racers[0]].id, RACERS[self.racers[1]].id, RACERS[self.racers[2]].id, RACERS[self.racers[3]].id, self.assist as u8, self.stacked as u8, self.track, self.difficulty, self.class, self.mirror as u8, self.laps, self.minutes, self.quality, self.res, self.music, self.labels, self.rumble as u8, self.voices as u8, self.fps as u8
+            "racer={}\nracer2={}\nracer3={}\nracer4={}\nassist={}\nstacked={}\ntrack={}\ndifficulty={}\nclass={}\nmirror={}\nlaps={}\nminutes={}\nquality={}\nres={}\nmusic={}\nlabels={}\nrumble={}\nvoices={}\nfps={}\nupdates={}\n",
+            RACERS[self.racers[0]].id, RACERS[self.racers[1]].id, RACERS[self.racers[2]].id, RACERS[self.racers[3]].id, self.assist as u8, self.stacked as u8, self.track, self.difficulty, self.class, self.mirror as u8, self.laps, self.minutes, self.quality, self.res, self.music, self.labels, self.rumble as u8, self.voices as u8, self.fps as u8, self.updates as u8
         );
         for (i, b) in self.best.iter().enumerate() {
             o += &format!("road{i}={}\n", trial::road(i));

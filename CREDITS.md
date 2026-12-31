@@ -58,3 +58,9 @@ Lilita One for the logo and garage art, under the [SIL Open Font License](src/fo
 ## Libraries
 
 The game is built with [Bevy](https://bevy.org/) and other free libraries. [THIRD-PARTY.txt](THIRD-PARTY.txt) holds their licences.
+
+The AppImage starts with the [AppImage runtime](https://github.com/AppImage/type2-runtime) (MIT), which contains
+[squashfuse](https://github.com/vasi/squashfuse) (BSD), [libfuse](https://github.com/libfuse/libfuse) (LGPL 2.1),
+[musl](https://musl.libc.org/) (MIT), [zstd](https://github.com/facebook/zstd) (BSD), [zlib](https://zlib.net/) (zlib) and
+[mimalloc](https://github.com/microsoft/mimalloc) (MIT).
+Its page has the source and how to build it.

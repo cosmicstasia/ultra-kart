@@ -1,6 +1,6 @@
 //! Menus, HUD, pause sheet and results. Laid out for 1280x800 and scaled from there.
 mod setup;
-use crate::{audio::*, battle::{self, Battle}, items::Item, kart::*, manner::Say, materials::texture, pad::*, race::*, racers::*, rays::Rays, track::*, tracks::{ARENAS, CUPS, def, slot}, trial::{self, MEDALS, Trial}, unlocks::{Fresh, Prize}, util::*, view::{SCENES, STEPS, region}};
+use crate::{audio::*, battle::{self, Battle}, items::Item, kart::*, manner::Say, materials::texture, pad::*, race::*, racers::*, rays::Rays, track::*, tracks::{ARENAS, CUPS, def, slot}, trial::{self, MEDALS, Trial}, unlocks::{Fresh, Prize}, update::{State, Updates, VERSION}, util::*, view::{SCENES, STEPS, region}};
 use bevy::{
     asset::RenderAssetUsages,
     image::{CompressedImageFormats, ImageSampler, ImageType},
@@ -65,6 +65,8 @@ pub enum Txt {
     Ghost,
     /// The name of a race in the cup being looked at.
     Stop(usize),
+    /// How a new version of the game is coming along.
+    News,
     // Always there
     Toast,
     Fps,
@@ -151,6 +153,11 @@ pub struct ToastBox;
 pub struct Hints(Vec<(Btn, &'static str)>, f32);
 #[derive(Component)]
 pub struct PadHints;
+/// The card about a new version, and the part of it that offers a restart.
+#[derive(Component)]
+pub struct News;
+#[derive(Component)]
+pub struct Offer;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Page {
@@ -228,7 +235,7 @@ const TITLE: [&str; 8] = ["GRAND PRIX", "SINGLE RACE", "TIME TRIAL", "BATTLE", "
 const PLAYER: [u32; MAX_PLAYERS] = [0xFFC21A, 0x3FC1FF, 0xFF5FA2, 0x6BE36B];
 /// Racer cards per row.
 const COLS: usize = 4;
-const OPTIONS: [&str; 10] = ["GRAPHICS", "RESOLUTION", "MUSIC", "RACER VOICES", "BUTTON LABELS", "RUMBLE", "DRIFT ASSIST", "TWO-PLAYER SPLIT", "FRAME RATE", "CREDITS"];
+const OPTIONS: [&str; 11] = ["GRAPHICS", "RESOLUTION", "MUSIC", "RACER VOICES", "BUTTON LABELS", "RUMBLE", "DRIFT ASSIST", "TWO-PLAYER SPLIT", "FRAME RATE", "UPDATES", "CREDITS"];
 const RULES: [&str; 3] = ["CLASS", "RIVALS", "LAPS"];
 const TRIAL_RULES: [&str; 2] = ["CLASS", "GHOST"];
 const BATTLE_RULES: [&str; 2] = ["TIME", "RIVALS"];
@@ -472,10 +479,13 @@ fn wash(p: &mut ChildSpawnerCommands, width: f32) {
     ));
 }
 fn row(p: &mut ChildSpawnerCommands, a: &UiArt, i: usize, name: &str, chip: bool) {
+    line(p, a, i, name, chip, 52.);
+}
+fn line(p: &mut ChildSpawnerCommands, a: &UiArt, i: usize, name: &str, chip: bool, high: f32) {
     p.spawn((
         Row(i),
         Node {
-            height: px(52),
+            height: px(high),
             margin: UiRect::bottom(px(7)),
             padding: UiRect::horizontal(px(18)),
             align_items: AlignItems::Center,
@@ -542,6 +552,16 @@ fn build_page(c: &mut Commands, a: &UiArt, sel: &MenuSel, set: &Settings, dev: &
                             p.spawn((Txt::RowVal(i), txt(a, "", 24., HOT)));
                         });
                     }
+                });
+                p.spawn((
+                    News,
+                    Visibility::Hidden,
+                    Node { right: px(44), top: px(36), padding: UiRect::axes(px(22), px(14)), flex_direction: FlexDirection::Column, row_gap: px(8), max_width: px(440), border_radius: BorderRadius::all(px(18)), ..abs() },
+                    BackgroundColor(PANEL),
+                ))
+                .with_children(|p| {
+                    p.spawn((Txt::News, txt(a, "", 24., Color::WHITE)));
+                    p.spawn((Offer, Hints(vec![(Btn::Alt, "Restart to update")], 20.), Node::default()));
                 });
                 hint_bar(p, vec![(Btn::Nav, "Choose"), (Btn::Ok, "Select")]);
             }
@@ -753,9 +773,9 @@ fn build_page(c: &mut Commands, a: &UiArt, sel: &MenuSel, set: &Settings, dev: &
             Page::Options => {
                 wash(p, 860.);
                 head(p, "OPTIONS");
-                p.spawn(column(124., 580.)).with_children(|p| {
+                p.spawn(column(116., 580.)).with_children(|p| {
                     for (i, n) in OPTIONS.iter().enumerate() {
-                        row(p, a, i, n, false);
+                        line(p, a, i, n, false, 47.);
                     }
                     p.spawn((Txt::Blurb, txt(a, "", 22., SOFT), Node { margin: UiRect::new(px(4), px(0), px(14), px(0)), ..default() }));
                 });
@@ -840,7 +860,7 @@ pub fn menu(
     mut quit: MessageWriter<AppExit>,
     roots: Query<Entity, With<ScreenRoot>>,
     karts: Res<crate::visual::KartArt>,
-    (mut trial, mut battle): (ResMut<Trial>, ResMut<Battle>),
+    (mut trial, mut battle, updates): (ResMut<Trial>, ResMut<Battle>, Res<Updates>),
 ) {
     if sel.start.is_some() {
         return;
@@ -856,7 +876,11 @@ pub fn menu(
     match sel.page {
         Page::Title => {
             sel.row = cyc(sel.row, y, TITLE.len());
-            if ctl.ok {
+            if ctl.alt && matches!(updates.state(), State::Ready(_)) {
+                set.save();
+                updates.restart();
+                quit.write(AppExit::Success);
+            } else if ctl.ok {
                 sel.focus = 0;
                 match sel.row {
                     n @ (0..=3) => {
@@ -1069,6 +1093,7 @@ pub fn menu(
                     6 => set.assist ^= true,
                     7 => set.stacked ^= true,
                     8 => set.fps ^= true,
+                    9 => set.updates ^= updates.able(),
                     _ => go = Some(Page::Credits),
                 }
                 sfx.play(Sfx::Move, 0.8);
@@ -1181,7 +1206,7 @@ pub fn menu_show(
     mut stats_q: Query<(&Stat, &mut Node)>,
     mut shown: Query<(&View, &mut ImageNode)>,
     rays: Res<Rays>,
-    (a, trial, mut flips): (Res<UiArt>, Res<Trial>, Query<&mut UiTransform, With<Flips>>),
+    (a, trial, updates, mut flips): (Res<UiArt>, Res<Trial>, Res<Updates>, Query<&mut UiTransform, With<Flips>>),
     mut won: Query<(&Won, &mut Visibility, &mut BackgroundColor, &mut BorderColor), (Without<Palette>, Without<Row>, Without<Chip>, Without<Cell>, Without<Swatch>)>,
 ) {
     for (t, mut vis, mut bg, mut edge) in &mut won {
@@ -1209,6 +1234,14 @@ pub fn menu_show(
         Rays::On => "Real reflections in water, ice and polished roads",
         Rays::Unable => "This graphics card cannot trace rays, so this looks the same as High",
         Rays::Off => "Real reflections. Restart the game to switch them on",
+    };
+    let about = match updates.state() {
+        _ if !updates.able() => format!("This is version {VERSION}. The AppImage from GitHub keeps itself up to date"),
+        State::Getting(v, p) => format!("This is version {VERSION}. Version {v} is {p}% downloaded"),
+        State::Ready(v) => format!("This is version {VERSION}. Version {v} starts next time you play"),
+        State::Stuck(v) => format!("This is version {VERSION}. Version {v} is out, but this folder is read-only"),
+        State::Idle if !set.updates => format!("This is version {VERSION}. It will not look for new ones"),
+        State::Idle => format!("This is version {VERSION}. New ones download while you play"),
     };
     let (page, row) = (sel.page, sel.row);
     let pulse = 0.5 + 0.5 * (time.elapsed_secs() * 4.).sin();
@@ -1272,6 +1305,7 @@ pub fn menu_show(
                     (_, 6) => if set.assist { "On" } else { "Off" }.into(),
                     (_, 7) => if set.stacked { "Stacked" } else { "Side by side" }.into(),
                     (_, 8) => if set.fps { "Shown" } else { "Hidden" }.into(),
+                    (_, 9) => if !updates.able() { "AppImage only" } else if set.updates { "Automatic" } else { "Off" }.into(),
                     _ => "Open".into(),
                 };
                 set_text(&mut s, if *i == row { format!("<  {v}  >") } else { v });
@@ -1317,6 +1351,7 @@ pub fn menu_show(
                     1 => if set.res == 0 { "Draws a smaller picture only when frames run late" } else { "Lower is faster" },
                     6 => "Steers drifts along with the road, for newer players",
                     4 => if set.labels == 0 { "Follows whatever you last touched" } else { "Always shows these button names" },
+                    9 => &about,
                     _ => "",
                 },
             ),
@@ -1339,6 +1374,32 @@ pub fn menu_show(
         let want = v[i.0] * 100.;
         if (now - want).abs() > 0.05 {
             n.width = percent(damp(now, want, 14., time.delta_secs().min(0.1)));
+        }
+    }
+}
+
+/// Word of a new version, on the title page.
+#[allow(clippy::type_complexity)]
+pub fn news(u: Res<Updates>, mut parts: Query<(&mut Visibility, &mut Node, Has<Offer>), Or<(With<News>, With<Offer>)>>, mut texts: Query<(&Txt, &mut Text)>) {
+    let (say, offer) = match u.state() {
+        State::Idle => (None, false),
+        State::Getting(v, p) => (Some(format!("Downloading version {v}   {p}%")), false),
+        State::Ready(v) => (Some(format!("Version {v} is ready")), true),
+        State::Stuck(v) => (Some(format!("Version {v} is out. Move the game to a folder of your own and it will update itself.")), false),
+    };
+    for (mut vis, mut n, is_offer) in &mut parts {
+        if is_offer {
+            let want = if offer { Display::Flex } else { Display::None };
+            if n.display != want {
+                n.display = want;
+            }
+        } else {
+            put(&mut vis, if say.is_some() { Visibility::Inherited } else { Visibility::Hidden });
+        }
+    }
+    for (t, mut s) in &mut texts {
+        if let (Txt::News, Some(say)) = (t, &say) {
+            set_text(&mut s, say.as_str());
         }
     }
 }

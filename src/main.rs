@@ -27,6 +27,7 @@ mod tracks;
 mod trial;
 mod ui;
 mod unlocks;
+mod update;
 #[cfg(test)]
 mod tune;
 mod util;
@@ -52,6 +53,10 @@ fn window_icon(_main_thread: bevy::ecs::system::NonSendMarker) {
 }
 
 fn main() {
+    if std::env::args().nth(1).is_some_and(|a| a == "--version") {
+        println!("ultra-kart {}", update::VERSION);
+        return;
+    }
     let shots = shots::Plan::from_args();
     let mut app = App::new();
     // Steam sets this on the Deck itself
@@ -72,6 +77,7 @@ fn main() {
         }));
         app.add_systems(Startup, window_icon);
     }
+    let updates = shots.as_ref().map_or_else(update::Updates::new, |p| p.updates());
     let settings = shots.as_ref().map_or_else(race::Settings::load, |p| p.settings.clone());
     let first = shots.as_ref().map_or(settings.track, |p| p.place());
     let wanted = settings.quality == 3;
@@ -80,6 +86,7 @@ fn main() {
         .insert_resource(ClearColor(Color::BLACK))
         .insert_resource(GlobalAmbientLight::NONE)
         .insert_resource(settings)
+        .insert_resource(updates.clone())
         .init_resource::<race::Race>()
         .insert_resource(race::Loaded { now: None, want: first })
         .init_resource::<race::Restart>()
@@ -110,7 +117,7 @@ fn main() {
             (
                 shots::drive.run_if(resource_exists::<shots::Plan>),
                 (pad::connections, pad::read).chain(),
-                (ui::menu, (ui::menu_show, ui::scroll, ui::locks)).chain().run_if(in_state(Screen::Menu)),
+                (ui::menu, (ui::menu_show, ui::scroll, ui::locks, ui::news)).chain().run_if(in_state(Screen::Menu)),
                 ui::pause.run_if(in_state(Screen::Race)),
                 ui::results_update.run_if(in_state(Screen::Results)),
                 (ui::podium_update, race::confetti).run_if(in_state(Screen::Podium)),
@@ -127,12 +134,13 @@ fn main() {
                 ((ui::hud_update, ui::tour).run_if(in_state(Screen::Race)), ui::scale, ui::hints, ui::overlay),
                 (audio::music, audio::loops, audio::airs, audio::play),
                 (world::animate, world::detail, world::tide),
-                (fullscreen, trial::dropped),
+                (fullscreen, trial::dropped, update::watch),
             )
                 .chain()
                 .run_if(not(in_state(Screen::Boot))),
         );
     app.run();
+    updates.finish();
 }
 
 fn not_paused(r: Res<race::Race>) -> bool {
@@ -165,7 +173,7 @@ mod tests {
             ui::hud_update, ui::tour, ui::launch, ui::podium, ui::podium_update, race::podium, race::confetti, ui::scale, ui::hints, ui::overlay, ui::enter_menu, race::begin, race::load_track, race::spawn_karts,
             visual::digits, race::simulate, battle::simulate, battle::score, battle::tie, battle::float, trial::run, trial::dropped, race::feedback, race::finish, items::fire, items::powers, items::wings, blast::warm, blast::animate, items::shots, items::tally, items::boxes, items::coins, fx::emit, fx::machines, fx::weather, fx::draw,
             visual::animate, view::camera, view::apply_look, view::indoors, view::resolution, world::animate, world::detail, audio::music,
-            audio::loops, audio::airs, audio::play, fullscreen,
+            audio::loops, audio::airs, audio::play, fullscreen, update::watch, ui::news,
         ];
         let bad: Vec<_> = done.iter().filter(|d| !d.1).map(|d| d.0).collect();
         assert!(bad.is_empty(), "{bad:?}");

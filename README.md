@@ -23,7 +23,32 @@ kart, and you can take any of them apart in the garage.
 
 ## Play it
 
-### On a PC
+### Download it
+
+Get `Ultra-Kart-x86_64.AppImage` from the newest [release](https://github.com/cosmicstasia/ultra-kart/releases).
+It runs on 64-bit Linux and the Steam Deck, and needs a graphics card with Vulkan. Keep it in a folder of your own,
+such as `~/Applications`, then allow it to run:
+
+    chmod +x Ultra-Kart-x86_64.AppImage
+    ./Ultra-Kart-x86_64.AppImage
+
+**It keeps itself up to date.** While you play, it looks on GitHub for a new version and downloads it, which is
+about 200 MB. The menu then offers a restart, or you get the new version next time you play. Your saves and any
+shortcuts stay as they are. To stop this, set **Options > Updates** to Off.
+
+If it says that it cannot mount, install your system's `fuse3` package. Starting it with `--appimage-extract-and-run`
+works too, but leaves about 260 MB in `/tmp` until you restart.
+
+### On a Steam Deck
+
+1. In Desktop Mode, download the AppImage as above. Right-click it, open **Properties > Permissions** and allow it to
+   run as a program.
+2. In Steam, choose **Games > Add a Non-Steam Game**, browse to it and add it.
+3. Launch it from Gaming Mode with the standard **Gamepad** controller layout.
+
+Leave Proton off, because this is a native Linux game.
+
+### From the source
 
 You need [Rust](https://rustup.rs) and a graphics card with Vulkan.
 
@@ -31,15 +56,8 @@ You need [Rust](https://rustup.rs) and a graphics card with Vulkan.
 
 F11 toggles full screen. `flake.nix` has a development shell for NixOS.
 
-### On a Steam Deck
-
-1. On your PC, run `scripts/build-deck.sh`. It needs podman or docker.
-2. Copy `dist/ultra-kart-steamdeck.tar.gz` to the Deck and extract it in Desktop Mode.
-3. In Steam, choose **Games > Add a Non-Steam Game**, browse to `ultra-kart`, and add it.
-   For the icon, open its **Properties** and pick `icon.png` from the same folder.
-4. Launch it from Gaming Mode with the standard **Gamepad** controller layout.
-
-Leave Proton off, because this is a native Linux game.
+`scripts/build-deck.sh` builds the AppImage into `dist`, along with `ultra-kart-steamdeck.tar.gz`, which has the same
+game as a plain program that never updates itself. It needs podman or docker.
 
 ### With a PS5 controller
 
@@ -303,6 +321,7 @@ tracing, and a restart after choosing it.
 | `src/pad.rs` | Controllers and button names |
 | `src/view.rs` | Cameras, graphics quality and automatic resolution |
 | `src/ui.rs` | Menus and HUD |
+| `src/update.rs` | Updates of the AppImage |
 | `src/audio.rs` | Sound effects, and the synthesiser that plays the music |
 
 `cargo test` checks the track geometry, the saved files and the models, and has every racer lap every track.
@@ -339,7 +358,8 @@ go by position. A part that has to be won is made in `art/prizes.py` and also ne
 ### Releases
 
 GitHub tests and builds every push. To publish a release, set the new `version` in `Cargo.toml`, commit it, then
-push a tag with the same number, such as `v1.2.3` for version `1.2.3`.
+push a tag with the same number, such as `v1.2.3` for version `1.2.3`. Every copy of the AppImage then updates to it,
+so play it first.
 
 ## Made with AI
 
