@@ -4,12 +4,12 @@
 //! [--quality N] [--class N] [--res N] [--laps N] [--labels N] [--give ITEM] [--rival-give ITEM] [--keys TIME:KEY,...] [--moments NAME,...] [--burst N]
 //! [--inputs TIME:PLAYER:BUTTON,...] [--players N] [--side] [--assist] [--short] [--live] [--watch] [--hz 20..60] [--clean] [--zoom N] [--size WxH] [--trial MEDAL]
 //! [--mirror] [--arena N] [--minutes 0..2] [--eyes X,Y,Z,X,Y,Z;...]`
-use crate::{kart::TIERS, race::*, racers::*, track::TRACKS};
+use crate::{blast::Shape, kart::TIERS, race::*, racers::*, track::TRACKS};
 use bevy::{
     app::ScheduleRunnerPlugin,
     prelude::*,
     render::{
-        render_resource::{TextureFormat, TextureUsages},
+        render_resource::{PipelineCache, TextureFormat, TextureUsages},
         view::screenshot::{Screenshot, save_to_disk},
     },
     time::TimeUpdateStrategy,
@@ -213,6 +213,15 @@ pub fn headless(app: &mut App, plan: &Plan) {
     let h = app.world_mut().resource_mut::<Assets<Image>>().add(img);
     app.insert_resource(Plan { target: Some(h), ..plan.clone() });
     let _ = std::fs::create_dir_all(&plan.dir);
+    // Shaders asked for during a race leave a gap until they are built
+    app.sub_app_mut(bevy::render::RenderApp).add_systems(bevy::render::Render, |cache: Res<PipelineCache>, mut last: Local<(usize, usize)>, mut frame: Local<u32>| {
+        *frame += 1;
+        let now = (cache.pipelines().count(), cache.waiting_pipelines().count());
+        if now != *last {
+            info!("shot shaders {} with {} waiting at render frame {}", now.0, now.1, *frame);
+            *last = now;
+        }
+    });
 }
 
 pub fn drive(
@@ -230,6 +239,7 @@ pub fn drive(
     mut roots: Query<&mut Visibility, With<crate::ui::ScreenRoot>>,
     (mut cup, mut trial, mut battle): (ResMut<Cup>, ResMut<crate::trial::Trial>, ResMut<crate::battle::Battle>),
     (track, horns, comets): (Option<Res<crate::track::Track>>, Query<&crate::items::Wave>, Query<&crate::items::Hunter>),
+    blasts: Query<(&crate::blast::Blast, &Transform)>,
 ) {
     race.autopilot = !p.live || p.watch;
     if p.short && set.laps != 1 {
@@ -323,6 +333,14 @@ pub fn drive(
             "glide" => k.glide && k.air > 1.5,
             "hover" => k.hover > 0.99,
             "surge" => k.ev.surge,
+            // Just let go of an item
+            "used" => k.throw_t < 0.02,
+            // Going off in view ahead
+            "burst" | "splat" | "bolt" | "sights" => {
+                let want = match m { "burst" => Shape::Burst, "splat" => Shape::Splat, "bolt" => Shape::Bolt, _ => Shape::Target };
+                let ahead = crate::util::heading(k.yaw);
+                blasts.iter().any(|(b, at)| b.shape == want && (3. ..28.).contains(&(at.translation - k.pos).dot(ahead)))
+            }
             "horn" => !horns.is_empty(),
             "comet" => !comets.is_empty(),
             // A Comet has just picked them

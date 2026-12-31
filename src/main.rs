@@ -95,6 +95,7 @@ fn main() {
             Startup,
             (
                 (view::setup, materials::setup, items::setup_art, blast::setup, fx::setup, visual::setup, ui::setup, audio::setup),
+                blast::warm,
                 |mut n: ResMut<NextState<Screen>>| n.set(Screen::Menu),
             )
                 .chain(),
@@ -162,7 +163,7 @@ mod tests {
         let done = all![
             shots::drive, pad::connections, pad::read, ui::menu, ui::menu_show, ui::scroll, ui::locks, unlocks::award, ui::pause, ui::results_update, ui::results, ui::hud,
             ui::hud_update, ui::tour, ui::launch, ui::podium, ui::podium_update, race::podium, race::confetti, ui::scale, ui::hints, ui::overlay, ui::enter_menu, race::begin, race::load_track, race::spawn_karts,
-            visual::digits, race::simulate, battle::simulate, battle::score, battle::tie, battle::float, trial::run, trial::dropped, race::feedback, race::finish, items::fire, items::powers, items::wings, blast::animate, items::shots, items::tally, items::boxes, items::coins, fx::emit, fx::machines, fx::weather, fx::draw,
+            visual::digits, race::simulate, battle::simulate, battle::score, battle::tie, battle::float, trial::run, trial::dropped, race::feedback, race::finish, items::fire, items::powers, items::wings, blast::warm, blast::animate, items::shots, items::tally, items::boxes, items::coins, fx::emit, fx::machines, fx::weather, fx::draw,
             visual::animate, view::camera, view::apply_look, view::indoors, view::resolution, world::animate, world::detail, audio::music,
             audio::loops, audio::airs, audio::play, fullscreen,
         ];

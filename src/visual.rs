@@ -26,6 +26,19 @@ pub struct KartArt {
     sleeves: Vec<hover::Sleeve>,
     lamps: Vec<Handle<StandardMaterial>>,
 }
+impl KartArt {
+    /// One of each look that a kart only takes on in the middle of a race.
+    pub fn warm(&self, c: &mut Commands, kit: &Kit) -> Vec<Entity> {
+        let mut all = vec![c.spawn((Mesh3d(self.shapes["steering"].near.clone()), MeshMaterial3d(kit.ghost.clone()), MeshTag::new(0))).id()];
+        for m in [&self.bubble, &self.aura] {
+            all.push(c.spawn((Mesh3d(self.ball.clone()), MeshMaterial3d(m.clone()), NotShadowCaster)).id());
+        }
+        if let Some(s) = self.sleeves.first() {
+            all.push(c.spawn((Mesh3d(s.mesh.clone()), MeshMaterial3d(s.material.clone()), NotShadowCaster)).id());
+        }
+        all
+    }
+}
 /// One figure of a race number, which has to read the right way round in a mirror too.
 #[derive(Component)]
 pub struct Digit {

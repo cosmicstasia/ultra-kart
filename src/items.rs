@@ -94,6 +94,8 @@ pub struct Shot {
     age: f32,
     /// The way to the target through an arena, and when to look again.
     way: (Vec<Vec3>, f32),
+    /// Whoever it is after has been warned.
+    marked: bool,
 }
 #[derive(Component)]
 pub struct Trap {
@@ -102,6 +104,8 @@ pub struct Trap {
     kind: Item,
     owner: usize,
     age: f32,
+    /// Since it was last shaken.
+    jolt: f32,
 }
 /// Visuals that follow a kart: an orbiting blade, or a grapple hook.
 #[derive(Component)]
@@ -127,6 +131,10 @@ pub struct ItemArt {
 impl ItemArt {
     fn get(&self, n: &str) -> Mesh3d {
         Mesh3d(self.m[n].clone())
+    }
+    /// One of each look that a track may not have in sight, to be drawn before it is needed.
+    pub fn warm(&self, c: &mut Commands, kit: &Kit) -> [Entity; 2] {
+        [("comet.body", &kit.solid), ("twister", &kit.gust)].map(|(n, m)| c.spawn((self.get(n), MeshMaterial3d(m.clone()))).id())
     }
 }
 
@@ -386,7 +394,7 @@ pub fn fire(
             let (s, d) = t.locate(p, k.s);
             c.spawn((
                 RacePart,
-                Shot { kind: Disc, owner: k.slot, target: None, s, d, vel: dir * (k.speed.max(0.) * 0.3 + fling), life: 7., age: 0., way: default() },
+                Shot { kind: Disc, owner: k.slot, target: None, s, d, vel: dir * (k.speed.max(0.) * 0.3 + fling), life: 7., age: 0., way: default(), marked: false },
                 art.get("disc"),
                 MeshMaterial3d(kit.solid.clone()),
                 Transform::from_translation(p + Vec3::Y * 0.6),
@@ -429,7 +437,7 @@ pub fn fire(
         let f = heading(k.yaw);
         let slot = k.slot;
         k.throw_t = 0.;
-        let shot = |kind, target, s, d, vel, life| Shot { kind, owner: slot, target, s, d, vel, life, age: 0., way: default() };
+        let shot = |kind, target, s, d, vel, life| Shot { kind, owner: slot, target, s, d, vel, life, age: 0., way: default(), marked: false };
         match it {
             Comet => {
                 airborne = true;
@@ -465,6 +473,7 @@ pub fn fire(
             }
             Shield => {
                 k.shield_t = 9.;
+                blasts.add(Blast { shape: Shape::Dome, hold: Hold::On(slot), size: (0.5, 2.3), grow: 0.2, life: 0.34, age: 0., col: [0.4, 2.2, 3.6], hot: [3., 5., 5.5] });
                 sfx.play(Sfx::Shield, vol);
             }
             Overdrive => {
@@ -474,6 +483,8 @@ pub fn fire(
             }
             Phantom => {
                 k.ghost_t = 6.;
+                // Drawn in on itself as it fades from sight
+                blasts.add(Blast { shape: Shape::Dome, hold: Hold::On(slot), size: (4.2, 1.2), grow: 0.42, life: 0.42, age: 0., col: [0.7, 1.7, 3.], hot: [3., 4., 5.] });
                 k.safe_t = 0.;
                 thieves.push(slot);
                 sfx.play(Sfx::Phantom, vol);
@@ -508,7 +519,7 @@ pub fn fire(
                 let p = k.pos + f * 1.4 + Vec3::Y * 1.3;
                 c.spawn((
                     RacePart,
-                    Shot { kind: it, owner: slot, target: None, s: k.s, d: k.lat, vel: heading(k.travel) * (k.speed.max(0.) + 17.) + Vec3::Y * (8.5 + k.vy.clamp(-4., 4.)), life: 4., age: 0., way: default() },
+                    Shot { kind: it, owner: slot, target: None, s: k.s, d: k.lat, vel: heading(k.travel) * (k.speed.max(0.) + 17.) + Vec3::Y * (8.5 + k.vy.clamp(-4., 4.)), life: 4., age: 0., way: default(), marked: false },
                     art.get(if it == Goo { "goo" } else { "decoy" }),
                     MeshMaterial3d(kit.solid.clone()),
                     Transform::from_translation(p).with_scale(Vec3::splat(0.6)),
@@ -529,7 +540,7 @@ pub fn fire(
                 };
                 c.spawn((
                     RacePart,
-                    Trap { s, d, kind: it, owner: slot, age: 0. },
+                    Trap { s, d, kind: it, owner: slot, age: 0., jolt: 0. },
                     art.get(if it == Goo { "goo" } else { "decoy" }),
                     MeshMaterial3d(kit.solid.clone()),
                     // Dropped in flight, it hangs where it was let go
@@ -588,13 +599,22 @@ pub fn fire(
         }
         let victim = full.swap_remove(race.rng.index(full.len()));
         let mut loot = None;
+        let thief = karts.iter().find(|k| k.0.slot == slot).map_or(Vec3::ZERO, |(k, _)| k.pos + heading(k.travel) * k.speed * 0.5);
         for (mut k, _) in &mut karts {
             if k.slot == victim {
                 k.trail = false;
                 loot = k.item.take();
                 k.item = k.spare.take();
                 k.item_n = k.item.map_or(0, Item::uses);
-                fx.ring(k.pos + Vec3::Y * 0.7, [1.6, 1., 3.4]);
+                blasts.add(Blast { shape: Shape::Dome, hold: Hold::On(victim), size: (0.6, 2.4), grow: 0.25, life: 0.4, age: 0., col: [1.6, 1., 3.4], hot: [3., 4., 5.] });
+                // Whisked off to whoever took it
+                let from = k.pos + Vec3::Y;
+                let way = (thief + Vec3::Y - from).clamp_length_max(60.);
+                for i in 0..20 {
+                    let j = fx.rng.dir();
+                    let life = 0.5 + 0.015 * i as f32;
+                    fx.add(P { pos: from + j * 0.5, vel: way / 0.5 + j * 1.5, size: 0.16, grow: -0.4, col: [1.5, 1.8, 4., 1.], life, max: life, drag: 0., grav: 0., add: true, streak: 0.02 });
+                }
             }
         }
         for (mut k, _) in &mut karts {
@@ -609,13 +629,29 @@ pub fn fire(
         }
     }
     for (rank, from, by) in pulses {
-        fx.ring(from + Vec3::Y, [2.2, 0.7, 5.]);
+        // Out from whoever set it off. In an arena the ring stops where the pulse does
+        let open = t.arena.is_some();
+        let hold = if open { Hold::At(from) } else { Hold::On(by) };
+        let wave = Blast { shape: Shape::Dome, hold, size: (1., if open { PULSE * 0.7 } else { 9. }), grow: 0.4, life: 0.5, age: 0., col: SHOCK, hot: SPARK };
+        blasts.add(wave);
+        blasts.add(Blast { shape: Shape::Ring, size: (1., PULSE), life: 0.6, ..wave });
+        blasts.add(Blast { shape: Shape::Cage, hold: Hold::On(by), size: (0.6, 2.8), grow: 0.25, life: 0.3, ..wave });
+        // Then down on everyone it reaches, the nearest first
+        let mut strike = |k: &Kart, held: f32| {
+            let late = -(k.pos.distance(from) / 260.).min(0.3);
+            let bolt = Blast { shape: Shape::Bolt, hold: Hold::On(k.slot), size: (15., 15.), grow: 0.1, life: 0.34, age: late, col: SHOCK, hot: SPARK };
+            blasts.add(bolt);
+            blasts.add(Blast { shape: Shape::Ring, size: (0.6, 4.6), grow: 0.3, life: 0.36, ..bolt });
+            if held > 0. {
+                blasts.add(Blast { shape: Shape::Cage, size: (2.2, 1.65), grow: 0.15, life: held, age: 0., ..bolt });
+            }
+        };
         for (mut k, _) in &mut karts {
             if t.arena.is_some() {
                 // Everyone within the ring
                 if k.slot != by && k.pos.distance(from) < PULSE && k.hit() {
                     race.blows.push((by, k.slot, Pulse));
-                    fx.ring(k.pos + Vec3::Y * 0.6, [2.2, 0.7, 5.]);
+                    strike(&k, 1.2);
                 }
                 continue;
             }
@@ -623,13 +659,14 @@ pub fn fire(
                 if k.shield_t > 0. {
                     k.shield_t = 0.;
                     k.ev.shield_pop = true;
+                    strike(&k, 0.);
                 } else {
                     race.blows.push((by, k.slot, Pulse));
                     k.slow_t = 2.6;
                     k.spoil();
                     k.boost_t = 0.;
                     k.tow = None;
-                    fx.ring(k.pos + Vec3::Y * 0.6, [2.2, 0.7, 5.]);
+                    strike(&k, 2.6);
                 }
             }
         }
@@ -638,6 +675,26 @@ pub fn fire(
 
 /// How far a pulse reaches in an arena.
 const PULSE: f32 = 20.;
+const SHOCK: [f32; 3] = [1.7, 0.6, 5.];
+const SPARK: [f32; 3] = [3.4, 4.6, 6.];
+/// What a shot leaves behind it, and goes up in.
+const fn tint(it: Item) -> [f32; 3] {
+    match it {
+        Disc => [0.3, 2.2, 3.8],
+        Seeker => [4.4, 0.5, 2.6],
+        Swarm => [3.8, 3., 0.4],
+        Decoy => [4.4, 0.6, 1.],
+        Goo => [0.35, 1.5, 0.15],
+        _ => [5., 2., 0.4],
+    }
+}
+impl Trap {
+    /// Goo lands flat, springs back up and never quite stops wobbling.
+    fn jelly(&self, now: f32) -> Vec3 {
+        let q = 0.42 * (-self.jolt * 4.2).exp() * (self.jolt * 21.).cos() + 0.035 * (now * 3.3 + self.s).sin();
+        Vec3::new(1. + 0.45 * q, 1. - 1.35 * q, 1. + 0.45 * q) * smooth(-0.06, 0.12, self.age)
+    }
+}
 /// The `n`th nearest foe who still has a balloon.
 fn nearest(foes: &[battle::Foe], me: usize, p: Vec3, n: usize) -> Option<&battle::Foe> {
     let mut v: Vec<_> = foes.iter().filter(|o| o.slot != me && o.balloons > 0).collect();
@@ -645,7 +702,36 @@ fn nearest(foes: &[battle::Foe], me: usize, p: Vec3, n: usize) -> Option<&battle
     v.get(n).copied()
 }
 
+/// Fire and smoke behind a rocket, or a firefly's glimmer, unbroken however fast it goes.
+fn plume(fx: &mut Particles, kind: Item, old: Vec3, p: Vec3, tr: &Transform) {
+    let c = tint(kind);
+    if kind != Seeker {
+        fx.trail(old, c.map(|v| v * 0.8), 0.15, 0.35);
+        return;
+    }
+    let tail = tr.rotation * Vec3::Z * 0.55;
+    let n = ((p - old).length() / 0.24).ceil().clamp(1., 12.) as i32;
+    for i in 0..n {
+        let q = old.lerp(p, (i + 1) as f32 / n as f32) + tail;
+        fx.trail(q, [2.6, 1.7, 0.8], 0.20, 0.07);
+        fx.trail(q, c.map(|v| v * 0.36), 0.26, 0.30);
+        if i % 3 == 0 {
+            let j = fx.rng.dir() * 0.7;
+            fx.smoke(q, j, [0.80, 0.72, 0.80], 0.20, 0.16, 0.6);
+        }
+    }
+}
 impl Shot {
+    /// A whirlwind spins up with a lurch, and leans about on its foot as it goes.
+    fn sway(&self, tr: &mut Transform, size: f32) {
+        let a = self.age;
+        let lean = Quat::from_rotation_z(0.15 * (a * 2.7).sin() + 0.04 * (a * 9.1).sin()) * Quat::from_rotation_x(0.13 * (a * 3.4 + 1.).cos());
+        tr.rotation = lean * Quat::from_rotation_y(-a * 13.);
+        let up = smooth(0., 0.45, a) * smooth(0., 0.6, self.life) * (1. + 0.3 * (-a * 3.2).exp() * (a * 15.).sin());
+        // Thin as it rises out of the ground, and always squeezing in and out
+        let wide = up * (0.7 + 0.3 * smooth(0.1, 0.6, a)) * (1. + 0.07 * (a * 8.3).sin());
+        tr.scale = (Vec3::new(wide, up * (1. - 0.06 * (a * 8.3).sin()), wide) * size).max(Vec3::splat(0.02));
+    }
     /// One step through an arena. Returns where it is now, and whether it struck a wall.
     fn roam(&mut self, a: &crate::arena::Arena, goal: Option<Vec3>, p: Vec3, dt: f32) -> (Vec3, bool) {
         let skim = if self.kind == Twister { 0. } else if self.kind == Swarm { 1. } else { 0.6 };
@@ -726,10 +812,8 @@ pub fn shots(
             }
             match s.kind {
                 Twister => {
-                    tr.rotation = Quat::from_rotation_y(-s.age * 11.);
-                    tr.scale = Vec3::splat(1.35 * smooth(0., 0.6, s.age) * smooth(0., 0.6, s.life)).max(Vec3::splat(0.02));
-                    let j = fx.rng.dir();
-                    fx.smoke(p + j.with_y(0.1) * 1.2, j.cross(Vec3::Y) * 5. + Vec3::Y * 3., [0.6, 0.62, 0.66], 0.25, 0.5, 0.6);
+                    s.sway(&mut tr, 1.35);
+                    fx.whirl(p, (p - old) / dt.max(1e-4), 1.35, dt);
                 }
                 Disc => {
                     tr.rotation = Quat::from_rotation_y(s.age * 22.);
@@ -742,7 +826,7 @@ pub fn shots(
                     if kind == Seeker {
                         tr.rotate_local_z(s.age * 9.);
                     }
-                    fx.trail(old, if kind == Seeker { [3., 0.4, 2.2] } else { [2.6, 2.4, 0.4] }, if kind == Seeker { 0.26 } else { 0.15 }, 0.35);
+                    plume(&mut fx, kind, old, p, &tr);
                 }
             }
         } else {
@@ -767,17 +851,15 @@ pub fn shots(
                         tr.rotate_local_z(s.age * 9.);
                     }
                 }
-                fx.trail(old, if s.kind == Seeker { [3., 0.4, 2.2] } else { [2.6, 2.4, 0.4] }, if s.kind == Seeker { 0.26 } else { 0.15 }, 0.35);
+                plume(&mut fx, s.kind, old, p, &tr);
             }
             Twister => {
                 let ns = s.s + 25. * dt;
                 let f = t.frame(ns);
                 s.d = (f.line * 0.6 + (s.age * 2.1).sin() * f.hw * 0.62).clamp(-f.hw, f.hw);
                 p = t.point(ns, s.d) + Vec3::Y * t.cruise(ns);
-                tr.rotation = Quat::from_rotation_y(-s.age * 11.);
-                tr.scale = Vec3::splat(1.55 * smooth(0., 0.6, s.age) * smooth(0., 0.6, s.life)).max(Vec3::splat(0.02));
-                let j = fx.rng.dir();
-                fx.smoke(p + j.with_y(0.1) * 1.2, j.cross(Vec3::Y) * 5. + Vec3::Y * 3., [0.6, 0.62, 0.66], 0.25, 0.5, 0.6);
+                s.sway(&mut tr, 1.55);
+                fx.whirl(p, (p - old) / dt.max(1e-4), 1.55, dt);
             }
             Goo | Decoy => {
                 s.vel.y -= 24. * dt;
@@ -809,9 +891,13 @@ pub fn shots(
             tr.translation = t.arena.as_ref().map_or_else(|| t.point(s.s, s.d), |a| p.with_y(a.floor(p))) + Vec3::Y * up;
             tr.rotation = Quat::from_rotation_arc(Vec3::Y, t.up(p, s.s, s.d));
             tr.scale = Vec3::ONE;
-            fx.burst(tr.translation + Vec3::Y * 0.2, 16, if s.kind == Goo { [0.35, 1.3, 0.15] } else { [4., 0.6, 1.2] }, 5., 0.22, 0.45);
+            if s.kind == Goo {
+                fx.splat(tr.translation, tr.rotation * Vec3::Y, 1.9);
+            } else {
+                fx.burst(tr.translation + Vec3::Y * 0.2, 16, [4., 0.6, 1.2], 5., 0.22, 0.45);
+            }
             sfx.play(Sfx::Splat, ears.volume(p));
-            c.entity(e).remove::<Shot>().insert(Trap { s: s.s, d: s.d, kind: s.kind, owner: s.owner, age: 0.3 });
+            c.entity(e).remove::<Shot>().insert(Trap { s: s.s, d: s.d, kind: s.kind, owner: s.owner, age: 0.3, jolt: 0. });
             continue;
         }
         if s.kind == Disc && t.arena.is_none() {
@@ -837,6 +923,14 @@ pub fn shots(
             dead |= p.y < f.deck(s.d) - 6. || t.blocks.iter().any(|b| t.point(b.0, b.1).with_y(p.y).distance_squared(p) < BLOCK_R * BLOCK_R);
         }
         tr.translation = p;
+        // A Seeker marks its victim once it is on their tail
+        if s.kind == Seeker && !s.marked && let Some((slot, at)) = s.target.and_then(|g| Some((g, place.get(&g)?))) {
+            let gap = if t.arena.is_some() { at.1.distance(p) } else { t.delta(s.s, at.0) };
+            if (0. ..55.).contains(&gap) {
+                s.marked = true;
+                fx.blasts.push(Blast { shape: Shape::Target, hold: Hold::Hunted(slot, e), size: (3.6, 2.), grow: 1.3, life: 8., age: 0., col: tint(Seeker), hot: [6., 4.6, 4.] });
+            }
+        }
         // Tell players what is coming
         for &(p1, mine, at) in &people {
             let threat = &mut threats[p1];
@@ -865,6 +959,8 @@ pub fn shots(
             if s.kind == Twister {
                 if near < 5. && k.hit() {
                     race.blows.push((s.owner, k.slot, Twister));
+                    fx.kick_up(p, 18, 10.);
+                    fx.blasts.push(Blast { shape: Shape::Ring, hold: Hold::At(p), size: (1., 5.), grow: 0.35, life: 0.45, age: 0., col: [1.1, 1.3, 1.5], hot: [2.4, 2.6, 2.8] });
                     k.vy = if k.glide { 4. } else { 11. };
                     k.grounded = false;
                     k.pos.y += 0.35;
@@ -892,7 +988,7 @@ pub fn shots(
         }
         if dead {
             if s.kind != Twister && !blocked {
-                fx.explode(p);
+                fx.explode(p, tint(s.kind));
                 sfx.play(Sfx::Boom, ears.volume(p));
             }
             c.entity(e).despawn();
@@ -910,9 +1006,20 @@ pub fn shots(
 
     for (e, mut g, mut tr) in &mut traps {
         g.age += dt;
-        tr.scale = Vec3::splat(smooth(0., 0.25, g.age).max(0.05)) * (1. + 0.03 * (g.age * 5.).sin());
+        g.jolt += dt;
         if g.kind == Decoy {
+            tr.scale = Vec3::splat(smooth(0., 0.25, g.age).max(0.05)) * (1. + 0.03 * (g.age * 5.).sin());
             tr.rotation = Quat::from_rotation_y(now * 1.6 + g.d);
+        } else {
+            // Quivers when somebody tears past
+            if g.jolt > 0.5 && karts.iter().any(|(k, _)| k.speed > 8. && k.pos.distance_squared(tr.translation) < 14.) {
+                g.jolt = 0.12;
+            }
+            tr.scale = g.jelly(now).max(Vec3::splat(0.05));
+            if ears.near(tr.translation) < 45. && fx.rng.f() < 5. * dt {
+                let at = tr.rotation * (fx.rng.dir().with_y(0.) * 0.6);
+                fx.add(P { pos: tr.translation + at + Vec3::Y * 0.35, vel: Vec3::Y * 0.7, size: 0.07, grow: 0.9, col: [0.5, 1.05, 0.3, 0.8], life: 0.6, max: 0.6, drag: 0., grav: 0., add: false, streak: 0. });
+            }
         }
         for (mut k, _) in &mut karts {
             let d = k.pos.with_y(tr.translation.y).distance_squared(tr.translation);
@@ -922,9 +1029,12 @@ pub fn shots(
             if k.hit() {
                 race.blows.push((g.owner, k.slot, g.kind));
             }
-            let (c0, s0) = if g.kind == Goo { ([0.35, 1.3, 0.15], Sfx::Splat) } else { ([4., 0.6, 1.2], Sfx::Boom) };
-            fx.burst(tr.translation + Vec3::Y * 0.3, 26, c0, 7., 0.3, 0.6);
-            sfx.play(s0, ears.volume(k.pos));
+            if g.kind == Goo {
+                fx.splat(tr.translation, tr.rotation * Vec3::Y, 3.1);
+            } else {
+                fx.explode(tr.translation, tint(g.kind));
+            }
+            sfx.play(if g.kind == Goo { Sfx::Splat } else { Sfx::Boom }, ears.volume(k.pos));
             c.entity(e).try_despawn();
             break;
         }
@@ -956,7 +1066,11 @@ pub fn shots(
         }
         if spent && let Some((mut k, _)) = karts.iter_mut().find(|k| k.0.slot == h.slot) {
             k.take_item();
-            fx.explode(at);
+            if h.kind == Goo {
+                fx.splat(at - Vec3::Y * 0.4, Vec3::Y, 2.4);
+            } else {
+                fx.explode(at, tint(h.kind));
+            }
             sfx.play(Sfx::Boom, ears.volume(at));
         }
     }
@@ -991,11 +1105,37 @@ pub fn shots(
                 continue;
             };
             let to = goal.1 + Vec3::Y * 0.6;
-            let u = smooth(0., 0.25, k.throw_t);
-            tr.translation = from.lerp(to, u);
-            tr.look_to(to - from, Vec3::Y);
-            for j in 0..12 {
-                fx.trail(from.lerp(tr.translation, j as f32 / 12.), [2.6, 1.6, 0.4], 0.09, dt * 2.);
+            const REEL: f32 = 0.25;
+            let u = smooth(0., REEL, k.throw_t);
+            // Thrown high, and never quite straight, or it would be hidden behind whoever threw it
+            let from = from + Vec3::Y * 0.7;
+            let span = from.distance(to);
+            let bow = Vec3::Y * (0.8 + span * 0.08).min(2.6) * (1. + 0.8 * smooth(REEL * 2., REEL * 0.6, k.throw_t));
+            let side = (to - from).cross(Vec3::Y).normalize_or_zero();
+            let ring = (-(k.throw_t - REEL).max(0.) * 5.).exp() * 0.32;
+            let along = |v: f32| {
+                let hump = 4. * v * (1. - v);
+                from.lerp(to, v) + bow * hump + side * ring * hump.sqrt() * (v * 19. - now * 34.).sin()
+            };
+            tr.translation = along(u);
+            tr.look_to(along(u + 0.02) - along(u - 0.02), Vec3::Y);
+            if u < 1. {
+                tr.rotate_local_z(k.throw_t * 26.);
+            }
+            tr.scale = Vec3::splat(1.6);
+            // Beads of light run back along it as it is reeled in
+            const LINKS: usize = 28;
+            for j in 0..LINKS {
+                let v = j as f32 / LINKS as f32;
+                let bead = (((v * span * 0.22 + now * 2.6).fract() - 0.5).abs() * 2.).powi(6);
+                let c = GOLD.map(|c| c * (0.42 + 0.9 * bead));
+                fx.line(along(v * u), along((j + 1) as f32 / LINKS as f32 * u), c, 0.07 + 0.06 * bead, time.delta_secs());
+            }
+            if k.throw_t >= REEL && k.throw_t - time.delta_secs() < REEL {
+                let snap = Blast { shape: Shape::Dome, hold: Hold::On(k.tow.unwrap_or(0)), size: (0.6, 2.3), grow: 0.2, life: 0.32, age: 0., col: GOLD, hot: [6., 5., 3.] };
+                fx.blasts.push(snap);
+                fx.blasts.push(Blast { shape: Shape::Ring, size: (0.6, 3.2), ..snap });
+                fx.burst(to, 18, GOLD, 8., 0.12, 0.35);
             }
         }
     }
@@ -1241,7 +1381,7 @@ pub fn powers(
             sfx.play(Sfx::Clink, ears.volume(p));
             c.entity(e).despawn();
         } else if impact {
-            fx.explode(p);
+            fx.explode(p, GOLD);
             fx.burst(p, 48, [3.6, 0.5, 4.], 16., 0.2, 0.4);
             fx.plumes(p, 22);
             let ground = goal.pos;
@@ -1333,6 +1473,23 @@ mod tests {
     }
 
     #[test]
+    fn a_pulse_cages_whoever_it_slows() {
+        use bevy::ecs::system::RunSystemOnce;
+        for shield in [0., 5.] {
+            let (mut w, a, b) = duel();
+            w.get_mut::<Kart>(a).unwrap().shield_t = shield;
+            let mut k = w.get_mut::<Kart>(b).unwrap();
+            (k.item, k.item_n, k.input.item) = (Some(Pulse), 1, true);
+            w.run_system_once(fire).unwrap();
+            let slow = w.get::<Kart>(a).unwrap().slow_t;
+            let held: Vec<f32> = w.query::<&Blast>().iter(&w).filter(|b| b.shape == Shape::Cage && matches!(b.hold, Hold::On(0))).map(|b| b.life).collect();
+            // The cage is there for as long as they are slow, and not at all if a shield took it
+            assert_eq!(held, if shield > 0. { vec![] } else { vec![slow] });
+            assert_eq!(slow > 0., shield <= 0.);
+        }
+    }
+
+    #[test]
     fn comet_catches_a_lap_and_commits_before_impact() {
         use bevy::ecs::system::RunSystemOnce;
         let (mut w, a, b) = duel();
@@ -1356,10 +1513,10 @@ mod tests {
         w.query::<&mut Hunter>().single_mut(&mut w).unwrap().progress = -10.;
         for _ in 0..40 { w.run_system_once(powers).unwrap(); }
         let pos = w.get::<Kart>(a).unwrap().pos;
-        let trap = || Trap { kind: Goo, owner: 1, s: 0., d: 0., age: 1. };
+        let trap = || Trap { kind: Goo, owner: 1, s: 0., d: 0., age: 1., jolt: 0. };
         let near = w.spawn((trap(), Transform::from_translation(pos + Vec3::X * 7.))).id();
         let far = w.spawn((trap(), Transform::from_translation(pos + Vec3::X * 12.))).id();
-        let disc = Shot { kind: Disc, owner: 1, target: None, s: 0., d: 0., vel: Vec3::ZERO, age: 1., life: 1., way: default() };
+        let disc = Shot { kind: Disc, owner: 1, target: None, s: 0., d: 0., vel: Vec3::ZERO, age: 1., life: 1., way: default(), marked: false };
         let shot = w.spawn((disc, Transform::from_translation(pos + Vec3::Y))).id();
         {
             let mut k = w.get_mut::<Kart>(a).unwrap();

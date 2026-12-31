@@ -1,5 +1,5 @@
 //! Particles and skid marks, each drawn as one dynamic mesh.
-use crate::{audio::*, geom::*, kart::*, look::Fluid, materials::dot_image, race::*, track::*, util::*, view::{Eye, layer}};
+use crate::{audio::*, blast::{Blast, Hold, Shape}, geom::*, kart::*, look::Fluid, materials::dot_image, race::*, track::*, util::*, view::{Eye, layer}};
 use bevy::{camera::visibility::{NoFrustumCulling, RenderLayers}, light::NotShadowCaster, prelude::*};
 
 #[derive(Clone)]
@@ -21,11 +21,13 @@ pub struct P {
 #[derive(Resource)]
 pub struct Particles {
     v: Vec<P>,
+    /// Bigger shapes waiting to be set off.
+    pub blasts: Vec<Blast>,
     pub rng: Rng,
 }
 impl Default for Particles {
     fn default() -> Self {
-        Self { v: vec![], rng: Rng::new(5) }
+        Self { v: vec![], blasts: vec![], rng: Rng::new(5) }
     }
 }
 impl Particles {
@@ -36,6 +38,7 @@ impl Particles {
     }
     pub fn clear(&mut self) {
         self.v.clear();
+        self.blasts.clear();
     }
     pub fn burst(&mut self, pos: Vec3, n: usize, c: [f32; 3], speed: f32, size: f32, life: f32) {
         for _ in 0..n {
@@ -50,14 +53,58 @@ impl Particles {
     pub fn smoke(&mut self, pos: Vec3, vel: Vec3, c: [f32; 3], a: f32, size: f32, life: f32) {
         self.add(P { pos, vel, size, grow: 2.2, col: [c[0], c[1], c[2], a], life, max: life, drag: 2., grav: -1.2, add: false, streak: 0. });
     }
-    pub fn explode(&mut self, p: Vec3) {
-        self.burst(p, 34, [5., 2.2, 0.5], 13., 0.3, 0.6);
-        // High enough that the road does not slice through the flash
-        self.add(P { pos: p + Vec3::Y * 1.4, vel: Vec3::ZERO, size: 1.5, grow: 1.5, col: [6., 3.4, 1.2, 1.], life: 0.16, max: 0.16, drag: 0., grav: 0., add: true, streak: 0. });
-        for _ in 0..12 {
-            let d = self.rng.dir() * 3.;
-            self.smoke(p, d, [0.16, 0.15, 0.16], 0.6, 0.6, 0.9);
+    /// A fireball in the colour of whatever went off. Quickly gone, as somebody is likely to be driving through it.
+    pub fn explode(&mut self, p: Vec3, c: [f32; 3]) {
+        let ball = Blast { shape: Shape::Burst, hold: Hold::At(p + Vec3::Y * 0.3), size: (0.5, 1.75), grow: 0.22, life: 0.42, age: 0., col: c, hot: [5.5, 4.4, 2.2] };
+        self.blasts.push(ball);
+        self.blasts.push(Blast { shape: Shape::Ring, hold: Hold::At(p - Vec3::Y * 0.4), size: (0.8, 4.4), grow: 0.3, life: 0.36, ..ball });
+        for _ in 0..26 {
+            let vel = (self.rng.dir() + Vec3::Y * 0.5) * self.rng.range(6., 15.);
+            let life = self.rng.range(0.25, 0.55);
+            self.add(P { pos: p, vel, size: 0.10, grow: -0.6, col: [c[0], c[1], c[2], 1.], life, max: life, drag: 2.2, grav: 14., add: true, streak: 0.045 });
         }
+        for _ in 0..6 {
+            let d = self.rng.dir() * 3.6 + Vec3::Y * 2.;
+            self.smoke(p + d * 0.15, d, [0.42, 0.40, 0.42], 0.34, 0.34, 0.75);
+        }
+    }
+    /// Goo flung over ground that faces `up`.
+    pub fn splat(&mut self, p: Vec3, up: Vec3, size: f32) {
+        self.blasts.push(Blast { shape: Shape::Splat, hold: Hold::Lie(p, up), size: (size * 0.35, size), grow: 0.16, life: 1.3, age: 0., col: [0.13, 0.62, 0.04], hot: [0.8, 1.25, 0.6] });
+        for i in 0..24 {
+            let vel = (self.rng.dir().with_y(0.) * 1.3 + up * self.rng.range(0.7, 1.6)) * self.rng.range(2.5, 5.5);
+            let life = self.rng.range(0.4, 0.8);
+            let col = if i % 4 == 0 { [0.5, 1.1, 0.3, 1.] } else { [0.14, 0.66, 0.05, 1.] };
+            self.add(P { pos: p + up * 0.25, vel, size: 0.07 + 0.09 * (i % 3) as f32 * 0.5, grow: -0.2, col, life, max: life, drag: 0.5, grav: 17., add: false, streak: 0.022 });
+        }
+    }
+    /// What a whirlwind standing at `p` picks up: `size` is how wide it is, and `vel` where it is going.
+    pub fn whirl(&mut self, p: Vec3, vel: Vec3, size: f32, dt: f32) {
+        for i in 0..6 {
+            if self.rng.f() > 60. * dt {
+                continue;
+            }
+            let (s, c) = (self.rng.f() * std::f32::consts::TAU).sin_cos();
+            let (out, h) = (Vec3::new(c, 0., s), self.rng.f());
+            let round = out.cross(Vec3::Y);
+            if i < 2 {
+                // Dust off the ground
+                let v = vel * 0.55 + round * 7. + out * 2.5 + Vec3::Y * 1.6;
+                self.smoke(p + out * size * 0.7 + Vec3::Y * 0.15, v, [0.80, 0.76, 0.69], 0.42, 0.34, 0.6);
+            } else {
+                // Leaves and grit going round and up, wider as it rises
+                let col = [[0.30, 0.42, 0.12, 1.], [0.46, 0.30, 0.13, 1.], [0.85, 0.82, 0.74, 1.]][(h * 2.99) as usize];
+                let v = vel * 0.9 + round * (8. + 5. * h) + Vec3::Y * 4.;
+                let (life, grit) = (self.rng.range(0.25, 0.5), 0.05 + 0.05 * self.rng.f());
+                self.add(P { pos: p + out * size * (0.45 + 0.6 * h) + Vec3::Y * h * size * 2., vel: v, size: grit, grow: 0., col, life, max: life, drag: 0.4, grav: 0., add: false, streak: 0.014 });
+            }
+        }
+    }
+    /// A bright, solid line for this frame only, which lasts `dt`.
+    pub fn line(&mut self, a: Vec3, b: Vec3, c: [f32; 3], size: f32, dt: f32) {
+        let d = (b - a) * 0.5;
+        // Stretched to length by its streak, so it hardly moves
+        self.add(P { pos: a + d, vel: d * 1e-3, size, grow: 0., col: [c[0], c[1], c[2], 1.], life: dt * 1.5, max: dt * 0.55, drag: 0., grav: 0., add: false, streak: 1e3 });
     }
     /// Dust driven out along the ground on every side.
     pub fn kick_up(&mut self, p: Vec3, n: usize, speed: f32) {
@@ -325,6 +372,7 @@ pub fn emit(time: Res<Time>, t: Res<Track>, mut fx: ResMut<Particles>, mut m: Re
             fx.burst(k.pos + Vec3::Y * 0.6, 26, [c[0] * 4., c[1] * 4., c[2] * 4.], 8., 0.2, 0.5);
         }
         if k.ev.shield_pop {
+            fx.blasts.push(Blast { shape: Shape::Dome, hold: Hold::On(k.slot), size: (1.6, 3.6), grow: 0.25, life: 0.36, age: 0., col: [0.5, 2.4, 4.], hot: [4., 5., 5.5] });
             fx.burst(k.pos + Vec3::Y * 0.7, 40, [0.6, 2.6, 4.], 9., 0.2, 0.5);
         }
         if k.spin_t > 0. {
@@ -417,7 +465,7 @@ pub fn draw(
             let age = 1. - p.life / p.max;
             let s = (p.size * (1. + p.grow * age)).max(0.01);
             let mut c = p.col;
-            let fade = (1. - age) * smooth(0., 0.08, age + 0.04) * smooth(0.8, 2.5, p.pos.distance(eye));
+            let fade = (1. - age) * smooth(0., 0.08, age + 0.04) * smooth(0.8, 2.5, p.pos.distance(eye) - s * 0.7);
             c[3] *= fade;
             let (x, y) = if p.streak > 0. {
                 let view = (p.pos - eye).normalize_or(Vec3::Z);
